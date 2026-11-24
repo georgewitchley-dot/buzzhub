@@ -6,7 +6,8 @@ for p in ['/api/staff/whos-on', '/api/staff/me/timecard']:
     same_get(p, JN, JG)
     same_get(p, AN, AG, 'staff ' + p)
 a, b = call(N, 'GET', '/api/staff/whos-on', jar=AN), call(G, 'GET', '/api/staff/whos-on', jar=AG)
-check('whos-on (staff view) same values', a == b, (a, b))
+nos = lambda r: [{k: v for k, v in p.items() if k != 'since'} for p in r[1]['on']]
+check('whos-on (staff view) same values', nos(a) == nos(b), (a, b))
 
 def card_keys(card):  # fields that don't drift with the clock
     return {k: card[k] for k in ('weekStart', 'overtimeAt', 'scheduledToday', 'next', 'clockedIn', 'onBreak')} | {'recent': len(card['recent'])}
