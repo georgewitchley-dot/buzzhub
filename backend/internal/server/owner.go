@@ -329,7 +329,7 @@ func (c *C) ownerWeekSum(from, to string) (M, error) {
 		return nil, err
 	}
 	mod := fmt.Sprintf("'%d minutes'", c.ownerTzOffsetMin())
-	best, err := c.One(`SELECT substr(datetime(paid_at, `+mod+`),1,10) d, SUM(subtotal_cents - discount_cents) s FROM orders WHERE paid_at >= ? AND paid_at < ? AND status <> 'void' GROUP BY substr(datetime(paid_at, `+mod+`),1,10) ORDER BY s DESC LIMIT 1`, a, z2)
+	best, err := c.One(`SELECT substr(datetime(paid_at, `+mod+`),1,10) d, SUM(subtotal_cents - discount_cents) s FROM orders WHERE paid_at >= ? AND paid_at < ? AND status <> 'void' GROUP BY substr(datetime(paid_at, `+mod+`),1,10) ORDER BY s DESC, d DESC LIMIT 1` /* SQLite's top-1 sort keeps the later day on ties */, a, z2)
 	if err != nil {
 		return nil, err
 	}
@@ -855,7 +855,7 @@ func (a *App) registerOwner(rt *router) {
 		return c.JSON(M{"n": n})
 	})
 	rt.staff("POST /logbook", "staff", func(c *C) error {
-		b, err := c.Body(valid.Ordered("kind", valid.Enum("note", "incident", "maintenance", "staffing", "guest", "86"), "body", valid.String().Trim().Min(1).Max(2000),
+		b, err := c.Body(valid.Ordered("kind", valid.Enum("86", "note", "incident", "maintenance", "staffing", "guest") /* zod lists "86" first */, "body", valid.String().Trim().Min(1).Max(2000),
 			"mustRead", valid.Bool().Default(false), "audience", valid.Enum("managers", "all").Default("managers")))
 		if err != nil {
 			return err
