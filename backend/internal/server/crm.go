@@ -46,7 +46,7 @@ func (c *C) crmProfile(id any) (M, error) {
 		return nil, err
 	}
 	orders, err := c.All(`SELECT DISTINCT o.* FROM orders o LEFT JOIN guests g ON g.id = o.guest_id
-    WHERE o.status <> 'void' AND (g.customer_id = ? OR (o.contact_email IS NOT NULL AND o.contact_email = ? COLLATE NOCASE)) ORDER BY o.id DESC LIMIT 200`, cu["id"], cu["email"])
+    WHERE o.status <> 'void' AND (g.customer_id = ? OR (o.contact_email IS NOT NULL AND LOWER(o.contact_email) = LOWER(?))) ORDER BY o.id DESC LIMIT 200`, cu["id"], cu["email"])
 	if err != nil {
 		return nil, err
 	}

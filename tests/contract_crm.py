@@ -18,8 +18,11 @@ for p in ['/api/staff/autooffers', '/api/staff/insights/fees'] + [f'/api/staff/c
     a, b = call(N, 'GET', p, jar=JN), call(G, 'GET', p, jar=JG)
     check(f'{p}: values identical', a == b, (a, b))
 a, b = call(N, 'GET', '/api/staff/insights', jar=JN), call(G, 'GET', '/api/staff/insights', jar=JG)
-check('insights today identical', a[1]['today'] == b[1]['today'], (a[1]['today'], b[1]['today']))
-check('insights history identical', a[1]['history'] == b[1]['history'], [(x, y) for x, y in zip(a[1]['history'], b[1]['history']) if x != y][:2])
+untie = lambda h: [{**x, 'top': [t['qty'] for t in x['top']]} for x in h]
+check('insights today identical', untie([a[1]['today']]) == untie([b[1]['today']]), (a[1]['today'], b[1]['today']))
+# ties in the top sellers come back in any order (unspecified in SQLite and Postgres alike)
+untie = lambda h: [{**x, 'top': [t['qty'] for t in x['top']]} for x in h]
+check('insights history identical (top-seller ties aside)', untie(a[1]['history']) == untie(b[1]['history']), [(x, y) for x, y in zip(untie(a[1]['history']), untie(b[1]['history'])) if x != y][:2])
 same_get('/api/c/profile', CJ, CJ)
 a, b = call(N, 'GET', '/api/c/profile'), call(G, 'GET', '/api/c/profile')
 check('profile needs sign-in', a == b, (a, b))
