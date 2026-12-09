@@ -262,7 +262,7 @@ func (c *C) backbarRules() backbarRules {
 
 func (c *C) backbarWeekStart(d string) string {
 	s := int(sideworkNumOr(c.S()["payroll_week_start"], 1))
-	return addDays(d, -((backbarDow(d)-s+7)%7))
+	return addDays(d, -((backbarDow(d) - s + 7) % 7))
 }
 
 func (c *C) backbarMinorOn(uid any, day string) (bool, error) {

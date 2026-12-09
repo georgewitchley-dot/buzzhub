@@ -64,8 +64,7 @@ export function registerBackbar({ app, staff, h }) {
 
   /* ================= wine cellar ================= */
   const COLORS = ['red', 'white', 'rose', 'sparkling', 'dessert', 'other'];
-  const year = new Date().getUTCFullYear();
-  const wineSchema = z.object({ bin: z.string().trim().max(12).default(''), name: z.string().trim().min(1).max(80), producer: z.string().trim().max(80).default(''), vintage: z.number().int().min(1900).max(year + 1).nullable().default(null),
+  const wineSchema = () => z.object({ bin: z.string().trim().max(12).default(''), name: z.string().trim().min(1).max(80), producer: z.string().trim().max(80).default(''), vintage: z.number().int().min(1900).max(new Date().getUTCFullYear() + 1).nullable().default(null),
     region: z.string().trim().max(80).default(''), color: z.enum(COLORS).default('red'), sizeMl: z.number().int().min(100).max(6000).default(750), costCents: z.number().int().min(0).max(10_000_000).default(0),
     priceCents: z.number().int().min(0).max(10_000_000).default(0), glassPriceCents: z.number().int().min(0).max(1_000_000).nullable().default(null), par: z.number().int().min(0).max(10_000).default(0) });
   const wine = (id) => { const w = db.prepare('SELECT * FROM wines WHERE id = ? AND active = 1').get(id); if (!w) throw err('Not found', 404); return w; };
@@ -80,14 +79,14 @@ export function registerBackbar({ app, staff, h }) {
     res.json(out);
   });
   staff.post('/wines', mgr, (req, res) => {
-    const b = parse(wineSchema.extend({ onHand: z.number().int().min(0).max(10_000).default(0) }), req.body);
+    const b = parse(wineSchema().extend({ onHand: z.number().int().min(0).max(10_000).default(0) }), req.body);
     const id = Number(db.prepare('INSERT INTO wines (bin, name, producer, vintage, region, color, size_ml, cost_cents, price_cents, glass_price_cents, on_hand, par) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(b.bin, b.name, b.producer, b.vintage, b.region, b.color, b.sizeMl, b.costCents, b.priceCents, b.glassPriceCents, b.onHand, b.par).lastInsertRowid);
     if (b.onHand) db.prepare("INSERT INTO wine_moves (wine_id, kind, qty, user_id, at) VALUES (?, 'received', ?, ?, ?)").run(id, b.onHand, req.user.id, nowSql());
     audit(req.user, 'wine.add', b.name, clientIp(req)); notifyStaff('wine'); res.json({ ok: true, id });
   });
   staff.put('/wines/:id', mgr, (req, res) => {
-    const w = wine(idParam(req)); const b = parse(wineSchema, req.body);
+    const w = wine(idParam(req)); const b = parse(wineSchema(), req.body);
     db.prepare('UPDATE wines SET bin = ?, name = ?, producer = ?, vintage = ?, region = ?, color = ?, size_ml = ?, cost_cents = ?, price_cents = ?, glass_price_cents = ?, par = ? WHERE id = ?')
       .run(b.bin, b.name, b.producer, b.vintage, b.region, b.color, b.sizeMl, b.costCents, b.priceCents, b.glassPriceCents, b.par, w.id);
     notifyStaff('wine'); res.json({ ok: true });
@@ -373,7 +372,7 @@ export function registerBackbar({ app, staff, h }) {
     }
     const b = parse(sheetSchema, body); const now = nowSql();
     const id = Number(db.prepare(`INSERT INTO event_sheets (room_booking_id, title, date, start_time, end_time, guests, contact, phone, menu, timeline, setup, staffing, bar, allergies, notes, updated_by, updated_at, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(rb ?? null, b.title, b.date, b.startTime, b.endTime, b.guests, b.contact, b.phone, JSON.stringify(b.menu), JSON.stringify([...b.timeline].sort((p, q) => cmp(p.time, q.time))), b.setup, b.staffing, b.bar, b.allergies, b.notes, req.user.id, now, now).lastInsertRowid);
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(rb === undefined || rb === null ? null : Number(rb), b.title, b.date, b.startTime, b.endTime, b.guests, b.contact, b.phone, JSON.stringify(b.menu), JSON.stringify([...b.timeline].sort((p, q) => cmp(p.time, q.time))), b.setup, b.staffing, b.bar, b.allergies, b.notes, req.user.id, now, now).lastInsertRowid);
     audit(req.user, 'event.sheet', b.title, clientIp(req)); notifyStaff('events'); res.json({ ok: true, id });
   });
   staff.put('/event-sheets/:id', mgr, (req, res) => {
