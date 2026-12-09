@@ -21,9 +21,12 @@ def strip(resp):
         d.pop('tipout', None)  # filled by line.js's shiftTipout hook (another module)
     return c, d
 
+# the overtime guard (crew.js) would block Ana's clock-in on live hours that differ by a few seconds
+ot_saved = {lab: call(base, 'GET', '/api/staff/settings', jar=jar)[1].get('ot_guard', '0') for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]}
 res = {}
 for base, jar, aj, lab in [(N, JN, AN, 'node'), (G, JG, AG, 'go')]:
     r = res[lab] = {}
+    call(base, 'PUT', '/api/staff/settings', {'ot_guard': '0'}, jar=jar)
     r['noauth'] = call(base, 'GET', '/api/clock')
     r['badtok'] = call(base, 'GET', '/api/clock', headers={'X-Clock': 'nope'})
     r['start_staff'] = call(base, 'POST', '/api/staff/timeclock/start', {}, jar=aj)
@@ -60,6 +63,8 @@ for base, jar, aj, lab in [(N, JN, AN, 'node'), (G, JG, AG, 'go')]:
     r['signout'] = call(base, 'POST', '/api/staff/timeclock/signout-all', {}, jar=jar)
     r['after'] = call(base, 'GET', '/api/clock', headers=H)
     r['after_punch'] = call(base, 'POST', '/api/clock/punch', {'pin': '5791'}, headers=H)
+for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
+    call(base, 'PUT', '/api/staff/settings', {'ot_guard': ot_saved[lab]}, jar=jar)
 n, g = res['node'], res['go']
 for k in n:
     check(f'same answer: {k}', n[k] == g[k], (n[k], g[k]))

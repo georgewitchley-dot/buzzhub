@@ -6,6 +6,8 @@ Optional BUSINESS_TYPE (restaurant|cafe|service, default restaurant).
 """
 import json, os
 from contractlib import *
+if not os.environ.get('NODE_DATA') or not os.environ.get('PGDB'):
+    print('skipped: needs servers on empty data (set NODE_DATA, PGDB, SETUP_CODE)\n0 passed, 0 failed'); raise SystemExit(0)
 NODE_DATA, PGDB = os.environ['NODE_DATA'], os.environ['PGDB']
 CODE, TYPE = os.environ.get('SETUP_CODE', '246810'), os.environ.get('BUSINESS_TYPE', 'restaurant')
 
