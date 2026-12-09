@@ -38,7 +38,7 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Keys and gear**: sign out keys, tablets, radios, uniforms and tools to a person, and see who has what and the full history.
 - **Menu price history**: every price change is recorded with the old price, the new price and the percentage.
 - **Privacy requests**: download all of a customer's data, or erase them on request. Sales totals stay so the books still add up, and every request is logged.
-- **Opening hours and closed days**: weekly hours and holidays show on the join page, and guests can't join the line on a closed day.
+- **Opening hours and closed days**: weekly hours and holidays show on the join page, and the join form is hidden on a closed day.
 - **Staff quizzes**: multiple-choice quizzes with a pass mark. Staff take them on any terminal and managers see who passed.
 - **Guest watch list**: "do not serve", "heads up" and note entries. The host sees a warning when a matching name or phone is typed into the waitlist.
 - **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
