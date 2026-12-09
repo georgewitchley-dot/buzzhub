@@ -1,6 +1,6 @@
 from contractlib import *
 import sqlite3
-DATA = os.environ.get('DATA', '/tmp/bh8'); PGDB = os.environ.get('PGDB', 'agent8')
+DATA = os.environ.get('DATA') or os.environ.get('NODE_DATA') or os.environ.get('NODE_DB', '/tmp/bhm/buzzhub.db').rsplit('/', 1)[0]; PGDB = os.environ.get('PGDB', 'merged')
 JN, JG, SN, SG = '/tmp/j8_n', '/tmp/j8_g', '/tmp/j8_sn', '/tmp/j8_sg'
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', SN); login(G, '5791', SG)
 same_get('/api/staff/deliveries', JN, JG)
