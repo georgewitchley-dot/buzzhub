@@ -27,8 +27,7 @@ for p in ['/api/staff/feedback', '/api/staff/rewards/lookup?code=123456', '/api/
 a, b = same_get('/api/staff/feedback', sn, sg, 'feedback as staff')
 check('feedback as staff: same error', a == b, (a, b))
 a, b = call(N, 'GET', '/api/f/tokTOKtokTOKtokTOKtok1'), call(G, 'GET', '/api/f/tokTOKtokTOKtokTOKtok1')
-strip = lambda d: {k: v for k, v in d.items() if k != 'dishes'}  # dishes come from pass.js (h.feedbackDishes), another module
-check('feedback page same values', a[0] == b[0] and strip(a[1]) == strip(b[1]), (a, b))
+check('feedback page same values (dishes from pass.go)', a == b, (a, b))
 a, b = call(N, 'GET', '/api/staff/feedback', jar=jn), call(G, 'GET', '/api/staff/feedback', jar=jg)
 check('feedback list same stats/dist', a[1]['stats'] == b[1]['stats'] and a[1]['dist'] == b[1]['dist'] and len(a[1]['rows']) == len(b[1]['rows']), (a[1]['stats'], b[1]['stats'], a[1]['dist'], b[1]['dist']))
 nots = lambda rows: [{k: v for k, v in r.items() if k != 'responded_at'} for r in rows]

@@ -179,6 +179,12 @@ func smartToSales(v any) smartSales {
 		return x
 	case *smartSales:
 		return *x
+	case [][]int64:
+		for d := 0; d < 7 && d < len(x); d++ {
+			for h := 0; h < 24 && h < len(x[d]); h++ {
+				out[d][h] = float64(x[d][h])
+			}
+		}
 	case [][]float64:
 		for d := 0; d < 7 && d < len(x); d++ {
 			for h := 0; h < 24 && h < len(x[d]); h++ {
@@ -238,15 +244,24 @@ func (c *C) smartProposeSchedule(weekStart string) (M, error) {
 		if err != nil {
 			return nil, err
 		}
-		byArea, _ = v.(map[string]any)
+		switch m := v.(type) {
+		case map[string]any:
+			byArea = m
+		case map[string][][]int64:
+			byArea = map[string]any{}
+			for k, g := range m {
+				byArea[k] = g
+			}
+		}
 	}
 	var areaNames []string
 	if byArea != nil {
 		var keys []string
-		for k := range byArea {
-			keys = append(keys, k)
+		for _, k := range c.kdsStationList() { // Node keeps the station list order (Object.keys)
+			if _, ok := byArea[k]; ok {
+				keys = append(keys, k)
+			}
 		}
-		sort.Strings(keys) // Node keeps the station list order; Go maps have none
 		for _, k := range keys {
 			for _, u := range allStaff {
 				if str(u["area"]) == k {

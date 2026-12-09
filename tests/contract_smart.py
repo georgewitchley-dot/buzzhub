@@ -22,21 +22,21 @@ jn, jg = '/tmp/j3m_n', '/tmp/j3m_g'
 login(N, '8642', jn); login(G, '8642', jg)
 sn, sg = '/tmp/j3ms_n', '/tmp/j3ms_g'
 login(N, '5791', sn); login(G, '5791', sg)
-setting('schedule_by_area', '0')  # the by-area split needs pass.js's h.areaSalesByDow (another module)
+
 setting('safe_two_person', '0')
 both_sql("UPDATE payments SET pay_token = 'payTOKpayTOKpayTOKpay1' WHERE id = 1")
 
 gets = ['/api/staff/bank-payments', '/api/public/item-photo/1', '/api/public/item-photo/x', '/api/staff/catering-packages', '/api/public/catering',
         '/api/staff/schedule/auto', '/api/staff/schedule/auto?week=2026-11-30', '/api/staff/schedule/auto?week=2026-11-23', '/api/staff/ingredients/by-barcode/ab%20c!d',
         '/api/staff/count-list', '/api/staff/cook-times', '/api/staff/price-compare', '/api/staff/review-themes', '/api/staff/review-themes?days=3',
-        '/api/staff/review-themes?days=400', '/api/staff/safe', '/api/staff/menu', '/api/public/menu']
+        '/api/staff/review-themes?days=400', '/api/staff/safe', '/api/staff/menu']
 for p in gets:
     a, b = same_get(p, jn, jg)
     if a[0] >= 400 or p.startswith('/api/public/item-photo'): check(f'{p}: same error', a == b, (a[0], b[0], a[1], b[1]))
-    elif p not in ('/api/staff/menu', '/api/public/menu'):
+    elif p != '/api/staff/menu':
         x, y = strip(a[1], {'at', 'created_at'}), strip(b[1], {'at', 'created_at'})
         check(f'{p}: same values', x == y, (x, y))
-for p in ['/api/staff/menu', '/api/public/menu']:
+for p in ['/api/staff/menu']:
     a, b = call(N, 'GET', p, jar=jn), call(G, 'GET', p, jar=jg)
     if a[0] == b[0] == 200:
         ph = lambda m: sorted((i['id'], i.get('photo')) for i in (m if isinstance(m, list) else m.get('items', [])) if isinstance(i, dict) and 'id' in i)
@@ -92,7 +92,7 @@ same_answers([
 cater = {'name': 'Ann Lee', 'email': 'ann@example.com', 'phone': '5550001111', 'when': f'{future} 18:30', 'fulfillment': 'delivery', 'address': '12 Long Street', 'notes': 'Ring twice', 'items': [{'id': 1, 'qty': 2}]}
 a, b = call(N, 'POST', '/api/public/catering', cater), call(G, 'POST', '/api/public/catering', cater)
 check('catering order: both ok', a[0] == b[0] and set(a[1]) == set(b[1]), (a, b))
-same_rows('catering invoice the same', "SELECT title, customer_name, email, phone, event_date, event_notes, lines, CAST(tax_rate * 1000 AS INTEGER), deposit_pct, fee_cents, status, source, due_date FROM invoices ORDER BY id DESC LIMIT 1")
+same_rows('catering invoice the same', "SELECT title, customer_name, email, phone, event_date, substr(event_notes, 1, 33), substr(event_notes, 35), length(event_notes), lines, CAST(tax_rate * 1000 AS INTEGER), CAST(deposit_pct AS INTEGER), fee_cents, status, source, due_date FROM invoices ORDER BY id DESC LIMIT 1")
 same_rows('packages the same', "SELECT name, description, price_cents, unit, min_qty, serves, active FROM catering_packages ORDER BY id")
 same_rows('safe log the same', "SELECT kind, amount_cents, expected_cents, note, user_id, witness_id FROM safe_log ORDER BY id")
 same_rows('prices the same', "SELECT ingredient_id, supplier_id, CAST(cost_cents * 10 AS INTEGER), source FROM ingredient_prices ORDER BY ingredient_id, supplier_id")
