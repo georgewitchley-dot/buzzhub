@@ -29,7 +29,13 @@ func (a *App) setupRealtime() http.Handler {
 	io.Use(func(s *socket.Socket, next func(*socket.ExtendedError)) {
 		hs := s.Handshake()
 		authMap, _ := hs.Auth.(map[string]any)
-		cookies := parseCookieHeader(strings.Join(hs.Headers["cookie"], "; "))
+		var raw []string
+		for k, v := range hs.Headers {
+			if strings.EqualFold(k, "cookie") {
+				raw = append(raw, v...)
+			}
+		}
+		cookies := parseCookieHeader(strings.Join(raw, "; "))
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		d := &sockData{Slug: "main"}
