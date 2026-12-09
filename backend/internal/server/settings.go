@@ -385,6 +385,7 @@ var settingsFields = []field{
 	{"mileage_round_trip", bit()},
 	{"celebrate_lineup", bit()},
 	{"temp_check_hours", valid.Coerce().Int().Min(0).Max(24)},
+	{"oil_tpm_max", valid.Coerce().Int().Min(10).Max(40)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

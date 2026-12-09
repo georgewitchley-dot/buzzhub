@@ -43,6 +43,7 @@ import { Coaching } from './Table';
 import { AllergenChart, CashFlow, Certificates, DeliveryZones, SalesTax } from './Desk';
 import { DevicesPage } from './Devices';
 import { VipCard } from './Station';
+import { BarInventory, BreakCompliance, Breakage, Chemicals, FryerOil, Incidents, Linens, SideworkPage, Tastings, Valet } from './Sidework';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -71,6 +72,7 @@ const NAV = [
   { g: 'today', to: '/locations', icon: 'pin', label: 'All locations', min: 'manager' },
   { g: 'front', to: '/waitlist', icon: 'list', label: 'Waitlist', count: true },
   { g: 'front', to: '/wait-accuracy', icon: 'clock', label: 'Wait accuracy', min: 'manager' },
+  { g: 'front', to: '/valet', icon: 'ticket', label: 'Valet and coats' },
   { g: 'front', to: '/chats', icon: 'bell', label: 'Messages', chat: true, when: (s) => s?.chat_enabled === '1' },
   { g: 'front', to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
   { g: 'front', to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
@@ -92,6 +94,8 @@ const NAV = [
   { g: 'kitchen', to: '/labels', icon: 'print', label: 'Labels' },
   { g: 'kitchen', to: '/prep', icon: 'flame', label: 'Prep list', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/recipes', icon: 'list', label: 'Recipe cards' },
+  { g: 'kitchen', to: '/tastings', icon: 'star', label: 'Tastings' },
+  { g: 'kitchen', to: '/fryer-oil', icon: 'flame', label: 'Fryer oil', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'stock', to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
   { g: 'stock', to: '/deals', icon: 'gift', label: 'Deals', min: 'manager' },
@@ -100,6 +104,9 @@ const NAV = [
   { g: 'stock', to: '/purchasing', icon: 'bag', label: 'Purchasing', min: 'manager' },
   { g: 'stock', to: '/supplier-prices', icon: 'bag', label: 'Supplier prices', min: 'manager' },
   { g: 'stock', to: '/delivery-problems', icon: 'bag', label: 'Delivery problems', min: 'manager' },
+  { g: 'stock', to: '/breakage', icon: 'glass', label: 'Breakage' },
+  { g: 'stock', to: '/bar-inventory', icon: 'glass', label: 'Bar inventory', min: 'manager' },
+  { g: 'stock', to: '/linens', icon: 'box', label: 'Linen service', min: 'manager' },
   { g: 'stock', to: '/menu-engineering', icon: 'chart', label: 'Menu engineering', min: 'manager' },
   { g: 'stock', to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
   { g: 'team', to: '/training', icon: 'star', label: 'Training' },
@@ -108,6 +115,8 @@ const NAV = [
   { g: 'team', to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
   { g: 'team', to: '/lineup', icon: 'list', label: 'Pre-shift lineup' },
   { g: 'team', to: '/celebrations', icon: 'star', label: 'Birthdays' },
+  { g: 'team', to: '/sidework', icon: 'check', label: 'Sidework' },
+  { g: 'team', to: '/break-compliance', icon: 'clock', label: 'Break compliance', min: 'manager' },
   { g: 'team', to: '/mileage', icon: 'pin', label: 'Driver mileage', when: (s) => s?.online_delivery === '1' },
   { g: 'team', to: '/performance', icon: 'star', label: 'Team performance', min: 'manager' },
   { g: 'team', to: '/tips', icon: 'cash', label: 'Tips', min: 'manager' },
@@ -131,6 +140,8 @@ const NAV = [
   { g: 'upkeep', to: '/checklists', icon: 'list', label: 'Checklists' },
   { g: 'upkeep', to: '/logbook', icon: 'list', label: 'Log book' },
   { g: 'upkeep', to: '/equipment', icon: 'gear', label: 'Equipment' },
+  { g: 'upkeep', to: '/chemicals', icon: 'shield', label: 'Chemical safety' },
+  { g: 'upkeep', to: '/incidents', icon: 'shield', label: 'Incident reports' },
   { g: 'upkeep', to: '/office', icon: 'box', label: 'Back office' },
   { g: 'admin', to: '/security', icon: 'shield', label: 'Security', min: 'manager' },
   { g: 'admin', to: '/devices', icon: 'print', label: 'Devices', min: 'manager' },
@@ -394,6 +405,16 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="celebrations" element={<Celebrations />} />
                   <Route path="wait-accuracy" element={<WaitAccuracy />} />
                   <Route path="delivery-problems" element={<DeliveryProblems />} />
+                  <Route path="breakage" element={<Breakage />} />
+                  <Route path="linens" element={<Linens />} />
+                  <Route path="chemicals" element={<Chemicals />} />
+                  <Route path="fryer-oil" element={<FryerOil />} />
+                  <Route path="break-compliance" element={<BreakCompliance />} />
+                  <Route path="tastings" element={<Tastings />} />
+                  <Route path="bar-inventory" element={<BarInventory />} />
+                  <Route path="incidents" element={<Incidents />} />
+                  <Route path="sidework" element={<SideworkPage />} />
+                  <Route path="valet" element={<Valet />} />
                   {can('manager') && <Route path="tipouts" element={<TipOuts />} />}
                   {can('owner') && <Route path="supplier-bills" element={<SupplierBills />} />}
                   {can('owner') && <Route path="report" element={<WeeklyReport />} />}

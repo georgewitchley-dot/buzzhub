@@ -44,6 +44,19 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
 - **Organized settings**: Settings has category tabs (Business, Guests, Ordering, Payments, Kitchen and floor, Team), a search box, and only saves what changed.
 
+## Sidework, safety and the bar
+
+- **Breakage**: log broken glasses and plates, see the monthly cost and what has dropped below par.
+- **Linen service**: count each linen delivery against the invoice and see what is short and what to claim back.
+- **Chemical safety**: every cleaning product with what to wear, first aid and its safety data sheet. Post the QR code and anyone can open it on their phone.
+- **Fryer oil**: test strips, filtering and oil changes per fryer, with an alert when the oil is past your limit and the oil cost per week.
+- **Break compliance**: long shifts with no break or a short one, by person.
+- **Tastings**: the team scores new dishes before they go on the menu.
+- **Bar inventory**: weigh open bottles to count the bar, then see what was poured, the pour cost and the gap against drinks sold.
+- **Incident reports**: injuries, damage and break-ins with witnesses, photos and follow-up notes, ready to print for insurance.
+- **Sidework**: opening, mid and closing jobs handed out in turn. Staff tick them off, including on the lock-screen time card.
+- **Valet and coat check**: ticket numbers with a link for the guest. They tap "Bring my car" and staff see it straight away.
+
 ## Birthdays, downtime and wait quotes
 
 - **Staff birthdays and anniversaries**: the next two weeks on the dashboard, and today's on the pre-shift lineup.

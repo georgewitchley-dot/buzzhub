@@ -173,6 +173,7 @@ type StringS struct {
 	min, max, length   int
 	hasMin, hasMax     bool
 	hasLen             bool
+	minMsg             string
 	re                 []*regexp.Regexp
 	reMsg              []string
 	email, url         bool
@@ -185,6 +186,12 @@ func (s *StringS) Lower() *StringS    { s.lower = true; return s }
 func (s *StringS) Upper() *StringS    { s.upper = true; return s }
 func (s *StringS) Min(n int) *StringS { s.min, s.hasMin = n, true; return s }
 func (s *StringS) Max(n int) *StringS { s.max, s.hasMax = n, true; return s }
+
+// MinMsg is .min(n, message).
+func (s *StringS) MinMsg(n int, msg string) *StringS {
+	s.min, s.hasMin, s.minMsg = n, true, msg
+	return s
+}
 func (s *StringS) Len(n int) *StringS { s.length, s.hasLen = n, true; return s }
 func (s *StringS) Regex(p string) *StringS {
 	s.re = append(s.re, regexp.MustCompile(p))
@@ -243,7 +250,11 @@ func (s *StringS) parse(v any, present bool, path string, errs *[]string) (any, 
 			}
 		}
 		if s.hasMin && n < s.min {
-			add(errs, path, fmt.Sprintf("Too small: expected string to have >=%d characters", s.min))
+			if s.minMsg != "" {
+				add(errs, path, s.minMsg)
+			} else {
+				add(errs, path, fmt.Sprintf("Too small: expected string to have >=%d characters", s.min))
+			}
 		}
 		if s.hasMax && n > s.max {
 			add(errs, path, fmt.Sprintf("Too big: expected string to have <=%d characters", s.max))
@@ -495,11 +506,18 @@ type ArrayS struct {
 	el             Schema
 	min, max       int
 	hasMin, hasMax bool
+	minMsg         string
 }
 
-func Array(el Schema) *ArrayS             { return &ArrayS{el: el} }
-func (s *ArrayS) Min(n int) *ArrayS       { s.min, s.hasMin = n, true; return s }
-func (s *ArrayS) Max(n int) *ArrayS       { s.max, s.hasMax = n, true; return s }
+func Array(el Schema) *ArrayS       { return &ArrayS{el: el} }
+func (s *ArrayS) Min(n int) *ArrayS { s.min, s.hasMin = n, true; return s }
+func (s *ArrayS) Max(n int) *ArrayS { s.max, s.hasMax = n, true; return s }
+
+// MinMsg is .min(n, message).
+func (s *ArrayS) MinMsg(n int, msg string) *ArrayS {
+	s.min, s.hasMin, s.minMsg = n, true, msg
+	return s
+}
 func (s *ArrayS) Optional() *ArrayS       { s.optional = true; return s }
 func (s *ArrayS) Nullable() *ArrayS       { s.nullable = true; return s }
 func (s *ArrayS) Default(v []any) *ArrayS { s.hasDef, s.def = true, v; return s }
@@ -516,7 +534,11 @@ func (s *ArrayS) parse(v any, present bool, path string, errs *[]string) (any, b
 			return nil, false
 		}
 		if s.hasMin && len(arr) < s.min {
-			add(errs, path, fmt.Sprintf("Too small: expected array to have >=%d items", s.min))
+			if s.minMsg != "" {
+				add(errs, path, s.minMsg)
+			} else {
+				add(errs, path, fmt.Sprintf("Too small: expected array to have >=%d items", s.min))
+			}
 		}
 		if s.hasMax && len(arr) > s.max {
 			add(errs, path, fmt.Sprintf("Too big: expected array to have <=%d items", s.max))
