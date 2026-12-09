@@ -650,7 +650,7 @@ func (a *App) registerClub(rt *router) {
 			if d == "" {
 				d = "~"
 			}
-			if rows, err = c.All(`SELECT * FROM customers WHERE name LIKE ? OR email LIKE ? OR REPLACE(REPLACE(REPLACE(phone,'-',''),' ',''),'(','') LIKE ? ORDER BY visits DESC LIMIT 8`, "%"+q+"%", "%"+q+"%", "%"+d+"%"); err != nil {
+			if rows, err = c.All(`SELECT * FROM customers WHERE name LIKE ? OR email LIKE ? OR REPLACE(REPLACE(REPLACE(phone,'-',''),' ',''),'(','') LIKE ? ORDER BY visits DESC, id LIMIT 8`, "%"+q+"%", "%"+q+"%", "%"+d+"%"); err != nil {
 				return err
 			}
 		}

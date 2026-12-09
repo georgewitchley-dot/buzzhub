@@ -6,8 +6,12 @@ subprocess.run(['rm', '-f', CJ])
 email = f'ct-{uuid.uuid4().hex[:8]}@example.com'
 c, d = call(N, 'POST', '/api/c/register', {'name': 'Crm Tester', 'email': email, 'password': 'Correct-Horse-42', 'marketingOptIn': True}, jar=CJ)
 check('register customer on node', c == 200, (c, d)); cid = d['customer']['id']
-SYNC = os.environ.get('SYNC', '/home/claude/work/a6/sync.sh')
-subprocess.run([SYNC], capture_output=True)
+# copy Node's data (now with that customer) into the Go database. Env: NODE_DATA, PGDB, NODE_SERVER (Node checkout with node_modules)
+NODE_DATA = os.environ.get('NODE_DATA', '/tmp/bhm'); PGDB = os.environ.get('PGDB', 'merged')
+MIGR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'backend', 'migrations')
+r = subprocess.run(['node', 'scripts/export-to-postgres.js', '--data', NODE_DATA, '--migrations', MIGR, '--replace'], cwd=os.environ.get('NODE_SERVER', '/home/claude/buzzhub/server'),
+                   env={**os.environ, 'DATABASE_URL': f'postgres://buzzhub@localhost:54329/{PGDB}?host=/tmp'}, capture_output=True, text=True)
+check('sync data to Postgres', r.returncode == 0, r.stderr[-300:])
 login(N, '8642', JN); login(G, '8642', JG)
 c, custs = call(N, 'GET', '/api/staff/customers', jar=JN)
 ids = [x['id'] for x in (custs if isinstance(custs, list) else custs.get('customers', []))][:4] + [cid]

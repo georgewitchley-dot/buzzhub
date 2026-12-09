@@ -5,7 +5,12 @@ subprocess.run(['rm', '-f', CJ])
 email = f'club-{uuid.uuid4().hex[:8]}@example.com'
 c, d = call(N, 'POST', '/api/c/register', {'name': 'Club Tester', 'email': email, 'password': 'Correct-Horse-42', 'phone': '(555) 010-7788'}, jar=CJ)
 check('register customer on node', c == 200, (c, d)); cid = d['customer']['id']
-subprocess.run([os.environ.get('SYNC', '/home/claude/work/a6/sync.sh')], capture_output=True)
+# copy Node's data (now with that customer) into the Go database. Env: NODE_DATA, PGDB, NODE_SERVER (Node checkout with node_modules)
+NODE_DATA = os.environ.get('NODE_DATA', '/tmp/bhm'); PGDB = os.environ.get('PGDB', 'merged')
+MIGR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'backend', 'migrations')
+r = subprocess.run(['node', 'scripts/export-to-postgres.js', '--data', NODE_DATA, '--migrations', MIGR, '--replace'], cwd=os.environ.get('NODE_SERVER', '/home/claude/buzzhub/server'),
+                   env={**os.environ, 'DATABASE_URL': f'postgres://buzzhub@localhost:54329/{PGDB}?host=/tmp'}, capture_output=True, text=True)
+check('sync data to Postgres', r.returncode == 0, r.stderr[-300:])
 login(N, '8642', JN); login(G, '8642', JG)
 # online payment belongs to the payments module (not in this port): switch pay handles off on both so
 # h.onlinePayEnabled answers false on Node too, and restore at the end
@@ -21,6 +26,7 @@ for p in ['/api/staff/memberships', '/api/staff/invoices', '/api/staff/wallet/st
     same_get(p, JN, JG)
 for p in ['/api/staff/memberships', f'/api/i/{tok}', '/api/staff/customer-search?q=Club']:
     a, b = call(N, 'GET', p, jar=JN), call(G, 'GET', p, jar=JG)
+    if isinstance(a[1], list): a, b = (a[0], sorted(a[1], key=lambda x: x['id'])), (b[0], sorted(b[1], key=lambda x: x['id']))  # ties on visits
     check(f'{p}: values identical', a == b, (a, b))
 a, b = call(N, 'GET', '/api/staff/invoices', jar=JN), call(G, 'GET', '/api/staff/invoices', jar=JG)
 strip = lambda v: [{k: x for k, x in i.items() if k != 'link'} for i in v['invoices']]
@@ -44,7 +50,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     globals()[f'mem_{lab}'] = m
     r.append(call(base, 'POST', f'/api/staff/memberships/{mid}/perk', {}, jar=jar))
     r.append(call(base, 'POST', f'/api/staff/memberships/{mid}/perk', {}, jar=jar))
-    c, d = call(base, 'GET', '/api/staff/customer-search?q=Club%20Tester', jar=jar); r.append((c, d))
+    c, d = call(base, 'GET', '/api/staff/customer-search?q=Club%20Tester', jar=jar); r.append((c, sorted(d, key=lambda x: x['id'])))
     # member pricing at the register
     c, menu = call(base, 'GET', '/api/staff/menu', jar=jar); item = next(x for x in menu if x['active'] and not x.get('mods'))
     c, o = call(base, 'POST', '/api/staff/orders', {'items': [{'itemId': item['id'], 'qty': 2}], 'customerId': cid, 'customerName': 'Club'}, jar=jar)
