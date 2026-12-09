@@ -105,7 +105,11 @@ func (a *App) doSetup(w http.ResponseWriter, r *http.Request, tx *store.Tx) erro
 	if err := tx.QueryRow(ctx, `INSERT INTO users (name, role, pin_hash) VALUES ($1, 'owner', $2) RETURNING id, session_version`, b.OwnerName, hash).Scan(&id, &sv); err != nil {
 		return err
 	}
-	// Demo data (tables, menu) moves over with the menu and floor areas; until then setup starts empty.
+	if b.Seed == nil || *b.Seed {
+		if _, err := a.G["seedDemoData"](&C{a: a, W: w, R: r, Tx: tx, Ctx: ctx}, b.BusinessType); err != nil {
+			return err
+		}
+	}
 	if err := tx.Audit(ctx, &id, &b.OwnerName, "setup.complete", b.BusinessName, a.clientIP(r)); err != nil {
 		return err
 	}
