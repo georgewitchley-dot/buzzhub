@@ -1,0 +1,558 @@
+package server
+
+// Port of server/src/timeclock.js: the wall time clock (own device token), punches, breaks,
+// time cards and "who's on now".
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
+)
+
+func init() { modules = append(modules, (*App).registerTimeClock) }
+
+// timeclockFirst is name.split(' ')[0].
+func timeclockFirst(n string) string { return strings.Split(n, " ")[0] }
+
+func timeclockHours(a, b string) float64 {
+	end := float64(time.Now().UnixMilli())
+	if b != "" {
+		end = teamMs(b)
+	}
+	return math.Max(0, (end-teamMs(a))/3600000)
+}
+func timeclockBreakMin(s store.Row) float64 {
+	m := f64(s["break_minutes"])
+	if bs := str(s["break_started"]); bs != "" {
+		m += timeclockHours(bs, "") * 60
+	}
+	return m
+}
+func timeclockWorked(s store.Row) float64 {
+	return math.Max(0, timeclockHours(str(s["clock_in"]), str(s["clock_out"]))-timeclockBreakMin(s)/60)
+}
+func (c *C) timeclockLocalHM() string { return time.Now().In(loadTZ(c.teamTZ())).Format("15:04") }
+
+func (c *C) timeclockOpenShift(uid int64) (store.Row, error) {
+	return c.One(`SELECT * FROM shifts WHERE user_id = ? AND clock_out IS NULL ORDER BY id DESC LIMIT 1`, uid)
+}
+
+// timeclockWhosOn is Node's whosOn(): everyone on the clock now.
+func (c *C) timeclockWhosOn() ([]M, error) {
+	today := c.teamToday()
+	start, _ := teamDayBounds(today, c.teamTZ())
+	rows, err := c.All(`SELECT s.*, u.name, u.role, u.tip_role FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL ORDER BY s.clock_in`)
+	if err != nil {
+		return nil, err
+	}
+	out := []M{}
+	for _, s := range rows {
+		sched, err := c.One(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1`, s["user_id"], today)
+		if err != nil {
+			return nil, err
+		}
+		pos := str(s["tip_role"])
+		var end any
+		if sched != nil {
+			if rn := str(sched["role_note"]); rn != "" {
+				pos = rn
+			}
+			if e := teamSlice(str(sched["end_local"]), 11, 99); e != "" {
+				end = e
+			}
+		}
+		out = append(out, M{"userId": s["user_id"], "name": s["name"], "role": s["role"], "position": pos, "since": s["clock_in"], "onBreak": truthy(s["break_started"]), "breakSince": s["break_started"],
+			"hours": teamR(timeclockWorked(s), 100), "scheduledEnd": end, "overnight": str(s["clock_in"]) < start})
+	}
+	return out, nil
+}
+
+// timeclockCard is Node's timeCard(uid).
+func (c *C) timeclockCard(uid int64) (M, error) {
+	s := c.S()
+	tz := c.teamTZ()
+	today := c.teamToday()
+	wsd := 1
+	if v, ok := s["payroll_week_start"]; ok {
+		wsd = int(teamJSNumber(v))
+	}
+	weekStart := addDays(today, -(((dow(today)-wsd)%7 + 7) % 7))
+	a0, _ := teamDayBounds(weekStart, tz)
+	t0, _ := teamDayBounds(today, tz)
+	rows, err := c.All(`SELECT * FROM shifts WHERE user_id = ? AND (clock_out IS NULL OR clock_out >= ?) ORDER BY clock_in`, uid, a0)
+	if err != nil {
+		return nil, err
+	}
+	var todayH, weekH float64
+	for _, x := range rows {
+		ci, co := str(x["clock_in"]), str(x["clock_out"])
+		if co == "" || co >= t0 {
+			st := ci
+			if st < t0 {
+				st = t0
+			}
+			todayH += math.Max(0, timeclockHours(st, co)-timeclockBreakMin(x)/60)
+		}
+		st := ci
+		if st < a0 {
+			st = a0
+		}
+		weekH += math.Max(0, timeclockHours(st, co)-timeclockBreakMin(x)/60)
+	}
+	sched, err := c.All(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local`, uid, today)
+	if err != nil {
+		return nil, err
+	}
+	schedOut := []M{}
+	for _, x := range sched {
+		schedOut = append(schedOut, M{"start": teamSlice(str(x["start_local"]), 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "position": str(x["role_note"])})
+	}
+	next, err := c.One(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND start_local > ? ORDER BY start_local LIMIT 1`, uid, today+" "+c.timeclockLocalHM())
+	if err != nil {
+		return nil, err
+	}
+	var nextOut any
+	if next != nil {
+		nextOut = M{"start": next["start_local"], "end": teamSlice(str(next["end_local"]), 11, 99), "position": str(next["role_note"])}
+	}
+	cur, err := c.timeclockOpenShift(uid)
+	if err != nil {
+		return nil, err
+	}
+	ot := teamOr(s["ot_weekly_hours"], 40)
+	recentRows, err := c.All(`SELECT clock_in, clock_out, break_minutes FROM shifts WHERE user_id = ? AND clock_out IS NOT NULL ORDER BY id DESC LIMIT 5`, uid)
+	if err != nil {
+		return nil, err
+	}
+	recent := []M{}
+	for _, x := range recentRows {
+		recent = append(recent, M{"in": x["clock_in"], "out": x["clock_out"], "hours": teamR(timeclockWorked(x), 100)})
+	}
+	card := M{"todayHours": teamR(todayH, 100), "weekHours": teamR(weekH, 100), "weekStart": weekStart, "overtimeAt": ot, "overtimeHours": teamR(math.Max(0, weekH-ot), 100),
+		"scheduledToday": schedOut, "next": nextOut, "clockedIn": cur != nil, "since": nil, "onBreak": false, "breakMinutes": 0, "recent": recent}
+	if cur != nil {
+		card["since"], card["onBreak"], card["breakMinutes"] = cur["clock_in"], truthy(cur["break_started"]), roundJS(timeclockBreakMin(cur))
+	}
+	return card, nil
+}
+
+// timeclockPunch is Node's punch(user, action, ip, source).
+func (c *C) timeclockPunch(u *auth.User, action, ip, source string) (M, error) {
+	cur, err := c.timeclockOpenShift(u.ID)
+	if err != nil {
+		return nil, err
+	}
+	t := store.Now()
+	if action == "auto" {
+		action = "in"
+		if cur != nil {
+			action = "out"
+		}
+	}
+	if action == "in" {
+		if cur != nil {
+			return nil, conflict(timeclockFirst(u.Name) + " is already clocked in")
+		}
+		if _, err := c.Run(`INSERT INTO shifts (user_id, clock_in, source) VALUES (?, ?, ?)`, u.ID, t, source); err != nil {
+			return nil, err
+		}
+		sched, err := c.One(`SELECT start_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1`, u.ID, c.teamToday())
+		if err != nil {
+			return nil, err
+		}
+		late := 0
+		if sched != nil {
+			late = toMin(c.timeclockLocalHM()) - toMin(teamSlice(str(sched["start_local"]), 11, 99))
+		}
+		detail := source
+		if late > 5 {
+			detail += fmt.Sprintf(", %d min late", late)
+		}
+		if err := c.AuditAs(u, "shift.in", detail, ip); err != nil {
+			return nil, err
+		}
+		lm, early := 0, 0
+		if late > 5 {
+			lm = late
+		}
+		if late < -15 {
+			early = -late
+		}
+		return M{"action": "in", "lateMinutes": lm, "early": early}, nil
+	}
+	if cur == nil {
+		return nil, conflict(timeclockFirst(u.Name) + " is not clocked in")
+	}
+	switch action {
+	case "break_start":
+		if truthy(cur["break_started"]) {
+			return nil, conflict("Already on break")
+		}
+		if _, err := c.Run(`UPDATE shifts SET break_started = ? WHERE id = ?`, t, cur["id"]); err != nil {
+			return nil, err
+		}
+		if err := c.AuditAs(u, "shift.break", "start", ip); err != nil {
+			return nil, err
+		}
+		return M{"action": "break_start"}, nil
+	case "break_end":
+		if !truthy(cur["break_started"]) {
+			return nil, conflict("Not on break")
+		}
+		mins := roundJS(timeclockHours(str(cur["break_started"]), "") * 60)
+		if _, err := c.Run(`UPDATE shifts SET break_minutes = break_minutes + ?, break_started = NULL WHERE id = ?`, mins, cur["id"]); err != nil {
+			return nil, err
+		}
+		if err := c.AuditAs(u, "shift.break", fmt.Sprintf("end, %d min", mins), ip); err != nil {
+			return nil, err
+		}
+		return M{"action": "break_end", "breakMinutes": mins}, nil
+	case "out":
+		var extra int64
+		if bs := str(cur["break_started"]); bs != "" {
+			extra = roundJS(timeclockHours(bs, "") * 60)
+		}
+		if _, err := c.Run(`UPDATE shifts SET clock_out = ?, break_minutes = break_minutes + ?, break_started = NULL WHERE id = ?`, t, extra, cur["id"]); err != nil {
+			return nil, err
+		}
+		done, err := c.Get(`SELECT * FROM shifts WHERE id = ?`, cur["id"])
+		if err != nil {
+			return nil, err
+		}
+		h := teamR(timeclockWorked(done), 100)
+		if err := c.AuditAs(u, "shift.out", fmtJSNum(h)+" h", ip); err != nil {
+			return nil, err
+		}
+		return M{"action": "out", "hours": h}, nil
+	}
+	return nil, bad("Unknown action")
+}
+
+func (c *C) timeclockAuth() error {
+	cl, ok := c.a.sess.VerifyDevice("clock", c.R.Header.Get("X-Clock"))
+	if ok {
+		v := c.S()["clock_version"]
+		if v == "" {
+			v = "1"
+		}
+		if str(cl["loc"]) == c.Slug() && timeclockClaimStr(cl["v"]) == v {
+			return nil
+		}
+	}
+	return fail(http.StatusUnauthorized, "This time clock is signed out. A manager needs to set it up again.")
+}
+
+func timeclockClaimStr(v any) string {
+	if f, ok := v.(float64); ok {
+		return fmtJSNum(f)
+	}
+	return str(v)
+}
+
+// timeclockNotes is h.handoffFor?.(uid) || [].
+func (c *C) timeclockNotes(uid int64) (any, error) {
+	v, err := c.G("handoffFor", uid)
+	if err != nil || truthy(v) {
+		return v, err
+	}
+	return []any{}, nil
+}
+
+func (a *App) registerTimeClock(rt *router) {
+	a.G["whosOn"] = func(c *C, args ...any) (any, error) { return c.timeclockWhosOn() }
+	a.G["timeCard"] = func(c *C, args ...any) (any, error) { return c.timeclockCard(i64(args[0])) }
+	a.G["punch"] = func(c *C, args ...any) (any, error) {
+		src := "clock"
+		if len(args) > 3 {
+			src = str(args[3])
+		}
+		return c.timeclockPunch(args[0].(*auth.User), str(args[1]), str(args[2]), src)
+	}
+
+	rt.staff("POST /timeclock/start", "manager", func(c *C) error {
+		v := c.S()["clock_version"]
+		if v == "" {
+			v = "1"
+		}
+		now := time.Now()
+		tok, err := a.sess.SignDevice("clock", jwt.MapClaims{"kind": "clock", "loc": c.Slug(), "v": v, "iat": now.Unix(), "exp": now.Add(365 * 24 * time.Hour).Unix()})
+		if err != nil {
+			return err
+		}
+		if err := c.Audit("clock.device", "started"); err != nil {
+			return err
+		}
+		return c.JSON(M{"token": tok, "loc": c.Slug()})
+	})
+	rt.staff("POST /timeclock/signout-all", "manager", func(c *C) error {
+		v := c.S()["clock_version"]
+		if v == "" {
+			v = "1"
+		}
+		if err := c.Tx.SetSettings(c.Ctx, map[string]string{"clock_version": fmtJSNum(teamJSNumber(v) + 1)}); err != nil {
+			return err
+		}
+		c.Refresh()
+		if err := c.Audit("clock.device", "all signed out"); err != nil {
+			return err
+		}
+		return c.OK()
+	})
+
+	rt.pub("GET /api/clock", func(c *C) error {
+		if err := c.timeclockAuth(); err != nil {
+			return err
+		}
+		s := c.S()
+		on, err := c.timeclockWhosOn()
+		if err != nil {
+			return err
+		}
+		list := []M{}
+		for _, p := range on {
+			list = append(list, M{"name": timeclockFirst(str(p["name"])), "position": p["position"], "since": p["since"], "onBreak": p["onBreak"], "breakSince": p["breakSince"]})
+		}
+		var brk any = 0
+		if s["break_after_hours"] != "" {
+			brk = num(s["break_after_hours"])
+		}
+		return c.JSON(M{"business": M{"name": s["business_name"], "accent": s["accent"], "logo": c.logoURL()}, "tz": c.teamTZ(), "message": s["clock_message"], "on": list,
+			"breakReminderHours": brk, "declareTips": s["declare_tips"] == "1", "pulse": s["shift_pulse"] != "0", "punchPhoto": s["punch_photo"] == "1", "handoff": s["handoff_notes"] != "0", "otGuard": s["ot_guard"] == "1"})
+	})
+
+	pin := func() *valid.StringS { return valid.String().Regex(`^\d{4,8}$`) }
+	rt.pub("POST /api/clock/punch", func(c *C) error {
+		if err := c.timeclockAuth(); err != nil {
+			return err
+		}
+		ip := c.IP()
+		if wait := a.lockout.Blocked(ip); wait > 0 {
+			return fail(http.StatusTooManyRequests, fmt.Sprintf("Too many wrong PINs. Try again in %ds.", wait))
+		}
+		b, err := c.Body(valid.Ordered(
+			"pin", valid.String().RegexMsg(`^\d{4,8}$`, "Enter your PIN"),
+			"action", valid.Enum("check", "in", "out", "break_start", "break_end", "note", "pulse").Default("check"),
+			"managerPin", pin().Optional(),
+			"photo", valid.String().Max(130000).Optional(),
+			"note", valid.String().Max(600).Optional(),
+			"tipsCents", valid.Int().Min(0).Max(1_000_000).Optional(),
+			"rating", valid.Int().Min(1).Max(4).Optional(),
+		))
+		if err != nil {
+			return err
+		}
+		user, _, err := auth.FindUserByPin(c.Ctx, c.Tx, str(b["pin"]))
+		if err != nil {
+			return err
+		}
+		if user == nil {
+			_, locked := a.lockout.Fail(ip)
+			if err := c.AuditAs(nil, "auth.fail", "bad PIN at time clock screen", ip); err != nil {
+				return err
+			}
+			msg := "Wrong PIN"
+			if locked > 0 {
+				msg = fmt.Sprintf("Too many wrong PINs. Locked for %ds.", locked)
+			}
+			return &committedError{HTTPError{Status: http.StatusUnauthorized, Msg: msg}}
+		}
+		a.lockout.Clear(ip)
+		first := timeclockFirst(user.Name)
+		action := str(b["action"])
+		switch action {
+		case "note":
+			if _, err := c.G("addHandoff", user, str(b["note"]), ip); err != nil {
+				return err
+			}
+			return c.JSON(M{"ok": true, "firstName": first})
+		case "pulse":
+			if truthy(b["rating"]) {
+				if _, err := c.G("addPulse", user, b["rating"], b["note"]); err != nil {
+					return err
+				}
+			}
+			return c.JSON(M{"ok": true, "firstName": first})
+		}
+		var result M
+		var approval any
+		if action == "in" {
+			if approval, err = c.G("punchGuard", M{"user": user, "action": "in", "managerPin": b["managerPin"], "ip": ip, "where": "time clock"}); err != nil {
+				return err
+			}
+		}
+		if action != "check" {
+			if result, err = c.timeclockPunch(user, action, ip, "clock"); err != nil {
+				return err
+			}
+			if _, err := c.G("afterPunch", M{"user": user, "result": result, "photo": b["photo"]}); err != nil {
+				return err
+			}
+			if result["action"] == "out" {
+				if _, has := b["tipsCents"]; has {
+					if _, err := c.G("declareTips", user.ID, b["tipsCents"]); err != nil {
+						return err
+					}
+				}
+			}
+			c.Notify("shifts")
+		}
+		card, err := c.timeclockCard(user.ID)
+		if err != nil {
+			return err
+		}
+		var otWarn any
+		if action == "check" && card["clockedIn"] == false {
+			if _, err := c.G("punchGuard", M{"user": user, "action": "in", "ip": ip, "where": "check"}); err != nil {
+				var he *HTTPError
+				if errors.As(err, &he) && he.Extra != nil && he.Extra["needsManager"] == true {
+					otWarn = he.Msg
+				}
+			}
+		}
+		var tipout any
+		notes := any([]any{})
+		if result != nil && result["action"] == "out" {
+			if tipout, err = c.G("shiftTipout", user.ID); err != nil {
+				return err
+			}
+			if !truthy(tipout) {
+				tipout = nil
+			}
+		}
+		if result != nil && result["action"] == "in" {
+			if notes, err = c.timeclockNotes(user.ID); err != nil {
+				return err
+			}
+		}
+		choices := []string{"in"}
+		if card["clockedIn"] == true {
+			choices = []string{"out", "break_start"}
+			if card["onBreak"] == true {
+				choices = []string{"break_end", "out"}
+			}
+		}
+		var res any
+		if result != nil {
+			res = result
+		}
+		return c.JSON(M{"name": user.Name, "firstName": first, "result": res, "card": card, "approval": approval, "otWarn": otWarn, "tipout": tipout, "notes": notes, "choices": choices})
+	})
+
+	rt.staff("GET /whos-on", "staff", func(c *C) error {
+		list, err := c.timeclockWhosOn()
+		if err != nil {
+			return err
+		}
+		isMgr := c.U.Role == "manager" || c.U.Role == "owner"
+		out := []M{}
+		brk := 0
+		for _, p := range list {
+			if p["onBreak"] == true {
+				brk++
+			}
+			if isMgr {
+				out = append(out, p)
+			} else {
+				out = append(out, M{"name": p["name"], "position": p["position"], "since": p["since"], "onBreak": p["onBreak"]})
+			}
+		}
+		return c.JSON(M{"on": out, "count": len(list), "onBreak": brk})
+	})
+	rt.staff("GET /me/timecard", "staff", func(c *C) error {
+		card, err := c.timeclockCard(c.U.ID)
+		if err != nil {
+			return err
+		}
+		return c.JSON(card)
+	})
+	actions := func() *valid.EnumS { return valid.Enum("in", "out", "break_start", "break_end") }
+	rt.staff("POST /me/punch", "staff", func(c *C) error {
+		if c.S()["app_punch"] != "1" {
+			return forbidden("Clock in at the time clock or the lock screen with your PIN.")
+		}
+		b, err := c.Body(valid.Ordered(
+			"action", actions(),
+			"lat", valid.Number().Min(-90).Max(90).Optional(),
+			"lng", valid.Number().Min(-180).Max(180).Optional(),
+			"acc", valid.Number().Min(0).Max(100000).Optional(),
+			"tipsCents", valid.Int().Min(0).Max(1_000_000).Optional(),
+		))
+		if err != nil {
+			return err
+		}
+		if _, err := c.G("phonePunchCheck", b); err != nil {
+			return err
+		}
+		action := str(b["action"])
+		if action == "in" {
+			if _, err := c.G("punchGuard", M{"user": c.U, "action": "in", "ip": c.IP(), "where": "phone"}); err != nil {
+				return err
+			}
+		}
+		r, err := c.timeclockPunch(c.U, action, c.IP(), "app")
+		if err != nil {
+			return err
+		}
+		if r["action"] == "out" {
+			if _, has := b["tipsCents"]; has {
+				if _, err := c.G("declareTips", c.U.ID, b["tipsCents"]); err != nil {
+					return err
+				}
+			}
+		}
+		c.Notify("shifts")
+		card, err := c.timeclockCard(c.U.ID)
+		if err != nil {
+			return err
+		}
+		notes := any([]any{})
+		if action == "in" {
+			if notes, err = c.timeclockNotes(c.U.ID); err != nil {
+				return err
+			}
+		}
+		return c.JSON(M{"result": r, "card": card, "notes": notes})
+	})
+	rt.staff("POST /users/{id}/punch", "manager", func(c *C) error {
+		b, err := c.Body(valid.Object(map[string]valid.Schema{"action": actions()}))
+		if err != nil {
+			return err
+		}
+		idf := teamJSNumber(c.Param("id"))
+		if math.IsNaN(idf) || idf != math.Trunc(idf) {
+			return notFound("Not found")
+		}
+		row, err := c.One(`SELECT * FROM users WHERE id = ? AND active = 1`, int64(idf))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return notFound("Not found")
+		}
+		u := &auth.User{ID: i64(row["id"]), Name: str(row["name"]), Role: str(row["role"])}
+		action := str(b["action"])
+		if action == "in" {
+			if _, err := c.G("punchGuard", M{"user": u, "action": "in", "approvedBy": c.U, "ip": c.IP(), "where": "manager"}); err != nil {
+				return err
+			}
+		}
+		r, err := c.timeclockPunch(u, action, c.IP(), "manager:"+c.U.Name)
+		if err != nil {
+			return err
+		}
+		if err := c.Audit("shift.manager_punch", u.Name+" "+action); err != nil {
+			return err
+		}
+		c.Notify("shifts")
+		return c.JSON(M{"result": r})
+	})
+}
