@@ -23,22 +23,6 @@ import (
 
 func init() { modules = append(modules, (*App).registerExtras) }
 
-// extrasSlugs lists locations like db.js allSlugs (main first, then by creation).
-// The shared allSlugs orders by a missing "id" column and returns only "main".
-func (c *C) extrasSlugs() []string {
-	out := []string{"main"}
-	rows, err := c.All(`SELECT slug FROM public.locations ORDER BY created_at, slug`)
-	if err != nil {
-		return out
-	}
-	for _, r := range rows {
-		if s := str(r["slug"]); s != "main" {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 func extrasFmt(cents int64) string { return "$" + dollars(cents) }
 
 // extrasOneTimeCode makes a single-use promo code (retrying on a clash).
@@ -577,6 +561,6 @@ func (a *App) registerExtras(rt *router) {
 		if err := c.Audit("menu.sync_out", strings.Join(parts, "; ")); err != nil {
 			return err
 		}
-		return c.JSON(M{"results": out, "locations": c.extrasSlugs()})
+		return c.JSON(M{"results": out, "locations": c.a.allSlugs(c.Ctx)})
 	})
 }
