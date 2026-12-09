@@ -183,7 +183,7 @@ export function setManifest(href: string) {
 }
 
 /** Downscale an uploaded image to a PNG data URL (max 512px) so only clean pixels reach the server. */
-export function imageToPng(file: Blob, max: number = 512): Promise<string> {
+export function imageToPng(file: Blob, max: number = 512, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.82): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -193,7 +193,7 @@ export function imageToPng(file: Blob, max: number = 512): Promise<string> {
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/png'));
+      resolve(c.toDataURL(type, quality));
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
     img.src = url;

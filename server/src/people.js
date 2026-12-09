@@ -43,6 +43,10 @@ export function shiftConflicts(userId, date, start, end) {
   return out;
 }
 
+export const availabilityDays = z.array(z.object({ dow: z.number().int().min(0).max(6), available: z.boolean(), start: z.string().regex(/^(\d{2}:\d{2})?$/), end: z.string().regex(/^(\d{2}:\d{2})?$/) })).length(7);
+export const timeOffSchema = z.object({ start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(120).optional() });
+export const swapOfferSchema = z.object({ scheduleId: z.number().int(), toUser: z.number().int().nullable().optional(), note: z.string().trim().max(120).optional() });
+
 export function registerPeople({ app, staff, io, h }) {
   const { wrap, parse, idParam, clientIp, requireAuth, notifyStaff, publicLimiter, pushGuest } = h;
   const mgr = requireAuth('manager');
@@ -63,43 +67,66 @@ export function registerPeople({ app, staff, io, h }) {
       team: db.prepare('SELECT id, name FROM users WHERE active = 1 AND id <> ? ORDER BY name').all(uid),
     });
   });
+  // The same actions are offered on the lock-screen time card (timeclock.js), so they live here as functions.
+  const act = {
+    availability(user, days, ip) {
+      const up = db.prepare('INSERT INTO availability (user_id, dow, available, start_time, end_time) VALUES (?,?,?,?,?) ON CONFLICT(user_id, dow) DO UPDATE SET available = excluded.available, start_time = excluded.start_time, end_time = excluded.end_time');
+      db.transaction(() => days.forEach((d) => up.run(user.id, d.dow, d.available ? 1 : 0, d.start || null, d.end || null)))();
+      audit(user, 'availability.set', '', ip); notifyStaff('shifts');
+    },
+    timeOff(user, b, ip) {
+      if (b.end < b.start) throw err('The last day is before the first day');
+      if (b.start < localToday()) throw err('Pick days from today on');
+      db.prepare('INSERT INTO time_off (user_id, start_date, end_date, reason) VALUES (?,?,?,?)').run(user.id, b.start, b.end, b.reason || null);
+      const clash = db.prepare('SELECT COUNT(*) n FROM schedule WHERE user_id = ? AND substr(start_local,1,10) BETWEEN ? AND ?').get(user.id, b.start, b.end).n;
+      tellManagers(`${getSettings().business_name}: time off request`, `${user.name} asked for ${b.start}${b.end !== b.start ? ` to ${b.end}` : ''} off${clash ? ` (they're scheduled for ${clash} shift${clash === 1 ? '' : 's'})` : ''}.`);
+      audit(user, 'timeoff.request', `${b.start}..${b.end}`, ip); notifyStaff('shifts');
+    },
+    cancelTimeOff(user, id) { db.prepare("UPDATE time_off SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status IN ('pending','approved')").run(id, user.id); notifyStaff('shifts'); },
+    offerSwap(user, b, ip) {
+      const sh = db.prepare('SELECT * FROM schedule WHERE id = ? AND user_id = ?').get(b.scheduleId, user.id);
+      if (!sh) throw err('That is not your shift', 403);
+      if (sh.start_local.slice(0, 10) < localToday()) throw err('That shift has passed');
+      if (db.prepare("SELECT 1 FROM shift_swaps WHERE schedule_id = ? AND status IN ('open','claimed')").get(sh.id)) throw err('You already offered this shift', 409);
+      db.prepare('INSERT INTO shift_swaps (schedule_id, from_user, to_user, note) VALUES (?,?,?,?)').run(sh.id, user.id, b.toUser || null, b.note || null);
+      const msg = `${user.name} wants someone to take ${nice(sh.start_local)}–${sh.end_local.slice(11)}.`;
+      if (b.toUser) tellUser(b.toUser, 'Can you take a shift?', msg); else pushToUsers(['staff', 'manager'], { title: 'Shift up for grabs', body: msg, tag: 'swap', url: '/my-shifts' }).catch(() => {});
+      audit(user, 'swap.offer', nice(sh.start_local), ip); notifyStaff('shifts');
+    },
+    claimSwap(user, id, ip) {
+      const w = db.prepare("SELECT w.*, s.start_local, s.end_local FROM shift_swaps w JOIN schedule s ON s.id = w.schedule_id WHERE w.id = ? AND w.status = 'open'").get(id);
+      if (!w || w.from_user === user.id || (w.to_user && w.to_user !== user.id)) throw err('This shift is no longer open', 409);
+      const date = w.start_local.slice(0, 10);
+      const issues = shiftConflicts(user.id, date, w.start_local.slice(11), w.end_local.slice(11));
+      db.prepare("UPDATE shift_swaps SET status = 'claimed', claimed_by = ? WHERE id = ?").run(user.id, w.id);
+      tellManagers(`${getSettings().business_name}: approve a shift swap`, `${user.name} will take ${name(w.from_user)}'s ${nice(w.start_local)} shift.${issues.length ? ` Note: ${issues.join(', ')}.` : ''}`);
+      audit(user, 'swap.claim', nice(w.start_local), ip); notifyStaff('shifts');
+    },
+    cancelSwap(user, id) { db.prepare("UPDATE shift_swaps SET status = 'cancelled' WHERE id = ? AND from_user = ? AND status IN ('open','claimed')").run(id, user.id); notifyStaff('shifts'); },
+    openSwapsFor(uid) {
+      return db.prepare("SELECT w.id, w.note, s.start_local, s.end_local, s.role_note, u.name from_name FROM shift_swaps w JOIN schedule s ON s.id = w.schedule_id JOIN users u ON u.id = w.from_user WHERE w.status = 'open' AND w.from_user <> ? AND (w.to_user IS NULL OR w.to_user = ?) AND substr(s.start_local,1,10) >= ? ORDER BY s.start_local LIMIT 20").all(uid, uid, localToday());
+    },
+    availabilityOf(uid) {
+      const avail = db.prepare('SELECT * FROM availability WHERE user_id = ?').all(uid);
+      return DAYS.map((d, i) => { const a = avail.find((x) => x.dow === i); return { dow: i, day: d, available: a ? Boolean(a.available) : true, start: a?.start_time || '', end: a?.end_time || '' }; });
+    },
+  };
+  h.peopleAct = act;
   staff.put('/me/availability', (req, res) => {
-    const { days } = parse(z.object({ days: z.array(z.object({ dow: z.number().int().min(0).max(6), available: z.boolean(), start: z.string().regex(/^(\d{2}:\d{2})?$/), end: z.string().regex(/^(\d{2}:\d{2})?$/) })).length(7) }), req.body);
-    const up = db.prepare('INSERT INTO availability (user_id, dow, available, start_time, end_time) VALUES (?,?,?,?,?) ON CONFLICT(user_id, dow) DO UPDATE SET available = excluded.available, start_time = excluded.start_time, end_time = excluded.end_time');
-    db.transaction(() => days.forEach((d) => up.run(req.user.id, d.dow, d.available ? 1 : 0, d.start || null, d.end || null)))();
-    audit(req.user, 'availability.set', '', clientIp(req)); notifyStaff('shifts'); res.json({ ok: true });
+    const { days } = parse(z.object({ days: availabilityDays }), req.body);
+    act.availability(req.user, days, clientIp(req)); res.json({ ok: true });
   });
   staff.post('/me/time-off', (req, res) => {
-    const b = parse(z.object({ start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(120).optional() }), req.body);
-    if (b.end < b.start) throw err('The last day is before the first day');
-    if (b.start < localToday()) throw err('Pick days from today on');
-    db.prepare('INSERT INTO time_off (user_id, start_date, end_date, reason) VALUES (?,?,?,?)').run(req.user.id, b.start, b.end, b.reason || null);
-    const clash = db.prepare('SELECT COUNT(*) n FROM schedule WHERE user_id = ? AND substr(start_local,1,10) BETWEEN ? AND ?').get(req.user.id, b.start, b.end).n;
-    tellManagers(`${getSettings().business_name}: time off request`, `${req.user.name} asked for ${b.start}${b.end !== b.start ? ` to ${b.end}` : ''} off${clash ? ` (they're scheduled for ${clash} shift${clash === 1 ? '' : 's'})` : ''}.`);
-    audit(req.user, 'timeoff.request', `${b.start}..${b.end}`, clientIp(req)); notifyStaff('shifts'); res.json({ ok: true });
+    const b = parse(timeOffSchema, req.body);
+    act.timeOff(req.user, b, clientIp(req)); res.json({ ok: true });
   });
-  staff.post('/me/time-off/:id/cancel', (req, res) => { db.prepare("UPDATE time_off SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status IN ('pending','approved')").run(idParam(req), req.user.id); notifyStaff('shifts'); res.json({ ok: true }); });
+  staff.post('/me/time-off/:id/cancel', (req, res) => { act.cancelTimeOff(req.user, idParam(req)); res.json({ ok: true }); });
   staff.post('/me/swaps', (req, res) => {
-    const b = parse(z.object({ scheduleId: z.number().int(), toUser: z.number().int().nullable().optional(), note: z.string().trim().max(120).optional() }), req.body);
-    const sh = db.prepare('SELECT * FROM schedule WHERE id = ? AND user_id = ?').get(b.scheduleId, req.user.id);
-    if (!sh) throw err('That is not your shift', 403);
-    if (sh.start_local.slice(0, 10) < localToday()) throw err('That shift has passed');
-    if (db.prepare("SELECT 1 FROM shift_swaps WHERE schedule_id = ? AND status IN ('open','claimed')").get(sh.id)) throw err('You already offered this shift', 409);
-    db.prepare('INSERT INTO shift_swaps (schedule_id, from_user, to_user, note) VALUES (?,?,?,?)').run(sh.id, req.user.id, b.toUser || null, b.note || null);
-    const msg = `${req.user.name} wants someone to take ${nice(sh.start_local)}–${sh.end_local.slice(11)}.`;
-    if (b.toUser) tellUser(b.toUser, 'Can you take a shift?', msg); else pushToUsers(['staff', 'manager'], { title: 'Shift up for grabs', body: msg, tag: 'swap', url: '/my-shifts' }).catch(() => {});
-    audit(req.user, 'swap.offer', nice(sh.start_local), clientIp(req)); notifyStaff('shifts'); res.json({ ok: true });
+    const b = parse(swapOfferSchema, req.body);
+    act.offerSwap(req.user, b, clientIp(req)); res.json({ ok: true });
   });
-  staff.post('/swaps/:id/claim', (req, res) => {
-    const w = db.prepare("SELECT w.*, s.start_local, s.end_local FROM shift_swaps w JOIN schedule s ON s.id = w.schedule_id WHERE w.id = ? AND w.status = 'open'").get(idParam(req));
-    if (!w || w.from_user === req.user.id || (w.to_user && w.to_user !== req.user.id)) throw err('This shift is no longer open', 409);
-    const date = w.start_local.slice(0, 10);
-    const issues = shiftConflicts(req.user.id, date, w.start_local.slice(11), w.end_local.slice(11));
-    db.prepare("UPDATE shift_swaps SET status = 'claimed', claimed_by = ? WHERE id = ?").run(req.user.id, w.id);
-    tellManagers(`${getSettings().business_name}: approve a shift swap`, `${req.user.name} will take ${name(w.from_user)}'s ${nice(w.start_local)} shift.${issues.length ? ` Note: ${issues.join(', ')}.` : ''}`);
-    audit(req.user, 'swap.claim', nice(w.start_local), clientIp(req)); notifyStaff('shifts'); res.json({ ok: true });
-  });
-  staff.post('/swaps/:id/cancel', (req, res) => { db.prepare("UPDATE shift_swaps SET status = 'cancelled' WHERE id = ? AND from_user = ? AND status IN ('open','claimed')").run(idParam(req), req.user.id); notifyStaff('shifts'); res.json({ ok: true }); });
+  staff.post('/swaps/:id/claim', (req, res) => { act.claimSwap(req.user, idParam(req), clientIp(req)); res.json({ ok: true }); });
+  staff.post('/swaps/:id/cancel', (req, res) => { act.cancelSwap(req.user, idParam(req)); res.json({ ok: true }); });
 
   /* ===== manager: approve requests ===== */
   staff.get('/team/requests', mgr, (req, res) => {

@@ -44,6 +44,16 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
 - **Organized settings**: Settings has category tabs (Business, Guests, Ordering, Payments, Kitchen and floor, Team), a search box, and only saves what changed.
 
+## Shifts, lineup and kitchen cards
+
+- **More on the lock-screen time card**: give away a shift, pick up someone else's, ask for time off (or withdraw it) and set the hours you can work, all with just your PIN. Today's lineup shows there too.
+- **Pre-shift lineup**: managers write the day's notes, specials and focus. 86'd items, low stock, bookings and big parties fill in on their own, and you can see who has read it.
+- **Floor sections**: name the parts of the room, pick their tables, and hand a section to a server with one tap.
+- **Supplier prices**: what each supplier last charged for every ingredient, from received orders and quotes you type in, with the savings if you switched.
+- **Driver mileage**: drivers log miles per day, or work them out from that day's deliveries. Paid back at a rate you set.
+- **Recipe cards**: steps with a photo for each, notes and prep time. Scale any recipe to the batch size you need and see the food cost.
+- **Menu engineering**: now on its own page, with a "what if I changed the price" calculator.
+
 ## Counter tools and the lock screen
 
 - **Time card on the lock screen**: choose "Clock in or out" and type your PIN. Your own time card opens with clock in, break and clock out buttons, your hours today and this week, overtime, estimated pay, recent shifts, your schedule for the next two weeks, time off, gear you have signed out and quizzes to take. It closes by itself.

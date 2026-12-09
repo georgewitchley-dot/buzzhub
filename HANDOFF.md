@@ -360,6 +360,17 @@ New module `server/src/counter.js` (`registerCounter`, after `registerOffice`; `
 - New settings: `auto_grat_party` (0 = off), `auto_grat_pct` (18), `card_surcharge_pct` (0), `age_min` (21), `roundup_enabled` ('0'), `roundup_cause` (''), `receipt_footer` (''), `staff_meal_allowance_cents` (0), `staff_meal_discount_pct` (50).
 - Limits: the surcharge and tax-exempt rules apply in the register pay route (`/orders/:id/pay`) only, not to split checks, reader charges or online orders; tax-exempt is re-applied at payment, so other tax recalculations before then can show tax again until the order is paid. Round-up amounts are collected by staff alongside the payment and recorded separately; they are not added to the card charge.
 
+## 3za. Round 27 (2026-12-09): lock-screen requests, lineup, sections, prices, mileage, recipe cards
+New module `server/src/huddle.js` (`registerHuddle`, after `registerCounter`), ported to `backend/internal/server/huddle.go` with tables in `backend/migrations/0007_huddle.sql`. `people.js` route bodies now live in an `act` object (`h.peopleAct`) so the lock screen and the signed-in routes share them. Client: `pages/Huddle.tsx` (Lineup `/lineup`, Sections `/sections`, Prices `/supplier-prices`, Mileage `/mileage`, Recipes `/recipes`, `/menu-engineering`, `MileagePanel`), `pages/Lock.tsx` (`TimeCardPanel` additions). Contract test: `tests/contract_huddle.py`.
+- **Lock-screen requests:** `POST /api/auth/timecard/request {pin, kind, ...}` with kind `time_off`, `cancel_time_off`, `availability` (7 days), `swap_offer`, `swap_claim`, `swap_cancel`, `lineup_read`. Same PIN lockout and audit as the time card. The time card `extra` now carries `upcoming[].swap` / `swapId`, `openSwaps` (others' open swaps you can take), `availability` and today's `lineup` (null when nothing is written and nothing is 86'd). Clocking in marks today's lineup read.
+- **Lineup:** one row per day (`lineups`), reads in `lineup_reads`; saving clears the reads. 86'd items, low stock, bookings and parties of 6+ are filled in live. Managers see who has read it.
+- **Floor sections:** named, colored sets of tables (`floor_sections`, `floor_section_tables`, one section per table). Assign sets `tables.server_id` for every table in the section. This sits beside the older seating rotation in `desk.js`, which is unchanged.
+- **Supplier prices:** compares received PO lines and typed quotes (`supplier_quotes`) per ingredient, latest per supplier; `savingsPct` is against the ingredient's current cost.
+- **Mileage:** `driver_trips`; the estimate uses haversine from `biz_lat`/`biz_lng` to each delivered order's drop pin (×2 unless `mileage_round_trip` = '0'). Pay = miles × `mileage_rate_cents`. Staff see and log only their own; they can remove only today's.
+- **Recipe cards:** `recipe_cards` (yield, minutes, notes, steps JSON) and `recipe_photos` (one png/jpeg per step, max ~500 KB). Ingredients and cost come from `item_recipes`; scaling is client-side.
+- **Menu engineering** already existed as a Purchasing tab; it now also has its own nav entry with a client-side price what-if.
+- New settings: `mileage_rate_cents` (70), `mileage_round_trip` ('1').
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

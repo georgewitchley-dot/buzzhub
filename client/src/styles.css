@@ -965,3 +965,12 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 @media (prefers-reduced-motion: reduce) { .idle-slide { animation: none; } }
 .idle-slide .idle-text .chip { justify-self: start; font-size: 2vh; padding: .4vh 1.2vh; }
 .idle-slide:not(:has(img)) .idle-text .chip { justify-self: center; }
+.tc-avail { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13.5px; }
+.tc-avail span.off { color: var(--dim); }
+.tc-lineup p b { color: var(--text); }
+.recipe-step { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.recipe-step:last-child { border-bottom: 0; }
+.recipe-step img { max-width: 100%; max-height: 320px; object-fit: cover; border-radius: var(--r-md); align-self: flex-start; }
+.tc-table .btn, .tc-table .chip { white-space: nowrap; }
+.tc-table td:first-child { white-space: nowrap; }
+.tight p { margin: 0; }
