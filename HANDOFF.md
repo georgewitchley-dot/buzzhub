@@ -380,6 +380,20 @@ New module `server/src/upkeep.js` (`registerUpkeep`, after `registerHuddle`), po
 - **Gaps filled in existing features:** missed temperature checks (`temp_check_hours`, 0 = off; 15-minute sweep 07:00 to 23:00, one alert per gap via `temp_overdue_alerts`), lost and found photos (`lost_photos`), the guest card on the floor (`GET /tables/:id/guest`), and the old recipe popup in `Plus.tsx` links to the full recipe card.
 - New settings: `celebrate_lineup` ('1'), `temp_check_hours` (0).
 
+## 3zc. Round 29 (2026-12-09): breakage, linens, chemical safety, fryer oil, breaks, tastings, bar, incidents, sidework, valet
+New module `server/src/sidework.js` (`registerSidework`, after `registerUpkeep`), ported to `backend/internal/server/sidework.go` with tables in `backend/migrations/0009_sidework.sql`. Client: `pages/Sidework.tsx` (Breakage `/breakage`, Linen service `/linens`, Chemical safety `/chemicals`, Fryer oil `/fryer-oil`, Break compliance `/break-compliance`, Tastings `/tastings`, Bar inventory `/bar-inventory`, Incident reports `/incidents`, Sidework `/sidework`, Valet and coats `/valet`, public `/sds` and `/c/:token`, `OilPanel`, `LockSidework`). Contract test: `tests/contract_sidework.py`.
+- **Breakage:** `ware_items` (on hand, par, unit cost) and `breakage`. Any staff member logs "broke some", which lowers on hand; managers get one alert when an item first drops below par.
+- **Linens:** `linen_types`, `linen_drops`, `linen_lines` (invoiced, counted clean, soiled out). Short = invoiced minus received, priced at the cost when counted.
+- **Chemical safety:** `chemicals` and `chemical_sheets` (PDF, PNG or JPEG up to about 1.4 MB). The binder is public and read-only at `/api/public/sds` so a QR code on the wall works without a login.
+- **Fryer oil:** `oil_logs` (change, filter, test, topup). Fryers are active equipment with "fry" in the name or any oil log. A test at or over `oil_tpm_max` (default 24) flags "change the oil" and alerts managers; tests from before the last change don't count. Only managers can enter a cost.
+- **Break compliance:** report only, on top of the existing break alert (`break_after_hours`, `back.js` laborAlerts) and break planner. A closed shift longer than `break_after_hours` with `break_minutes` under `break_minutes_planned` is listed as no break or short.
+- **Tastings:** `tastings` and `tasting_votes` (taste, looks, value 1 to 5, would order). Managers see comments and close with launch, rework or drop.
+- **Bar inventory:** `bottles` (size, full and empty weight, cost, pour, linked menu item), `bottle_counts` and lines, and `bottle_received`. Each received row stores `after_count` (the latest count id) so the window between two counts is exact. The report compares the last two counts: used = before + received - now; expected = linked item sold between the two counts × pour.
+- **Incidents:** `incidents`, `incident_notes`, `incident_photos` (up to 6). Staff see only their own reports. Clinic or ambulance marks the manager alert URGENT. The manager log's "incident" note type is unchanged.
+- **Sidework:** `sidework_tasks` (open, mid, close), `sidework_days`, `sidework_rotation`. "Hand out jobs" gives tasks, in shift and name order, to the people scheduled that day plus anyone clocked in today, starting one further along each time; done jobs keep their owner. The lock-screen time card shows your jobs today (`extra.sidework`) and ticks them off with request kind `sidework_done`.
+- **Valet and coat check:** `claim_tickets`, with a random token per ticket. The guest page `/c/:token` shows the status and has one button to ask for the car or coat, which alerts staff. "Ready" pushes to the waitlist guest when linked. There is no SMS provider; staff can text the link from their own phone.
+- New setting: `oil_tpm_max` (24).
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

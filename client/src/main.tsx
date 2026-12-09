@@ -23,6 +23,7 @@ import Account from './pages/Account';
 import { RateVisit } from './pages/Feedback';
 import PayPhone from './pages/PayPhone';
 import { GiftPage, OrderOnline, TableOrder } from './pages/OrderOnline';
+import { ClaimPage, PublicSds } from './pages/Sidework';
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -57,6 +58,8 @@ createRoot(document.getElementById('root')).render(
           <Route path="/event-room/:token" element={<RoomBooking />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/ticket/:code" element={<TicketPage />} />
+          <Route path="/sds" element={<PublicSds />} />
+          <Route path="/c/:token" element={<ClaimPage />} />
           <Route path="/*" element={<CommandCenter />} />
         </Routes>
       </BrowserRouter>

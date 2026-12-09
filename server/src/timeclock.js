@@ -133,7 +133,7 @@ export function registerTimeClock({ app, staff, h }) {
     const u = db.prepare('SELECT hourly_cents FROM users WHERE id = ?').get(user.id);
     const swaps = h.peopleAct ? h.peopleAct.openSwapsFor(user.id).map((w) => ({ id: w.id, day: w.start_local.slice(0, 10), start: w.start_local.slice(11), end: w.end_local.slice(11), position: w.role_note || '', from: w.from_name.split(' ')[0], note: w.note || '' })) : [];
     return { upcoming, timeOff, gear: h.gearHeldBy?.(user.id) || [], quizzes, hourlyCents: u?.hourly_cents || 0, openSwaps: swaps,
-      availability: h.peopleAct ? h.peopleAct.availabilityOf(user.id) : [], lineup: h.lineupFor?.(today) || null };
+      availability: h.peopleAct ? h.peopleAct.availabilityOf(user.id) : [], lineup: h.lineupFor?.(today) || null, sidework: h.sideworkFor?.(user.id) || [] };
   };
   app.post('/api/auth/timecard', wrap(async (req, res) => {
     const ip = clientIp(req); const wait = loginBlocked(ip);
@@ -155,7 +155,7 @@ export function registerTimeClock({ app, staff, h }) {
   app.post('/api/auth/timecard/request', wrap(async (req, res) => {
     const ip = clientIp(req); const wait = loginBlocked(ip);
     if (wait) return res.status(429).json({ error: `Too many wrong PINs. Try again in ${wait}s.` });
-    const b = parse(z.object({ pin: z.string().regex(/^\d{4,8}$/, 'Enter your PIN'), kind: z.enum(['time_off', 'cancel_time_off', 'availability', 'swap_offer', 'swap_claim', 'swap_cancel', 'lineup_read']) }).passthrough(), req.body);
+    const b = parse(z.object({ pin: z.string().regex(/^\d{4,8}$/, 'Enter your PIN'), kind: z.enum(['time_off', 'cancel_time_off', 'availability', 'swap_offer', 'swap_claim', 'swap_cancel', 'lineup_read', 'sidework_done']) }).passthrough(), req.body);
     const user = await findUserByPin(b.pin);
     if (!user) { const r = recordLoginFail(ip); audit(null, 'auth.fail', 'bad PIN at lock screen time card', ip); return res.status(401).json({ error: r.lockedFor ? `Too many wrong PINs. Locked for ${r.lockedFor}s.` : 'Wrong PIN' }); }
     clearLoginFails(ip);
@@ -166,6 +166,7 @@ export function registerTimeClock({ app, staff, h }) {
     else if (b.kind === 'swap_offer') act.offerSwap(user, parse(swapOfferSchema, req.body), ip);
     else if (b.kind === 'swap_claim') act.claimSwap(user, idOf(), ip);
     else if (b.kind === 'swap_cancel') act.cancelSwap(user, idOf());
+    else if (b.kind === 'sidework_done') h.sideworkDone(user, idOf(), parse(z.object({ done: z.boolean().default(true) }), req.body).done);
     else h.lineupRead?.(user.id);
     res.json({ ok: true });
   }));
