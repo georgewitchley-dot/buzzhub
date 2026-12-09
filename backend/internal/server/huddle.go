@@ -129,6 +129,26 @@ func (c *C) huddleLineupFor(day string, withReads bool) (M, error) {
 		}
 	}
 	res["celebrations"], res["equipmentDown"] = celebs, downNames
+	mod, err := c.G("modFor", day)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := mod.(M); ok && m != nil {
+		res["mod"] = m
+	} else {
+		res["mod"] = nil
+	}
+	events := []any{}
+	ev, err := c.G("eventsOn", day)
+	if err != nil {
+		return nil, err
+	}
+	if l, ok := ev.([]M); ok {
+		for _, x := range l {
+			events = append(events, x)
+		}
+	}
+	res["events"] = events
 	if withReads {
 		reads, err := c.All(`SELECT u.name, r.at FROM lineup_reads r JOIN users u ON u.id = r.user_id WHERE r.day = ? ORDER BY r.at, r.user_id`, day)
 		if err != nil {
@@ -372,7 +392,7 @@ func (a *App) registerHuddle(rt *router) {
 		if err != nil {
 			return nil, err
 		}
-		if l["note"] != "" || l["specials"] != "" || l["focus"] != "" || len(l["eightySixed"].([]any)) > 0 || len(l["celebrations"].([]any)) > 0 || len(l["equipmentDown"].([]any)) > 0 {
+		if l["note"] != "" || l["specials"] != "" || l["focus"] != "" || len(l["eightySixed"].([]any)) > 0 || len(l["celebrations"].([]any)) > 0 || len(l["equipmentDown"].([]any)) > 0 || l["mod"] != nil || len(l["events"].([]any)) > 0 {
 			return l, nil
 		}
 		return nil, nil

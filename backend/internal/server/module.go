@@ -15,6 +15,10 @@ import (
 // so modules never need to edit a shared list.
 var modules []func(a *App, rt *router)
 
+// afterModules run once every module has registered, for a module that wraps another module's hook
+// (Node registers in a fixed order; Go's init() order follows file names).
+var afterModules []func(a *App)
+
 // job is background work that runs on a timer for every location (Node's setInterval + forEachLocation).
 type job struct {
 	name  string
