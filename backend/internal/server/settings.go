@@ -386,6 +386,10 @@ var settingsFields = []field{
 	{"celebrate_lineup", bit()},
 	{"temp_check_hours", valid.Coerce().Int().Min(0).Max(24)},
 	{"oil_tpm_max", valid.Coerce().Int().Min(10).Max(40)},
+	{"minor_day_hours", valid.Coerce().Int().Min(1).Max(16)},
+	{"minor_week_hours", valid.Coerce().Int().Min(1).Max(80)},
+	{"minor_latest_end", valid.String().RegexMsg(`^([01]\d|2[0-3]):[0-5]\d$`, "Use a time like 22:00")},
+	{"mod_split", valid.String().RegexMsg(`^([01]\d|2[0-3]):[0-5]\d$`, "Use a time like 15:00")},
 }
 
 var settingsSchema = func() *valid.ObjectS {

@@ -113,6 +113,9 @@ func (a *App) routes() http.Handler {
 	for _, m := range modules {
 		m(a, rt)
 	}
+	for _, f := range afterModules {
+		f(a)
+	}
 	a.startJobs(context.Background())
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

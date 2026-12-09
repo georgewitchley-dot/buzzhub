@@ -54,6 +54,7 @@ import { registerCounter, recordSettings } from './counter.js';
 import { registerHuddle } from './huddle.js';
 import { registerUpkeep } from './upkeep.js';
 import { registerSidework } from './sidework.js';
+import { registerBackbar } from './backbar.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -666,6 +667,10 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     celebrate_lineup: z.union([z.literal('0'), z.literal('1')]),
     temp_check_hours: z.coerce.number().int().min(0).max(24),
     oil_tpm_max: z.coerce.number().int().min(10).max(40),
+    minor_day_hours: z.coerce.number().int().min(1).max(16),
+    minor_week_hours: z.coerce.number().int().min(1).max(80),
+    minor_latest_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 22:00'),
+    mod_split: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 15:00'),
   }).partial(), req.body);
   const before = getSettings();
   setSettings(body);
@@ -1331,6 +1336,7 @@ registerCounter({ app, staff, io, h: G });
 registerHuddle({ app, staff, io, h: G });
 registerUpkeep({ app, staff, io, h: G });
 registerSidework({ app, staff, io, h: G });
+registerBackbar({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
