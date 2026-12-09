@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { DowntimeBox, useEquipmentDown } from './Upkeep';
 import { SupplierCredits } from './Desk';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
@@ -168,6 +169,7 @@ export function LogBanner() {
 export function Equipment() {
   const { settings, can } = useCC(); const cur = settings.currency; const toast = useToast();
   const [list, reload] = useLive(['equipment'], () => api('/staff/equipment'));
+  const downList = useEquipmentDown();
   const [edit, setEdit] = useState(null);
   const [open, setOpen] = useState(null);
   const [ev, setEv] = useState<any>({ kind: 'issue', notes: '', cost: '' });
@@ -185,7 +187,7 @@ export function Equipment() {
       {list.length === 0 && <div className="panel empty"><b>No equipment yet</b><span>Add your fridges, ovens, fryers, ice and coffee machines to track service and repairs.</span></div>}
       <div className="grid-2">{list.map((e) => (
         <section key={e.id} className="panel" style={{ cursor: 'pointer' }} onClick={() => setOpen(e.id)}>
-          <div className="panel-h"><h3 className="grow">{e.name}</h3>{e.openIssues > 0 && <span className="chip rose">{e.openIssues} open problem{e.openIssues === 1 ? '' : 's'}</span>}</div>
+          <div className="panel-h"><h3 className="grow">{e.name}</h3>{downList.some((x: any) => x.id === e.id) && <span className="chip rose">Out of service</span>}{e.openIssues > 0 && <span className="chip rose">{e.openIssues} open problem{e.openIssues === 1 ? '' : 's'}</span>}</div>
           <div className="panel-b stack" style={{ gap: 4, fontSize: 14 }}>
             <div className="row wrap" style={{ gap: 6 }}>{dueChip(e)}{e.warrantyOk === true && <span className="chip teal">Warranty to {e.warranty_until}</span>}{e.warrantyOk === false && <span className="chip">Warranty ended</span>}</div>
             {e.vendor && <span className="muted">{e.vendor}{e.vendor_phone ? `, ${e.vendor_phone}` : ''}</span>}
@@ -196,6 +198,7 @@ export function Equipment() {
       {open && detail && (
         <Modal title={detail.name} onClose={() => setOpen(null)} width={600}>
           <div className="row wrap" style={{ gap: 6 }}>{dueChip(detail)}{detail.location && <span className="chip">{detail.location}</span>}{detail.make_model && <span className="chip">{detail.make_model}</span>}{detail.serial && <span className="chip">SN {detail.serial}</span>}</div>
+          <DowntimeBox id={detail.id} onChange={reloadDetail} />
           {detail.vendor_phone && <a className="btn" href={`tel:${detail.vendor_phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={16} />Call {detail.vendor || 'the vendor'}</a>}
           <div className="seg" style={{ width: '100%' }}>{[['issue', 'Report a problem'], ['service', 'Serviced'], ['repair', 'Repaired'], ['note', 'Note']].map(([k, l]) => <button key={k} aria-pressed={ev.kind === k} onClick={() => setEv({ ...ev, kind: k })} style={{ flex: 1 }}>{l}</button>)}</div>
           <div className="row"><input className="input grow" placeholder={ev.kind === 'issue' ? "What's wrong?" : 'What was done?'} value={ev.notes} onChange={(e) => setEv({ ...ev, notes: e.target.value })} maxLength={500} />{can('manager') && ev.kind !== 'issue' && ev.kind !== 'note' && <input className="input" style={{ width: 100 }} inputMode="decimal" placeholder="Cost" value={ev.cost} onChange={(e) => setEv({ ...ev, cost: e.target.value })} />}<button className="btn primary" onClick={logEv}>Save</button></div>

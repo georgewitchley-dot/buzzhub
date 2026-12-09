@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { DeliveryCheck } from './Upkeep';
 import { PaymentCosts } from './Field';
 import { MenuEngineering } from './House';
 import { PriceWatch } from './Plus';
@@ -161,6 +162,7 @@ function ReceiveModal({ po, currency, onClose }: { po?: any; currency?: any; onC
           <input className="input" style={{ width: 80 }} inputMode="decimal" value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} aria-label={`${l.name} received`} /><span className="muted" style={{ width: 40 }}>{l.unit}</span>
           <input className="input" style={{ width: 90 }} inputMode="decimal" value={l.cost} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} aria-label={`${l.name} cost per unit`} /><span className="muted">each</span></div>
       ))}
+      <p className="dim" style={{ margin: 0, fontSize: 12.5 }}>Something short, damaged or wrong? After you mark it received, tap Problems on the order to log it with a photo.</p>
       <button className="btn primary lg block" onClick={save}>Mark received</button>
     </Modal>
   );
@@ -234,6 +236,7 @@ export function Purchasing() {
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {po.status === 'draft' && <button className="btn sm" onClick={() => send(po)}>{pos.emailEnabled && po.supplier?.email ? 'Email it' : 'Mark sent'}</button>}
                       {['draft', 'sent'].includes(po.status) && <button className="btn sm primary" onClick={() => setModal({ kind: 'recv', po })}>Receive</button>}
+                      {['sent', 'received'].includes(po.status) && <button className="btn sm ghost" onClick={() => setModal({ kind: 'issues', po })}>Problems</button>}
                       {['draft', 'sent'].includes(po.status) && <button className="btn sm ghost danger" onClick={() => api(`/staff/purchase-orders/${po.id}/cancel`, { method: 'POST' }).then(reloadPos)}>Cancel</button>}
                     </td></tr>
                 ))}</tbody></table>
@@ -246,6 +249,7 @@ export function Purchasing() {
       {modal?.kind === 'recipe' && <RecipeModal item={modal.item} ingredients={d.ingredients} currency={cur} onClose={close} />}
       {modal?.kind === 'po' && <NewPoModal data={d} po={modal.po} currency={cur} onClose={close} />}
       {modal?.kind === 'recv' && <ReceiveModal po={modal.po} currency={cur} onClose={close} />}
+      {modal?.kind === 'issues' && <DeliveryCheck po={modal.po} onClose={close} />}
     </>
   );
 }

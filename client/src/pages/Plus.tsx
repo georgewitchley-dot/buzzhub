@@ -258,6 +258,7 @@ export function RecipeCard({ itemId, onClose }: { itemId?: any; onClose?: any; }
           {d.steps.length ? <ol className="steps-list">{d.steps.map((x, i) => <li key={i}>{x}</li>)}</ol> : <span className="muted">No steps yet.{can('manager') ? ' Add them so anyone can make it the same way.' : ''}</span>}
           {d.recipe.length > 0 && <div className="field"><span>Portions</span><div className="row wrap" style={{ gap: 6 }}>{d.recipe.map((r) => <span key={r.name} className="chip">{r.qty} {r.unit} {r.name}</span>)}</div></div>}
           {d.cookMinutes ? <span className="muted">Cook time: {d.cookMinutes} minutes</span> : null}
+          <a className="btn ghost block" href={`/recipes#${d.id}`}>Open the full recipe card (photos per step, scaling, food cost)</a>
           {can('manager') && <button className="btn block" onClick={() => setEdit({ steps: d.steps.join('\n'), photo: undefined, cook: d.cookMinutes ?? '', show: d.showPhoto })}>Edit card</button>}
         </>
       )}

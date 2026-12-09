@@ -371,6 +371,15 @@ New module `server/src/huddle.js` (`registerHuddle`, after `registerCounter`), p
 - **Menu engineering** already existed as a Purchasing tab; it now also has its own nav entry with a client-side price what-if.
 - New settings: `mileage_rate_cents` (70), `mileage_round_trip` ('1').
 
+## 3zb. Round 28 (2026-12-09): celebrations, equipment downtime, wait quotes, delivery problems
+New module `server/src/upkeep.js` (`registerUpkeep`, after `registerHuddle`), ported to `backend/internal/server/upkeep.go` with tables in `backend/migrations/0008_upkeep.sql`. Client: `pages/Upkeep.tsx` (Birthdays `/celebrations`, Wait accuracy `/wait-accuracy`, Delivery problems `/delivery-problems`, `CelebrationsCard`, `DowntimeBox`, `QuoteButton`, `DeliveryCheck`, `LostPhoto`, `TempOverdue`, `TableGuestCard`, `UpkeepPanel`), wired into Waitlist, Dashboard, Office, House, Owner (equipment), Back (POs), Floor, Plus, Huddle and Lock. Contract test: `tests/contract_upkeep.py` (146 checks).
+- **Celebrations:** `user_dates` (birthday `MM-DD`, `hired_on`). Feb 29 birthdays fall on Feb 28 in other years; anniversaries start at 1 year. Today's show on the lineup and time-card lineup unless `celebrate_lineup` = '0'.
+- **Equipment downtime:** `equipment_items` links dishes to a unit. Marking it out of service adds an `issue` event, sets linked dishes' stock to 0 (`equipment_holds` remembers the previous stock) and alerts managers. Back in service adds a `repair` event (cost only from managers) and restores stock if it is still 0; a hold still needed by another unit that is down moves to that unit. Out-of-service units show on the lineup.
+- **Wait quotes:** `wait_quotes` stores what the host told the party (the existing waitlist "quoted" was the system estimate). `GET /wait-accuracy` compares quote with actual seat time (±5 min counts as within) overall, by host, party size and hour.
+- **Delivery problems:** `po_issues` with optional photo, raised from a sent/received PO. Credited issues insert a `supplier_credits` row (the existing credits in `desk.js`), so they flow into bills as before.
+- **Gaps filled in existing features:** missed temperature checks (`temp_check_hours`, 0 = off; 15-minute sweep 07:00 to 23:00, one alert per gap via `temp_overdue_alerts`), lost and found photos (`lost_photos`), the guest card on the floor (`GET /tables/:id/guest`), and the old recipe popup in `Plus.tsx` links to the full recipe card.
+- New settings: `celebrate_lineup` ('1'), `temp_check_hours` (0).
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

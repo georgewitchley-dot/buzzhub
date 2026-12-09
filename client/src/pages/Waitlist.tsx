@@ -3,6 +3,7 @@ import { gsap } from 'gsap';
 import { api, fmtSlot, minutesSince, timeOf, useTick } from '../lib';
 import { Icon, Modal, Puck, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { QuoteButton, recordQuote } from './Upkeep';
 import { useCustomerModal } from './Field';
 import { ChatModal } from './People';
 import { NextUp } from './Desk';
@@ -32,10 +33,11 @@ export function QrModal({ guestId, src, link: givenLink, svg: givenSvg, title, n
 
 function AddGuest({ onClose, onAdded, unit }: { onClose?: any; onAdded?: any; unit?: any; }) {
   const [f, setF] = useState<any>({ name: '', phone: '', email: '', partySize: 2, notes: '' });
+  const [told, setTold] = useState<any>('');
   const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault(); setErr('');
-    try { const r = await api('/staff/guests', { method: 'POST', body: { ...f, partySize: Number(f.partySize) } }); onAdded(r); } catch (e2) { setErr(e2.message); }
+    try { const r = await api('/staff/guests', { method: 'POST', body: { ...f, partySize: Number(f.partySize) } }); if (r.guest?.kind !== 'order') await recordQuote(r.guest.id, told); onAdded(r); } catch (e2) { setErr(e2.message); }
   };
   return (
     <Modal title="Add to waitlist" onClose={onClose}>
@@ -52,6 +54,7 @@ function AddGuest({ onClose, onAdded, unit }: { onClose?: any; onAdded?: any; un
         </div>
         <WatchAlert name={f.name} phone={f.phone} />
         <label className="field"><span>Notes</span><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} maxLength={200} placeholder={`Booth, high chair, outdoor ${unit.toLowerCase()}…`} /></label>
+        <div className="field"><span>Wait you told them (optional, for the wait report)</span><div className="row wrap">{[5, 10, 15, 20, 30, 45, 60].map((n) => <button type="button" key={n} className={`btn sm ${Number(told) === n && told !== '' ? 'primary' : ''}`} onClick={() => setTold(told === n ? '' : n)} style={{ width: 48 }}>{n}</button>)}</div></div>
         {err && <div className="lock-msg">{err}</div>}
         <button className="btn primary lg block">Add and show buzzer code</button>
       </form>
@@ -181,6 +184,7 @@ export default function Waitlist() {
               <div className="wl-actions">
                 <button className="btn sm" onClick={() => setQr({ guestId: g.id })} aria-label={`Show buzzer code for ${g.name}`}><Icon name="qr" size={16} /></button>
                 {g.status === 'waiting' && g.kind === 'table' && !g.heads_up_at && <button className="btn sm" onClick={() => act(`/staff/guests/${g.id}/headsup`, undefined, `Sent ${g.name} an almost-ready alert`)}>Almost ready</button>}
+                {g.kind === 'table' && <QuoteButton guest={g} />}
                 <button className="btn sm primary" onClick={() => setBuzzing(g)}><Icon name="bell" size={16} />{g.buzz_count ? 'Buzz again' : 'Buzz'}</button>
                 <button className="btn sm" onClick={() => act(`/staff/guests/${g.id}/seat`, {}, g.kind === 'order' ? `${g.name} picked up` : `${g.name} seated`)}><Icon name="check" size={16} />{g.kind === 'order' ? 'Picked up' : 'Seat'}</button>
                 <button className="btn sm ghost danger" onClick={() => act(`/staff/guests/${g.id}/remove`, { reason: g.status === 'buzzed' ? 'noshow' : 'cancelled' }, `${g.name} removed`)} aria-label={`Remove ${g.name}`}><Icon name="x" size={16} /></button>

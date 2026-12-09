@@ -4,6 +4,7 @@ import Aurora from '../bits/Aurora';
 import { api, applyAccent, money, timeOf } from '../lib';
 import { Icon, Modal, Puck, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { TempOverdue } from './Upkeep';
 import { LangSwitch, useLang } from '../i18n';
 import { printPage } from '../printing';
 
@@ -127,6 +128,7 @@ export function Checklists() {
         {can('manager') && <button className="btn" onClick={printLog}><Icon name="print" size={16} />Inspection log</button>}
         {can('manager') && <button className="btn primary" onClick={() => setTpl(null)}>New checklist</button>}
       </PageHead>
+      <TempOverdue />
       {d.lists.length === 0 && (
         <div className="panel empty"><b>No checklists yet</b><span>Start with ready-made opening, closing and weekly cleaning lists for your type of business, then edit them.</span>{can('manager') && <button className="btn primary" onClick={() => api('/staff/checklist-templates/starter', { method: 'POST' }).then(() => { reload(); reloadT(); }).catch((e) => toast(e.message, 'err'))}>Add starter checklists</button>}</div>
       )}

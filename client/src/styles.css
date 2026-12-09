@@ -974,3 +974,11 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .tc-table .btn, .tc-table .chip { white-space: nowrap; }
 .tc-table td:first-child { white-space: nowrap; }
 .tight p { margin: 0; }
+.downtime { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
+.downtime.is-down { border-color: var(--rose, #f56565); }
+.lost-thumb { padding: 0; border: 0; background: none; cursor: zoom-in; }
+.lost-thumb img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; display: block; }
+.guest-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); margin: 8px 0; }
+.panel.stat { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.panel.stat b { font-size: 22px; }
+.panel.stat span { color: var(--muted); font-size: 13px; }

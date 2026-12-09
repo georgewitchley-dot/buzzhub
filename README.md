@@ -44,6 +44,15 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
 - **Organized settings**: Settings has category tabs (Business, Guests, Ordering, Payments, Kitchen and floor, Team), a search box, and only saves what changed.
 
+## Birthdays, downtime and wait quotes
+
+- **Staff birthdays and anniversaries**: the next two weeks on the dashboard, and today's on the pre-shift lineup.
+- **Equipment out of service**: mark the fryer down and the dishes that need it come off the menu by themselves. They come back when it's fixed. Each outage keeps its time, fix and cost.
+- **Quoted versus actual wait**: record the wait the host told the party, then see how close the quotes were, by host, party size and hour.
+- **Delivery problems**: note a short, damaged or wrong item on a delivery with a photo, email the supplier a credit request, and turn it into a credit on their bill.
+- **Missed temperature checks**: get an alert when a fridge or freezer hasn't been checked for a set number of hours.
+- **Lost and found photos** and the **guest card on the floor map** (visits, allergies, notes for the seated party).
+
 ## Shifts, lineup and kitchen cards
 
 - **More on the lock-screen time card**: give away a shift, pick up someone else's, ask for time off (or withdraw it) and set the hours you can work, all with just your PIN. Today's lineup shows there too.

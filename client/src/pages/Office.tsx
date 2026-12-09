@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { LostPhoto, useLostPhotos } from './Upkeep';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
 const day = (sql) => (sql ? new Date(`${String(sql).replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '');
@@ -93,6 +94,7 @@ function Lost() {
   const { can, settings } = useCC(); const toast = useToast();
   const [status, setStatus] = useState('held');
   const [list] = useLive(['office'], () => api(`/staff/office/lost?status=${status}`), [status]);
+  const [photos, reloadPhotos] = useLostPhotos();
   const [add, setAdd] = useState({ description: '', foundWhere: '' });
   const [claim, setClaim] = useState(null);
   if (!list) return null;
@@ -107,7 +109,7 @@ function Lost() {
       <div className="seg">{[['held', 'Holding'], ['claimed', 'Returned'], ['disposed', 'Donated or discarded'], ['all', 'Everything']].map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}</div>
       {list.length === 0 && <Empty title="Nothing here">Items you log stay here until the owner picks them up. After {settings.lost_keep_days || 30} days a manager can donate or discard them.</Empty>}
       {list.length > 0 && <section className="panel"><table className="list"><thead><tr><th>Item</th><th>Found</th><th>By</th><th>Status</th><th /></tr></thead><tbody>{list.map((l) => (
-        <tr key={l.id}><td><b>{l.description}</b>{l.found_where && <div className="dim" style={{ fontSize: 12.5 }}>{l.found_where}</div>}</td>
+        <tr key={l.id}><td><div className="row" style={{ gap: 10 }}><LostPhoto id={l.id} has={photos.has(l.id)} onChange={reloadPhotos} /><div><b>{l.description}</b>{l.found_where && <div className="dim" style={{ fontSize: 12.5 }}>{l.found_where}</div>}</div></div></td>
           <td>{day(l.found_at)}<div className="dim" style={{ fontSize: 12.5 }}>{l.days_held} day{l.days_held === 1 ? '' : 's'}</div></td><td className="muted">{l.found_by_name}</td>
           <td>{l.status === 'held' ? (l.overdue ? <span className="chip amber">Past {settings.lost_keep_days || 30} days</span> : <span className="chip">Holding</span>) : l.status === 'claimed' ? <span className="chip teal">Returned to {l.claimed_name}</span> : <span className="chip">{cap(l.closed_how)}</span>}</td>
           <td className="num">{l.status === 'held' && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn sm" onClick={() => setClaim({ id: l.id, what: l.description, name: '', contact: '' })}>Returned</button>
