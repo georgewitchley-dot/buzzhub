@@ -2,8 +2,8 @@
 call server, weekly report, languages, supplier bills. Needs NODE_DB / PG like contract_growth.py."""
 import os, sqlite3, subprocess, base64
 from contractlib import *
-NODE_DB = os.environ.get('NODE_DB', '/tmp/bh3a/buzzhub.db')
-PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d agent3').split()
+NODE_DB = os.environ.get('NODE_DB', '/tmp/bhm/buzzhub.db')
+PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d merged').split()
 def node_sql(q):
     db = sqlite3.connect(NODE_DB, timeout=10); rows = db.execute(q).fetchall(); db.commit(); db.close(); return rows
 def pg_sql(q):

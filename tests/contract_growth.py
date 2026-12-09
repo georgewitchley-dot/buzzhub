@@ -2,8 +2,8 @@
 Extra env: NODE_DB (the Node server's SQLite file) and PG (psql connection args) to seed both databases."""
 import os, sqlite3, subprocess, uuid
 from contractlib import *
-NODE_DB = os.environ.get('NODE_DB', '/tmp/bh3a/buzzhub.db')
-PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d agent3').split()
+NODE_DB = os.environ.get('NODE_DB', '/tmp/bhm/buzzhub.db')
+PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d merged').split()
 def both_sql(q):
     """Run the same statement on the Node SQLite file and the Go Postgres database; returns the SQLite rows."""
     db = sqlite3.connect(NODE_DB, timeout=10); cur = db.execute(q); rows = cur.fetchall(); db.commit(); db.close()

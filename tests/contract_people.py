@@ -2,7 +2,7 @@
 import datetime, os
 from contractlib import *
 JN, JG, AN, AG = '/tmp/j9_ppl_n', '/tmp/j9_ppl_g', '/tmp/j9_ppl_an', '/tmp/j9_ppl_ag'
-NODE_DATA = os.environ.get('NODE_DATA', '/tmp/bh9'); PGDB = os.environ.get('PGDB', 'agent9')
+NODE_DATA = os.environ.get('NODE_DATA', '/tmp/bhm'); PGDB = os.environ.get('PGDB', 'merged')
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', AN); login(G, '5791', AG)
 
 day = (datetime.date.today() + datetime.timedelta(days=9)).isoformat()
