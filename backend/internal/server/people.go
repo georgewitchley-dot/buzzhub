@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
 )
@@ -121,11 +122,203 @@ func peoplePlural(n int64, one, many string) string {
 	return many
 }
 
+/* ===== availability, time off and swaps as functions (Node's h.peopleAct), shared with the lock-screen time card ===== */
+
+// peopleAvailabilityDays is parse(z.object({ days: availabilityDays }), body).days.
+func peopleAvailabilityDays(raw any) ([]any, error) {
+	hm := func() *valid.StringS { return valid.String().Regex(`^(\d{2}:\d{2})?$`) }
+	el := valid.Ordered("dow", valid.Int().Min(0).Max(6), "available", valid.Bool(), "start", hm(), "end", hm())
+	b, verr := valid.Obj(valid.Object(map[string]valid.Schema{"days": valid.Array(el)}), raw)
+	lenMsg := ""
+	if rm, ok := raw.(map[string]any); ok {
+		if arr, ok := rm["days"].([]any); ok && len(arr) != 7 {
+			if len(arr) < 7 {
+				lenMsg = "days: Too small: expected array to have exactly 7 items"
+			} else {
+				lenMsg = "days: Too big: expected array to have exactly 7 items"
+			}
+		}
+	}
+	if verr != nil || lenMsg != "" {
+		msg := lenMsg
+		if verr != nil {
+			msg = verr.Error()
+			if lenMsg != "" {
+				msg += "; " + lenMsg
+			}
+		}
+		return nil, bad(msg)
+	}
+	return b["days"].([]any), nil
+}
+
+// peopleTimeOffSchema is timeOffSchema.
+func peopleTimeOffSchema() *valid.ObjectS {
+	ymd := func() *valid.StringS { return valid.String().Regex(`^\d{4}-\d{2}-\d{2}$`) }
+	return valid.Ordered("start", ymd(), "end", ymd(), "reason", valid.String().Trim().Max(120).Optional())
+}
+
+// peopleSwapOfferSchema is swapOfferSchema.
+func peopleSwapOfferSchema() *valid.ObjectS {
+	return valid.Ordered("scheduleId", valid.Int(), "toUser", valid.Int().Nullable().Optional(), "note", valid.String().Trim().Max(120).Optional())
+}
+
+func (c *C) peopleActAvailability(u *auth.User, days []any, ip string) error {
+	for _, d := range days {
+		m := d.(valid.M)
+		if _, err := c.Run(`INSERT INTO availability (user_id, dow, available, start_time, end_time) VALUES (?,?,?,?,?) ON CONFLICT(user_id, dow) DO UPDATE SET available = excluded.available, start_time = excluded.start_time, end_time = excluded.end_time`,
+			u.ID, m["dow"], m["available"], orNil(m["start"]), orNil(m["end"])); err != nil {
+			return err
+		}
+	}
+	if err := c.AuditAs(u, "availability.set", "", ip); err != nil {
+		return err
+	}
+	c.Notify("shifts")
+	return nil
+}
+
+func (c *C) peopleActTimeOff(u *auth.User, b valid.M, ip string) error {
+	start, end := str(b["start"]), str(b["end"])
+	if end < start {
+		return bad("The last day is before the first day")
+	}
+	if start < c.teamToday() {
+		return bad("Pick days from today on")
+	}
+	if _, err := c.Run(`INSERT INTO time_off (user_id, start_date, end_date, reason) VALUES (?,?,?,?)`, u.ID, start, end, orNil(b["reason"])); err != nil {
+		return err
+	}
+	clash, err := c.N(`SELECT COUNT(*) n FROM schedule WHERE user_id = ? AND substr(start_local,1,10) BETWEEN ? AND ?`, u.ID, start, end)
+	if err != nil {
+		return err
+	}
+	msg := u.Name + " asked for " + start
+	if end != start {
+		msg += " to " + end
+	}
+	msg += " off"
+	if clash > 0 {
+		msg += fmt.Sprintf(" (they're scheduled for %d shift%s)", clash, peoplePlural(clash, "", "s"))
+	}
+	c.peopleTellManagers(c.S()["business_name"]+": time off request", msg+".")
+	if err := c.AuditAs(u, "timeoff.request", start+".."+end, ip); err != nil {
+		return err
+	}
+	c.Notify("shifts")
+	return nil
+}
+
+func (c *C) peopleActCancelTimeOff(u *auth.User, id int64) error {
+	if _, err := c.Run(`UPDATE time_off SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status IN ('pending','approved')`, id, u.ID); err != nil {
+		return err
+	}
+	c.Notify("shifts")
+	return nil
+}
+
+func (c *C) peopleActOfferSwap(u *auth.User, b valid.M, ip string) error {
+	sh, err := c.One(`SELECT * FROM schedule WHERE id = ? AND user_id = ?`, b["scheduleId"], u.ID)
+	if err != nil {
+		return err
+	}
+	if sh == nil {
+		return forbidden("That is not your shift")
+	}
+	sl := str(sh["start_local"])
+	if teamSlice(sl, 0, 10) < c.teamToday() {
+		return bad("That shift has passed")
+	}
+	if n, err := c.N(`SELECT COUNT(*) FROM shift_swaps WHERE schedule_id = ? AND status IN ('open','claimed')`, sh["id"]); err != nil {
+		return err
+	} else if n > 0 {
+		return conflict("You already offered this shift")
+	}
+	if _, err := c.Run(`INSERT INTO shift_swaps (schedule_id, from_user, to_user, note) VALUES (?,?,?,?)`, sh["id"], u.ID, orNil(b["toUser"]), orNil(b["note"])); err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("%s wants someone to take %s–%s.", u.Name, peopleNice(sl), teamSlice(str(sh["end_local"]), 11, 99))
+	if truthy(b["toUser"]) {
+		c.peopleTellUser(i64(b["toUser"]), "Can you take a shift?", msg)
+	} else {
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{"staff", "manager"}, M{"title": "Shift up for grabs", "body": msg, "tag": "swap", "url": "/my-shifts"}, 0)
+	}
+	if err := c.AuditAs(u, "swap.offer", peopleNice(sl), ip); err != nil {
+		return err
+	}
+	c.Notify("shifts")
+	return nil
+}
+
+func (c *C) peopleActClaimSwap(u *auth.User, id int64, ip string) error {
+	w, err := c.One(`SELECT w.*, s.start_local, s.end_local FROM shift_swaps w JOIN schedule s ON s.id = w.schedule_id WHERE w.id = ? AND w.status = 'open'`, id)
+	if err != nil {
+		return err
+	}
+	if w == nil || i64(w["from_user"]) == u.ID || (truthy(w["to_user"]) && i64(w["to_user"]) != u.ID) {
+		return conflict("This shift is no longer open")
+	}
+	sl, el := str(w["start_local"]), str(w["end_local"])
+	issues, err := c.peopleShiftConflicts(u.ID, teamSlice(sl, 0, 10), teamSlice(sl, 11, 99), teamSlice(el, 11, 99))
+	if err != nil {
+		return err
+	}
+	if _, err := c.Run(`UPDATE shift_swaps SET status = 'claimed', claimed_by = ? WHERE id = ?`, u.ID, w["id"]); err != nil {
+		return err
+	}
+	from, err := c.peopleName(w["from_user"])
+	if err != nil {
+		return err
+	}
+	note := ""
+	if len(issues) > 0 {
+		note = " Note: " + strings.Join(issues, ", ") + "."
+	}
+	c.peopleTellManagers(c.S()["business_name"]+": approve a shift swap", fmt.Sprintf("%s will take %s's %s shift.%s", u.Name, from, peopleNice(sl), note))
+	if err := c.AuditAs(u, "swap.claim", peopleNice(sl), ip); err != nil {
+		return err
+	}
+	c.Notify("shifts")
+	return nil
+}
+
+func (c *C) peopleActCancelSwap(u *auth.User, id int64) error {
+	if _, err := c.Run(`UPDATE shift_swaps SET status = 'cancelled' WHERE id = ? AND from_user = ? AND status IN ('open','claimed')`, id, u.ID); err != nil {
+		return err
+	}
+	c.Notify("shifts")
+	return nil
+}
+
+// peopleOpenSwapsFor is act.openSwapsFor(uid): shifts others offered that this person may pick up.
+func (c *C) peopleOpenSwapsFor(uid int64) ([]store.Row, error) {
+	return c.All(`SELECT w.id, w.note, s.start_local, s.end_local, s.role_note, u.name from_name FROM shift_swaps w JOIN schedule s ON s.id = w.schedule_id JOIN users u ON u.id = w.from_user WHERE w.status = 'open' AND w.from_user <> ? AND (w.to_user IS NULL OR w.to_user = ?) AND substr(s.start_local,1,10) >= ? ORDER BY s.start_local LIMIT 20`, uid, uid, c.teamToday())
+}
+
+// peopleAvailabilityOf is act.availabilityOf(uid): the seven weekdays, available all day unless set.
+func (c *C) peopleAvailabilityOf(uid int64) ([]M, error) {
+	avail, err := c.All(`SELECT * FROM availability WHERE user_id = ?`, uid)
+	if err != nil {
+		return nil, err
+	}
+	days := []M{}
+	for i, d := range peopleDays {
+		m := M{"dow": i, "day": d, "available": true, "start": "", "end": ""}
+		for _, x := range avail {
+			if i64(x["dow"]) == int64(i) {
+				m["available"], m["start"], m["end"] = truthy(x["available"]), str(x["start_time"]), str(x["end_time"])
+				break
+			}
+		}
+		days = append(days, m)
+	}
+	return days, nil
+}
+
 func (a *App) registerPeople(rt *router) {
 	a.G["shiftConflicts"] = func(c *C, args ...any) (any, error) {
 		return c.peopleShiftConflicts(args[0], str(args[1]), str(args[2]), str(args[3]))
 	}
-	ymd := func() *valid.StringS { return valid.String().Regex(`^\d{4}-\d{2}-\d{2}$`) }
 
 	/* ===== my schedule ===== */
 	rt.staff("GET /me/schedule", "staff", func(c *C) error {
@@ -138,10 +331,6 @@ func (a *App) registerPeople(rt *router) {
 		if err != nil {
 			return err
 		}
-		avail, err := c.All(`SELECT * FROM availability WHERE user_id = ?`, uid)
-		if err != nil {
-			return err
-		}
 		timeOff, err := c.All(`SELECT * FROM time_off WHERE user_id = ? AND end_date >= ? ORDER BY start_date`, uid, addDays(today, -30))
 		if err != nil {
 			return err
@@ -150,89 +339,30 @@ func (a *App) registerPeople(rt *router) {
 		if err != nil {
 			return err
 		}
-		days := []M{}
-		for i, d := range peopleDays {
-			m := M{"dow": i, "day": d, "available": true, "start": "", "end": ""}
-			for _, x := range avail {
-				if i64(x["dow"]) == int64(i) {
-					m["available"], m["start"], m["end"] = truthy(x["available"]), str(x["start_time"]), str(x["end_time"])
-					break
-				}
-			}
-			days = append(days, m)
+		days, err := c.peopleAvailabilityOf(uid)
+		if err != nil {
+			return err
 		}
 		return c.JSON(M{"shifts": shifts, "openSwaps": openSwaps, "timeOff": timeOff, "availability": days, "team": team})
 	})
 	rt.staff("PUT /me/availability", "staff", func(c *C) error {
-		hm := func() *valid.StringS { return valid.String().Regex(`^(\d{2}:\d{2})?$`) }
-		el := valid.Ordered("dow", valid.Int().Min(0).Max(6), "available", valid.Bool(), "start", hm(), "end", hm())
-		raw := c.Raw()
-		b, verr := valid.Obj(valid.Object(map[string]valid.Schema{"days": valid.Array(el)}), raw)
-		lenMsg := ""
-		if rm, ok := raw.(map[string]any); ok {
-			if arr, ok := rm["days"].([]any); ok && len(arr) != 7 {
-				if len(arr) < 7 {
-					lenMsg = "days: Too small: expected array to have exactly 7 items"
-				} else {
-					lenMsg = "days: Too big: expected array to have exactly 7 items"
-				}
-			}
-		}
-		if verr != nil || lenMsg != "" {
-			msg := lenMsg
-			if verr != nil {
-				msg = verr.Error()
-				if lenMsg != "" {
-					msg += "; " + lenMsg
-				}
-			}
-			return bad(msg)
-		}
-		for _, d := range b["days"].([]any) {
-			m := d.(valid.M)
-			if _, err := c.Run(`INSERT INTO availability (user_id, dow, available, start_time, end_time) VALUES (?,?,?,?,?) ON CONFLICT(user_id, dow) DO UPDATE SET available = excluded.available, start_time = excluded.start_time, end_time = excluded.end_time`,
-				c.U.ID, m["dow"], m["available"], orNil(m["start"]), orNil(m["end"])); err != nil {
-				return err
-			}
-		}
-		if err := c.Audit("availability.set", ""); err != nil {
+		days, err := peopleAvailabilityDays(c.Raw())
+		if err != nil {
 			return err
 		}
-		c.Notify("shifts")
+		if err := c.peopleActAvailability(c.U, days, c.IP()); err != nil {
+			return err
+		}
 		return c.OK()
 	})
 	rt.staff("POST /me/time-off", "staff", func(c *C) error {
-		b, err := c.Body(valid.Ordered("start", ymd(), "end", ymd(), "reason", valid.String().Trim().Max(120).Optional()))
+		b, err := c.Body(peopleTimeOffSchema())
 		if err != nil {
 			return err
 		}
-		start, end := str(b["start"]), str(b["end"])
-		if end < start {
-			return bad("The last day is before the first day")
-		}
-		if start < c.teamToday() {
-			return bad("Pick days from today on")
-		}
-		if _, err := c.Run(`INSERT INTO time_off (user_id, start_date, end_date, reason) VALUES (?,?,?,?)`, c.U.ID, start, end, orNil(b["reason"])); err != nil {
+		if err := c.peopleActTimeOff(c.U, b, c.IP()); err != nil {
 			return err
 		}
-		clash, err := c.N(`SELECT COUNT(*) n FROM schedule WHERE user_id = ? AND substr(start_local,1,10) BETWEEN ? AND ?`, c.U.ID, start, end)
-		if err != nil {
-			return err
-		}
-		msg := c.U.Name + " asked for " + start
-		if end != start {
-			msg += " to " + end
-		}
-		msg += " off"
-		if clash > 0 {
-			msg += fmt.Sprintf(" (they're scheduled for %d shift%s)", clash, peoplePlural(clash, "", "s"))
-		}
-		c.peopleTellManagers(c.S()["business_name"]+": time off request", msg+".")
-		if err := c.Audit("timeoff.request", start+".."+end); err != nil {
-			return err
-		}
-		c.Notify("shifts")
 		return c.OK()
 	})
 	rt.staff("POST /me/time-off/{id}/cancel", "staff", func(c *C) error {
@@ -240,46 +370,19 @@ func (a *App) registerPeople(rt *router) {
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`UPDATE time_off SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status IN ('pending','approved')`, id, c.U.ID); err != nil {
+		if err := c.peopleActCancelTimeOff(c.U, id); err != nil {
 			return err
 		}
-		c.Notify("shifts")
 		return c.OK()
 	})
 	rt.staff("POST /me/swaps", "staff", func(c *C) error {
-		b, err := c.Body(valid.Ordered("scheduleId", valid.Int(), "toUser", valid.Int().Nullable().Optional(), "note", valid.String().Trim().Max(120).Optional()))
+		b, err := c.Body(peopleSwapOfferSchema())
 		if err != nil {
 			return err
 		}
-		sh, err := c.One(`SELECT * FROM schedule WHERE id = ? AND user_id = ?`, b["scheduleId"], c.U.ID)
-		if err != nil {
+		if err := c.peopleActOfferSwap(c.U, b, c.IP()); err != nil {
 			return err
 		}
-		if sh == nil {
-			return forbidden("That is not your shift")
-		}
-		sl := str(sh["start_local"])
-		if teamSlice(sl, 0, 10) < c.teamToday() {
-			return bad("That shift has passed")
-		}
-		if n, err := c.N(`SELECT COUNT(*) FROM shift_swaps WHERE schedule_id = ? AND status IN ('open','claimed')`, sh["id"]); err != nil {
-			return err
-		} else if n > 0 {
-			return conflict("You already offered this shift")
-		}
-		if _, err := c.Run(`INSERT INTO shift_swaps (schedule_id, from_user, to_user, note) VALUES (?,?,?,?)`, sh["id"], c.U.ID, orNil(b["toUser"]), orNil(b["note"])); err != nil {
-			return err
-		}
-		msg := fmt.Sprintf("%s wants someone to take %s–%s.", c.U.Name, peopleNice(sl), teamSlice(str(sh["end_local"]), 11, 99))
-		if truthy(b["toUser"]) {
-			c.peopleTellUser(i64(b["toUser"]), "Can you take a shift?", msg)
-		} else {
-			a.pushToUsers(c.Ctx, c.Tx, []string{"staff", "manager"}, M{"title": "Shift up for grabs", "body": msg, "tag": "swap", "url": "/my-shifts"}, 0)
-		}
-		if err := c.Audit("swap.offer", peopleNice(sl)); err != nil {
-			return err
-		}
-		c.Notify("shifts")
 		return c.OK()
 	})
 	rt.staff("POST /swaps/{id}/claim", "staff", func(c *C) error {
@@ -287,34 +390,9 @@ func (a *App) registerPeople(rt *router) {
 		if err != nil {
 			return err
 		}
-		w, err := c.One(`SELECT w.*, s.start_local, s.end_local FROM shift_swaps w JOIN schedule s ON s.id = w.schedule_id WHERE w.id = ? AND w.status = 'open'`, id)
-		if err != nil {
+		if err := c.peopleActClaimSwap(c.U, id, c.IP()); err != nil {
 			return err
 		}
-		if w == nil || i64(w["from_user"]) == c.U.ID || (truthy(w["to_user"]) && i64(w["to_user"]) != c.U.ID) {
-			return conflict("This shift is no longer open")
-		}
-		sl, el := str(w["start_local"]), str(w["end_local"])
-		issues, err := c.peopleShiftConflicts(c.U.ID, teamSlice(sl, 0, 10), teamSlice(sl, 11, 99), teamSlice(el, 11, 99))
-		if err != nil {
-			return err
-		}
-		if _, err := c.Run(`UPDATE shift_swaps SET status = 'claimed', claimed_by = ? WHERE id = ?`, c.U.ID, w["id"]); err != nil {
-			return err
-		}
-		from, err := c.peopleName(w["from_user"])
-		if err != nil {
-			return err
-		}
-		note := ""
-		if len(issues) > 0 {
-			note = " Note: " + strings.Join(issues, ", ") + "."
-		}
-		c.peopleTellManagers(c.S()["business_name"]+": approve a shift swap", fmt.Sprintf("%s will take %s's %s shift.%s", c.U.Name, from, peopleNice(sl), note))
-		if err := c.Audit("swap.claim", peopleNice(sl)); err != nil {
-			return err
-		}
-		c.Notify("shifts")
 		return c.OK()
 	})
 	rt.staff("POST /swaps/{id}/cancel", "staff", func(c *C) error {
@@ -322,10 +400,9 @@ func (a *App) registerPeople(rt *router) {
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`UPDATE shift_swaps SET status = 'cancelled' WHERE id = ? AND from_user = ? AND status IN ('open','claimed')`, id, c.U.ID); err != nil {
+		if err := c.peopleActCancelSwap(c.U, id); err != nil {
 			return err
 		}
-		c.Notify("shifts")
 		return c.OK()
 	})
 

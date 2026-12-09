@@ -70,6 +70,9 @@ const clockTime = (t: string) => { const [h, m] = t.split(':').map(Number); retu
 const ACTION_LABEL: Record<string, string> = { in: 'Clock in', out: 'Clock out', break_start: 'Start break', break_end: 'End break' };
 
 /** Lock screen: after a PIN in "Clock in or out" mode, this panel shows the person's own time card. */
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const fullWeek = (list: any[] = []) => DOW.map((_, dow) => { const f = list.find((a: any) => a.dow === dow); return f ? { dow, available: !!f.available, start: f.start || '', end: f.end || '' } : { dow, available: true, start: '', end: '' }; });
+
 export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any; onClose: () => void }) {
   const [d, setD] = useState<any>(first);
   const [busy, setBusy] = useState(false);
@@ -95,6 +98,18 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
       if (e.data?.needsManager && action === 'in') setMgr({ message: e.message, pin: '' });
       else setMsg(e.message);
     } finally { setBusy(false); }
+  };
+
+  const [panel, setPanel] = useState('');
+  const [off, setOff] = useState<any>({ start: '', end: '', reason: '' });
+  const [avail, setAvail] = useState<any[]>([]);
+  const ask = async (kind: string, body: any, okText: string) => {
+    if (busy) return false; setBusy(true); setMsg(''); poke(60000);
+    try {
+      await api('/auth/timecard/request', { method: 'POST', body: { pin, kind, ...body } });
+      const r = await api('/auth/timecard', { method: 'POST', body: { pin, action: 'check' } });
+      setD(r); setDone({ action: kind, text: okText }); return true;
+    } catch (e: any) { setMsg(e.message); return false; } finally { setBusy(false); }
   };
 
   const c = d.card || {}; const x = d.extra || {};
@@ -140,14 +155,67 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
         </section>
         <section className="tc-box">
           <h3>My schedule</h3>
-          {x.upcoming?.length ? <table className="list tc-table"><tbody>{x.upcoming.map((s: any, i: number) => (
-            <tr key={i}><td>{dayName(s.day)}</td><td>{clockTime(s.start)} to {clockTime(s.end)}</td><td className="muted">{s.position}</td></tr>
+          {x.upcoming?.length ? <table className="list tc-table"><tbody>{x.upcoming.map((s: any) => (
+            <tr key={s.id}><td>{dayName(s.day)}</td><td>{clockTime(s.start)} to {clockTime(s.end)}<div className="muted" style={{ fontSize: 12 }}>{s.position}</div></td>
+              <td className="num">{s.swap === 'open' ? <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ask('swap_cancel', { id: s.swapId }, 'Shift taken back')}>Take back</button>
+                : s.swap === 'claimed' ? <span className="chip amber">Picked up, waiting</span>
+                : <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ask('swap_offer', { scheduleId: s.id }, 'Shift posted for others to pick up')}>Give away</button>}</td></tr>
           ))}</tbody></table> : <p className="muted">No shifts scheduled in the next two weeks.</p>}
         </section>
-        {(x.timeOff?.length > 0 || x.gear?.length > 0 || x.quizzes?.length > 0) && (
+        {x.lineup && (
+          <section className="tc-box tc-lineup">
+            <h3>Today's lineup</h3>
+            {x.lineup.note && <p>{x.lineup.note}</p>}
+            {x.lineup.specials && <p><b>Specials:</b> {x.lineup.specials}</p>}
+            {x.lineup.focus && <p><b>Focus:</b> {x.lineup.focus}</p>}
+            {x.lineup.eightySixed?.length > 0 && <p><b>86'd:</b> {x.lineup.eightySixed.join(', ')}</p>}
+            {x.lineup.low?.length > 0 && <p><b>Running low:</b> {x.lineup.low.map((l: any) => `${l.name} (${l.left})`).join(', ')}</p>}
+            <p className="muted">{x.lineup.bookings || 0} bookings, {x.lineup.bookingCovers || 0} covers{x.lineup.bigParties?.length ? `. Big parties: ${x.lineup.bigParties.map((b: any) => `${b.size} at ${clockTime(b.time)}`).join(', ')}` : ''}</p>
+          </section>
+        )}
+        {x.openSwaps?.length > 0 && (
+          <section className="tc-box">
+            <h3>Shifts up for grabs</h3>
+            <table className="list tc-table"><tbody>{x.openSwaps.map((w: any) => (
+              <tr key={w.id}><td>{dayName(w.day)}</td><td>{clockTime(w.start)} to {clockTime(w.end)}<div className="muted" style={{ fontSize: 12 }}>{w.from}{w.position ? `, ${w.position}` : ''}{w.note ? `: ${w.note}` : ''}</div></td>
+                <td className="num"><button type="button" className="btn sm primary" disabled={busy} onClick={() => ask('swap_claim', { id: w.id }, 'Picked up. A manager will confirm it.')}>Pick up</button></td></tr>
+            ))}</tbody></table>
+          </section>
+        )}
+        <section className="tc-box">
+          <div className="row"><h3 className="grow">Time off</h3>{panel !== 'off' && <button type="button" className="btn ghost sm" onClick={() => { setPanel('off'); setOff({ start: '', end: '', reason: '' }); }}>Ask for time off</button>}</div>
+          {x.timeOff?.map((t: any) => <div key={`t${t.id}`} className="row" style={{ gap: 8 }}><span className="grow">{dayName(t.start_date)}{t.end_date !== t.start_date ? ` to ${dayName(t.end_date)}` : ''}: <b>{t.status === 'approved' ? 'approved' : 'waiting for a manager'}</b></span>{t.status === 'pending' && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ask('cancel_time_off', { id: t.id }, 'Request withdrawn')}>Withdraw</button>}</div>)}
+          {!x.timeOff?.length && panel !== 'off' && <p className="muted">Nothing booked.</p>}
+          {panel === 'off' && (
+            <div className="stack" style={{ gap: 8, marginTop: 6 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <label className="field grow"><span>From</span><input className="input" type="date" value={off.start} onChange={(e) => setOff({ ...off, start: e.target.value, end: off.end && off.end >= e.target.value ? off.end : e.target.value })} /></label>
+                <label className="field grow"><span>To</span><input className="input" type="date" value={off.end} min={off.start} onChange={(e) => setOff({ ...off, end: e.target.value })} /></label>
+              </div>
+              <input className="input" placeholder="Reason (optional)" maxLength={120} value={off.reason} onChange={(e) => setOff({ ...off, reason: e.target.value })} />
+              <div className="row" style={{ gap: 8 }}><button type="button" className="btn primary sm" disabled={busy || !off.start} onClick={() => ask('time_off', { start: off.start, end: off.end || off.start, ...(off.reason ? { reason: off.reason } : {}) }, 'Sent to your manager').then((ok) => ok && setPanel(''))}>Send request</button><button type="button" className="btn ghost sm" onClick={() => setPanel('')}>Cancel</button></div>
+            </div>
+          )}
+        </section>
+        <section className="tc-box">
+          <div className="row"><h3 className="grow">When I can work</h3>{panel !== 'avail' && <button type="button" className="btn ghost sm" onClick={() => { setPanel('avail'); setAvail(fullWeek(x.availability)); }}>Change</button>}</div>
+          {panel !== 'avail' ? <p className="tc-avail">{fullWeek(x.availability).map((a: any) => <span key={a.dow} className={a.available ? '' : 'off'}><b>{DOW[a.dow]}</b> {a.available ? (a.start || a.end ? `${a.start ? clockTime(a.start) : 'open'} to ${a.end ? clockTime(a.end) : 'close'}` : 'any time') : 'off'}</span>)}</p> : (
+            <div className="stack" style={{ gap: 6 }}>
+              {avail.map((a: any, i: number) => (
+                <div key={a.dow} className="row" style={{ gap: 6 }}>
+                  <label className="row" style={{ width: 86, gap: 6 }}><input type="checkbox" checked={a.available} onChange={(e) => setAvail(avail.map((y: any, j: number) => j === i ? { ...y, available: e.target.checked } : y))} />{DOW[a.dow]}</label>
+                  <input className="input" type="time" aria-label={`${DOW[a.dow]} from`} disabled={!a.available} value={a.start} onChange={(e) => setAvail(avail.map((y: any, j: number) => j === i ? { ...y, start: e.target.value } : y))} />
+                  <input className="input" type="time" aria-label={`${DOW[a.dow]} until`} disabled={!a.available} value={a.end} onChange={(e) => setAvail(avail.map((y: any, j: number) => j === i ? { ...y, end: e.target.value } : y))} />
+                </div>
+              ))}
+              <p className="dim" style={{ fontSize: 12 }}>Leave the times empty for any time that day.</p>
+              <div className="row" style={{ gap: 8 }}><button type="button" className="btn primary sm" disabled={busy} onClick={() => ask('availability', { days: avail }, 'Availability saved').then((ok) => ok && setPanel(''))}>Save</button><button type="button" className="btn ghost sm" onClick={() => setPanel('')}>Cancel</button></div>
+            </div>
+          )}
+        </section>
+        {(x.gear?.length > 0 || x.quizzes?.length > 0) && (
           <section className="tc-box">
             <h3>For you</h3>
-            {x.timeOff?.map((t: any) => <p key={`t${t.id}`}>Time off {dayName(t.start_date)}{t.end_date !== t.start_date ? ` to ${dayName(t.end_date)}` : ''}: <b>{t.status === 'approved' ? 'approved' : 'waiting for a manager'}</b></p>)}
             {x.gear?.length > 0 && <p>You have: {x.gear.map((g: any) => g.name).join(', ')}. Return it before you leave.</p>}
             {x.quizzes?.length > 0 && <p>Quizzes to take: {x.quizzes.map((q: any) => q.title).join(', ')}. Open the command center, then Back office.</p>}
           </section>

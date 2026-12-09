@@ -30,6 +30,7 @@ import { Deals, Goals, Training } from './Plus';
 import { Labels, Waste } from './More';
 import { Office } from './Office';
 import { Counter } from './Counter';
+import { Lineup, MenuEngineeringPage, Mileage, Prices, Recipes, Sections } from './Huddle';
 import { Equipment, LogBanner, LogBook, SupplierBills, TableCalls, TipOuts, WeeklyReport } from './Owner';
 import { Safe, StockCount } from './Smart';
 import { OnClockChip } from './Clock';
@@ -71,6 +72,7 @@ const NAV = [
   { g: 'front', to: '/chats', icon: 'bell', label: 'Messages', chat: true, when: (s) => s?.chat_enabled === '1' },
   { g: 'front', to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
   { g: 'front', to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
+  { g: 'front', to: '/sections', icon: 'floor', label: 'Floor sections', when: (s) => s?.business_type === 'restaurant' },
   { g: 'front', to: '/deliveries', icon: 'pin', label: 'Deliveries', when: (s) => s?.online_enabled === '1' && s?.online_delivery === '1' },
   { g: 'front', to: '/rooms', icon: 'calendar', label: 'Private rooms', min: 'manager' },
   { g: 'front', to: '/delivery-zones', icon: 'pin', label: 'Delivery zones', min: 'manager', when: (s) => s?.online_delivery === '1' },
@@ -87,17 +89,22 @@ const NAV = [
   { g: 'kitchen', to: '/use-first', icon: 'box', label: 'Use first' },
   { g: 'kitchen', to: '/labels', icon: 'print', label: 'Labels' },
   { g: 'kitchen', to: '/prep', icon: 'flame', label: 'Prep list', when: (s) => s?.business_type !== 'service' },
+  { g: 'kitchen', to: '/recipes', icon: 'list', label: 'Recipe cards' },
   { g: 'kitchen', to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'stock', to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
   { g: 'stock', to: '/deals', icon: 'gift', label: 'Deals', min: 'manager' },
   { g: 'stock', to: '/inventory', icon: 'box', label: 'Inventory', min: 'manager' },
   { g: 'stock', to: '/count', icon: 'qr', label: 'Stock count', min: 'manager' },
   { g: 'stock', to: '/purchasing', icon: 'bag', label: 'Purchasing', min: 'manager' },
+  { g: 'stock', to: '/supplier-prices', icon: 'bag', label: 'Supplier prices', min: 'manager' },
+  { g: 'stock', to: '/menu-engineering', icon: 'chart', label: 'Menu engineering', min: 'manager' },
   { g: 'stock', to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
   { g: 'team', to: '/training', icon: 'star', label: 'Training' },
   { g: 'team', to: '/certificates', icon: 'check', label: 'Certificates' },
   { g: 'team', to: '/shifts', icon: 'clock', label: 'Shifts' },
   { g: 'team', to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
+  { g: 'team', to: '/lineup', icon: 'list', label: 'Pre-shift lineup' },
+  { g: 'team', to: '/mileage', icon: 'pin', label: 'Driver mileage', when: (s) => s?.online_delivery === '1' },
   { g: 'team', to: '/performance', icon: 'star', label: 'Team performance', min: 'manager' },
   { g: 'team', to: '/tips', icon: 'cash', label: 'Tips', min: 'manager' },
   { g: 'team', to: '/tipouts', icon: 'cash', label: 'Tip-outs', min: 'manager' },
@@ -374,6 +381,12 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="equipment" element={<Equipment />} />
                   <Route path="office" element={<Office />} />
                   <Route path="counter" element={<Counter />} />
+                  <Route path="lineup" element={<Lineup />} />
+                  <Route path="sections" element={<Sections />} />
+                  <Route path="supplier-prices" element={<Prices />} />
+                  <Route path="menu-engineering" element={<MenuEngineeringPage />} />
+                  <Route path="mileage" element={<Mileage />} />
+                  <Route path="recipes" element={<Recipes />} />
                   {can('manager') && <Route path="tipouts" element={<TipOuts />} />}
                   {can('owner') && <Route path="supplier-bills" element={<SupplierBills />} />}
                   {can('owner') && <Route path="report" element={<WeeklyReport />} />}

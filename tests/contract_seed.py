@@ -20,7 +20,7 @@ for base, lab in [(N, 'node'), (G, 'go')]:
 js = f"""const D=require('better-sqlite3');const d=new D('{NODE_DATA}/buzzhub.db',{{readonly:true}});const o={{}};
 for (const t of d.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()) o[t.name]=d.prepare(`SELECT COUNT(*) n FROM "${{t.name}}"`).get().n;
 console.log(JSON.stringify(o))"""
-node_counts = json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=True, cwd='/home/claude/buzzhub/server').stdout)
+node_counts = json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=True, cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server')).stdout)
 sql = "SELECT string_agg(format('SELECT %L t, COUNT(*) n FROM public.%I', table_name, table_name), ' UNION ALL ') FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"
 psql = ['psql', '-h', '/tmp', '-p', '54329', '-U', 'buzzhub', '-d', PGDB, '-tAF', '\t', '-c']
 q = subprocess.run(psql + [sql], capture_output=True, text=True).stdout.strip()

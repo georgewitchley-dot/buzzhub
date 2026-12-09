@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, currentSlug, currentTz, getJwtSecret } from './db.js';
 import { findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } from './security.js';
 import { dayBounds } from './ops.js';
+import { availabilityDays, timeOffSchema, swapOfferSchema } from './people.js';
 
 registerSchema((db) => {
   const cols = db.prepare('PRAGMA table_info(shifts)').all().map((c) => c.name);
@@ -125,12 +126,14 @@ export function registerTimeClock({ app, staff, h }) {
   // Nothing is signed in; every call carries the PIN again, so closing the panel is all it takes to leave.
   const lockExtras = (user) => {
     const today = localToday();
-    const upcoming = db.prepare('SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local LIMIT 30')
-      .all(user.id, today, addDays(today, 13)).map((x) => ({ day: x.start_local.slice(0, 10), start: x.start_local.slice(11), end: x.end_local.slice(11), position: x.role_note || '' }));
+    const upcoming = db.prepare("SELECT s.id, s.start_local, s.end_local, s.role_note, (SELECT w.status FROM shift_swaps w WHERE w.schedule_id = s.id AND w.status IN ('open','claimed') LIMIT 1) swap, (SELECT w.id FROM shift_swaps w WHERE w.schedule_id = s.id AND w.status IN ('open','claimed') LIMIT 1) swap_id FROM schedule s WHERE s.user_id = ? AND substr(s.start_local,1,10) >= ? AND substr(s.start_local,1,10) <= ? ORDER BY s.start_local LIMIT 30")
+      .all(user.id, today, addDays(today, 13)).map((x) => ({ id: x.id, day: x.start_local.slice(0, 10), start: x.start_local.slice(11), end: x.end_local.slice(11), position: x.role_note || '', swap: x.swap || null, swapId: x.swap_id || null }));
     const timeOff = db.prepare("SELECT id, start_date, end_date, reason, status FROM time_off WHERE user_id = ? AND end_date >= ? AND status IN ('pending','approved') ORDER BY start_date LIMIT 10").all(user.id, today);
     const quizzes = db.prepare('SELECT q.id, q.title FROM quizzes q WHERE q.active = 1 AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = ? AND a.passed = 1) ORDER BY q.id').all(user.id);
     const u = db.prepare('SELECT hourly_cents FROM users WHERE id = ?').get(user.id);
-    return { upcoming, timeOff, gear: h.gearHeldBy?.(user.id) || [], quizzes, hourlyCents: u?.hourly_cents || 0 };
+    const swaps = h.peopleAct ? h.peopleAct.openSwapsFor(user.id).map((w) => ({ id: w.id, day: w.start_local.slice(0, 10), start: w.start_local.slice(11), end: w.end_local.slice(11), position: w.role_note || '', from: w.from_name.split(' ')[0], note: w.note || '' })) : [];
+    return { upcoming, timeOff, gear: h.gearHeldBy?.(user.id) || [], quizzes, hourlyCents: u?.hourly_cents || 0, openSwaps: swaps,
+      availability: h.peopleAct ? h.peopleAct.availabilityOf(user.id) : [], lineup: h.lineupFor?.(today) || null };
   };
   app.post('/api/auth/timecard', wrap(async (req, res) => {
     const ip = clientIp(req); const wait = loginBlocked(ip);
@@ -141,11 +144,30 @@ export function registerTimeClock({ app, staff, h }) {
     clearLoginFails(ip);
     let result = null; let approval = null;
     if (b.action === 'in') approval = await h.punchGuard?.({ user, action: 'in', managerPin: b.managerPin, ip, where: 'lock screen' });
-    if (b.action !== 'check') { result = punch(user, b.action, ip, 'lock'); if (result.action === 'out' && b.tipsCents !== undefined) h.declareTips?.(user.id, b.tipsCents); notifyStaff('shifts'); }
+    if (b.action !== 'check') { result = punch(user, b.action, ip, 'lock'); if (result.action === 'out' && b.tipsCents !== undefined) h.declareTips?.(user.id, b.tipsCents); if (result.action === 'in') h.lineupRead?.(user.id); notifyStaff('shifts'); }
     const card = timeCard(user.id);
     let otWarn = null; if (b.action === 'check' && !card.clockedIn) { try { await h.punchGuard?.({ user, action: 'in', ip, where: 'check' }); } catch (e) { if (e.needsManager) otWarn = e.message; } }
     res.json({ name: user.name, firstName: user.name.split(' ')[0], role: user.role, result, card, approval, otWarn, extra: lockExtras(user),
       notes: result?.action === 'in' ? (h.handoffFor?.(user.id) || []) : [], choices: card.clockedIn ? (card.onBreak ? ['break_end', 'out'] : ['out', 'break_start']) : ['in'] });
+  }));
+
+  // Lock screen: ask for time off, set availability, and give away or pick up shifts, with the PIN instead of a session.
+  app.post('/api/auth/timecard/request', wrap(async (req, res) => {
+    const ip = clientIp(req); const wait = loginBlocked(ip);
+    if (wait) return res.status(429).json({ error: `Too many wrong PINs. Try again in ${wait}s.` });
+    const b = parse(z.object({ pin: z.string().regex(/^\d{4,8}$/, 'Enter your PIN'), kind: z.enum(['time_off', 'cancel_time_off', 'availability', 'swap_offer', 'swap_claim', 'swap_cancel', 'lineup_read']) }).passthrough(), req.body);
+    const user = await findUserByPin(b.pin);
+    if (!user) { const r = recordLoginFail(ip); audit(null, 'auth.fail', 'bad PIN at lock screen time card', ip); return res.status(401).json({ error: r.lockedFor ? `Too many wrong PINs. Locked for ${r.lockedFor}s.` : 'Wrong PIN' }); }
+    clearLoginFails(ip);
+    const act = h.peopleAct; const idOf = () => parse(z.object({ id: z.number().int().positive() }), req.body).id;
+    if (b.kind === 'time_off') act.timeOff(user, parse(timeOffSchema, req.body), ip);
+    else if (b.kind === 'cancel_time_off') act.cancelTimeOff(user, idOf());
+    else if (b.kind === 'availability') act.availability(user, parse(z.object({ days: availabilityDays }), req.body).days, ip);
+    else if (b.kind === 'swap_offer') act.offerSwap(user, parse(swapOfferSchema, req.body), ip);
+    else if (b.kind === 'swap_claim') act.claimSwap(user, idOf(), ip);
+    else if (b.kind === 'swap_cancel') act.cancelSwap(user, idOf());
+    else h.lineupRead?.(user.id);
+    res.json({ ok: true });
   }));
 
   // In the command center
