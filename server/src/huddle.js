@@ -49,7 +49,7 @@ export function registerHuddle({ app, staff, io, h }) {
     const res = { day, note: l?.note || '', specials: l?.specials || '', focus: l?.focus || '', updatedBy: l?.by_name || null, updatedAt: l?.updated_at || null,
       eightySixed: out, low: low.map((x) => ({ name: x.name, left: x.stock })), bookings: bookings.n, bookingCovers: bookings.p, bigParties: big.map((x) => ({ time: x.t, size: x.party_size })),
       celebrations: day === localToday() ? (h.celebrationsToday?.() || []) : [], equipmentDown: day === localToday() ? (h.equipmentDown?.() || []).map((x) => x.name) : [] };
-    if (withReads) res.readBy = db.prepare('SELECT u.name, r.at FROM lineup_reads r JOIN users u ON u.id = r.user_id WHERE r.day = ? ORDER BY r.at').all(day);
+    if (withReads) res.readBy = db.prepare('SELECT u.name, r.at FROM lineup_reads r JOIN users u ON u.id = r.user_id WHERE r.day = ? ORDER BY r.at, r.user_id').all(day);
     return res;
   };
   h.lineupFor = (day) => { const l = lineupFor(day); return l.note || l.specials || l.focus || l.eightySixed.length || l.celebrations.length || l.equipmentDown.length ? l : null; };
