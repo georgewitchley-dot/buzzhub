@@ -98,7 +98,7 @@ type clubSignedData struct {
 }
 type clubContentInfo struct {
 	Type    asn1.ObjectIdentifier
-	Content asn1.RawValue `asn1:"explicit,tag:0"`
+	Content asn1.RawValue // [0] EXPLICIT, built by hand
 }
 
 func clubSet(v any) (asn1.RawValue, error) {
@@ -148,7 +148,7 @@ func clubSign(data []byte, cert, wwdr *x509.Certificate, key *rsa.PrivateKey) ([
 	if err != nil {
 		return nil, err
 	}
-	return asn1.Marshal(clubContentInfo{Type: clubOIDSignedData, Content: asn1.RawValue{FullBytes: sdDER}})
+	return asn1.Marshal(clubContentInfo{Type: clubOIDSignedData, Content: asn1.RawValue{Class: 2, Tag: 0, IsCompound: true, Bytes: sdDER}})
 }
 
 func (c *C) clubApplePass(card *clubCard, base, iconPath string) ([]byte, error) {
