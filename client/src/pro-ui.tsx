@@ -71,8 +71,9 @@ export function ReceiptBody({ r }: { r?: any; }) {
       <table className="receipt-tot"><tbody>
         <tr><td>Subtotal</td><td>{money(r.subtotalCents, cur)}</td></tr>
         {r.discountCents > 0 && <tr><td>Discount{r.promo ? ` (${r.promo})` : ''}</td><td>−{money(r.discountCents, cur)}</td></tr>}
-        <tr><td>Tax ({r.taxRate}%)</td><td>{money(r.taxCents, cur)}</td></tr>
-        {r.feeCents > 0 && <tr><td>Delivery</td><td>{money(r.feeCents, cur)}</td></tr>}
+        <tr><td>{r.taxExempt ? 'Tax (exempt)' : `Tax (${r.taxRate}%)`}</td><td>{money(r.taxCents, cur)}</td></tr>
+        {r.feeCents - (r.surchargeCents || 0) > 0 && <tr><td>Delivery</td><td>{money(r.feeCents - (r.surchargeCents || 0), cur)}</td></tr>}
+        {r.surchargeCents > 0 && <tr><td>Card surcharge</td><td>{money(r.surchargeCents, cur)}</td></tr>}
         {r.giftCents > 0 && <tr><td>Gift card</td><td>−{money(r.giftCents, cur)}</td></tr>}
         {r.tipCents > 0 && <tr><td>Tip</td><td>{money(r.tipCents, cur)}</td></tr>}
         <tr className="grand"><td>Total</td><td>{money(r.totalCents, cur)}</td></tr>
@@ -80,6 +81,7 @@ export function ReceiptBody({ r }: { r?: any; }) {
       <p className="receipt-meta">{r.paid ? `Paid${r.method ? ` by ${r.method.replace('+', ' and ')}` : ''}` : 'Not paid yet'}</p>
       {r.proof && r.token && <div className="receipt-proof"><b>Delivered</b>{r.proof.photo && <img src={`/api/r/${r.token}/proof/photo`} alt="Where the order was left" />}{r.proof.signature && <><img className="sig" src={`/api/r/${r.token}/proof/signature`} alt="Customer signature" />{r.proof.signedBy && <span className="receipt-meta">Signed by {r.proof.signedBy}</span>}</>}</div>}
       <p className="receipt-meta">Thank you!</p>
+      {r.footer && <p className="receipt-meta" style={{ whiteSpace: 'pre-line' }}>{r.footer}</p>}
     </div>
   );
 }

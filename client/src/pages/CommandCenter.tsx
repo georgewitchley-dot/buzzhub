@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, applyAccent, connectStaff, money, playChime, registerSW, useLenis } from '../lib';
 import { pendingSales, syncQueue } from '../offline';
 import { Icon, Puck, useToast } from '../ui';
@@ -29,6 +29,7 @@ import { Checklists, Deposits, Events, Prep } from './House';
 import { Deals, Goals, Training } from './Plus';
 import { Labels, Waste } from './More';
 import { Office } from './Office';
+import { Counter } from './Counter';
 import { Equipment, LogBanner, LogBook, SupplierBills, TableCalls, TipOuts, WeeklyReport } from './Owner';
 import { Safe, StockCount } from './Smart';
 import { OnClockChip } from './Clock';
@@ -63,67 +64,122 @@ export function useLive(scopes, fetcher, deps = []) {
 }
 
 const NAV = [
-  { to: '/', icon: 'home', label: 'Overview', end: true },
-  { to: '/insights', icon: 'chart', label: 'Insights', min: 'manager' },
-  { to: '/locations', icon: 'pin', label: 'All locations', min: 'manager' },
-  { to: '/waitlist', icon: 'list', label: 'Waitlist', count: true },
-  { to: '/chats', icon: 'bell', label: 'Messages', chat: true, when: (s) => s?.chat_enabled === '1' },
-  { to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
-  { to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
-  { to: '/register', icon: 'register', label: 'Register' },
-  { to: '/orders', icon: 'ticket', label: 'Orders' },
-  { to: '/kitchen', icon: 'flame', label: 'Kitchen', when: (s) => s?.business_type !== 'service' },
-  { to: '/pad', icon: 'register', label: 'Server station', when: (s) => s?.business_type === 'restaurant' },
-  { to: '/deliveries', icon: 'pin', label: 'Deliveries', when: (s) => s?.online_enabled === '1' && s?.online_delivery === '1' },
-  { to: '/cash', icon: 'cash', label: 'Cash drawer' },
-  { to: '/safe', icon: 'lock', label: 'Safe', min: 'manager', when: (s) => s?.safe_log_enabled === '1' },
-  { to: '/checklists', icon: 'list', label: 'Checklists' },
-  { to: '/training', icon: 'star', label: 'Training' },
-  { to: '/certificates', icon: 'check', label: 'Certificates' },
-  { to: '/allergens-chart', icon: 'list', label: 'Allergen chart' },
-  { to: '/logbook', icon: 'list', label: 'Log book' },
-  { to: '/equipment', icon: 'gear', label: 'Equipment' },
-  { to: '/office', icon: 'box', label: 'Back office' },
-  { to: '/waste', icon: 'box', label: 'Waste' },
-  { to: '/use-first', icon: 'box', label: 'Use first' },
-  { to: '/labels', icon: 'print', label: 'Labels' },
-  { to: '/prep', icon: 'flame', label: 'Prep list', when: (s) => s?.business_type !== 'service' },
-  { to: '/shifts', icon: 'clock', label: 'Shifts' },
-  { to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
-  { to: '/performance', icon: 'star', label: 'Team performance', min: 'manager' },
-  { to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
-  { to: '/feedback', icon: 'star', label: 'Feedback', min: 'manager', when: (s) => s?.feedback_enabled === '1' },
-  { to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
-  { to: '/deals', icon: 'gift', label: 'Deals', min: 'manager' },
-  { to: '/goals', icon: 'chart', label: 'Goals and contests', min: 'manager' },
-  { to: '/inventory', icon: 'box', label: 'Inventory', min: 'manager' },
-  { to: '/count', icon: 'qr', label: 'Stock count', min: 'manager' },
-  { to: '/purchasing', icon: 'bag', label: 'Purchasing', min: 'manager' },
-  { to: '/giftcards', icon: 'gift', label: 'Gift cards', min: 'manager' },
-  { to: '/marketing', icon: 'bell', label: 'Marketing', min: 'manager' },
-  { to: '/memberships', icon: 'star', label: 'Memberships', min: 'manager' },
-  { to: '/catering', icon: 'calendar', label: 'Catering', min: 'manager' },
-  { to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
-  { to: '/deposits', icon: 'cash', label: 'Bank deposits', min: 'owner' },
-  { to: '/tips', icon: 'cash', label: 'Tips', min: 'manager' },
-  { to: '/tipouts', icon: 'cash', label: 'Tip-outs', min: 'manager' },
-  { to: '/payroll', icon: 'clock', label: 'Payroll', min: 'owner' },
-  { to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
-  { to: '/report', icon: 'chart', label: 'Weekly report', min: 'owner' },
-  { to: '/labor-areas', icon: 'chart', label: 'Labor by area', min: 'owner', when: (s) => s?.business_type !== 'service' },
-  { to: '/coaching', icon: 'star', label: 'Server coaching', min: 'manager' },
-  { to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
-  { to: '/table-turns', icon: 'floor', label: 'Table turns', min: 'manager', when: (s) => s?.business_type !== 'service' },
-  { to: '/rooms', icon: 'calendar', label: 'Private rooms', min: 'manager' },
-  { to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
-  { to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'owner' },
-  { to: '/delivery-zones', icon: 'pin', label: 'Delivery zones', min: 'manager', when: (s) => s?.online_delivery === '1' },
-  { to: '/staff', icon: 'staff', label: 'Staff', min: 'manager' },
-  { to: '/security', icon: 'shield', label: 'Security', min: 'manager' },
-  { to: '/devices', icon: 'print', label: 'Devices', min: 'manager' },
-  { to: '/settings', icon: 'gear', label: 'Settings', min: 'manager' },
+  { g: 'today', to: '/', icon: 'home', label: 'Overview', end: true },
+  { g: 'today', to: '/insights', icon: 'chart', label: 'Insights', min: 'manager' },
+  { g: 'today', to: '/locations', icon: 'pin', label: 'All locations', min: 'manager' },
+  { g: 'front', to: '/waitlist', icon: 'list', label: 'Waitlist', count: true },
+  { g: 'front', to: '/chats', icon: 'bell', label: 'Messages', chat: true, when: (s) => s?.chat_enabled === '1' },
+  { g: 'front', to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
+  { g: 'front', to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
+  { g: 'front', to: '/deliveries', icon: 'pin', label: 'Deliveries', when: (s) => s?.online_enabled === '1' && s?.online_delivery === '1' },
+  { g: 'front', to: '/rooms', icon: 'calendar', label: 'Private rooms', min: 'manager' },
+  { g: 'front', to: '/delivery-zones', icon: 'pin', label: 'Delivery zones', min: 'manager', when: (s) => s?.online_delivery === '1' },
+  { g: 'sell', to: '/register', icon: 'register', label: 'Register' },
+  { g: 'sell', to: '/orders', icon: 'ticket', label: 'Orders' },
+  { g: 'sell', to: '/pad', icon: 'register', label: 'Server station', when: (s) => s?.business_type === 'restaurant' },
+  { g: 'sell', to: '/cash', icon: 'cash', label: 'Cash drawer' },
+  { g: 'sell', to: '/safe', icon: 'lock', label: 'Safe', min: 'manager', when: (s) => s?.safe_log_enabled === '1' },
+  { g: 'sell', to: '/giftcards', icon: 'gift', label: 'Gift cards', min: 'manager' },
+  { g: 'sell', to: '/counter', icon: 'register', label: 'Counter tools' },
+  { g: 'kitchen', to: '/kitchen', icon: 'flame', label: 'Kitchen', when: (s) => s?.business_type !== 'service' },
+  { g: 'kitchen', to: '/allergens-chart', icon: 'list', label: 'Allergen chart' },
+  { g: 'kitchen', to: '/waste', icon: 'box', label: 'Waste' },
+  { g: 'kitchen', to: '/use-first', icon: 'box', label: 'Use first' },
+  { g: 'kitchen', to: '/labels', icon: 'print', label: 'Labels' },
+  { g: 'kitchen', to: '/prep', icon: 'flame', label: 'Prep list', when: (s) => s?.business_type !== 'service' },
+  { g: 'kitchen', to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
+  { g: 'stock', to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
+  { g: 'stock', to: '/deals', icon: 'gift', label: 'Deals', min: 'manager' },
+  { g: 'stock', to: '/inventory', icon: 'box', label: 'Inventory', min: 'manager' },
+  { g: 'stock', to: '/count', icon: 'qr', label: 'Stock count', min: 'manager' },
+  { g: 'stock', to: '/purchasing', icon: 'bag', label: 'Purchasing', min: 'manager' },
+  { g: 'stock', to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
+  { g: 'team', to: '/training', icon: 'star', label: 'Training' },
+  { g: 'team', to: '/certificates', icon: 'check', label: 'Certificates' },
+  { g: 'team', to: '/shifts', icon: 'clock', label: 'Shifts' },
+  { g: 'team', to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
+  { g: 'team', to: '/performance', icon: 'star', label: 'Team performance', min: 'manager' },
+  { g: 'team', to: '/tips', icon: 'cash', label: 'Tips', min: 'manager' },
+  { g: 'team', to: '/tipouts', icon: 'cash', label: 'Tip-outs', min: 'manager' },
+  { g: 'team', to: '/payroll', icon: 'clock', label: 'Payroll', min: 'owner' },
+  { g: 'team', to: '/labor-areas', icon: 'chart', label: 'Labor by area', min: 'owner', when: (s) => s?.business_type !== 'service' },
+  { g: 'team', to: '/coaching', icon: 'star', label: 'Server coaching', min: 'manager' },
+  { g: 'team', to: '/staff', icon: 'staff', label: 'Staff', min: 'manager' },
+  { g: 'guests', to: '/feedback', icon: 'star', label: 'Feedback', min: 'manager', when: (s) => s?.feedback_enabled === '1' },
+  { g: 'guests', to: '/goals', icon: 'chart', label: 'Goals and contests', min: 'manager' },
+  { g: 'guests', to: '/marketing', icon: 'bell', label: 'Marketing', min: 'manager' },
+  { g: 'guests', to: '/memberships', icon: 'star', label: 'Memberships', min: 'manager' },
+  { g: 'guests', to: '/catering', icon: 'calendar', label: 'Catering', min: 'manager' },
+  { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
+  { g: 'money', to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
+  { g: 'money', to: '/deposits', icon: 'cash', label: 'Bank deposits', min: 'owner' },
+  { g: 'money', to: '/report', icon: 'chart', label: 'Weekly report', min: 'owner' },
+  { g: 'money', to: '/table-turns', icon: 'floor', label: 'Table turns', min: 'manager', when: (s) => s?.business_type !== 'service' },
+  { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
+  { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'owner' },
+  { g: 'upkeep', to: '/checklists', icon: 'list', label: 'Checklists' },
+  { g: 'upkeep', to: '/logbook', icon: 'list', label: 'Log book' },
+  { g: 'upkeep', to: '/equipment', icon: 'gear', label: 'Equipment' },
+  { g: 'upkeep', to: '/office', icon: 'box', label: 'Back office' },
+  { g: 'admin', to: '/security', icon: 'shield', label: 'Security', min: 'manager' },
+  { g: 'admin', to: '/devices', icon: 'print', label: 'Devices', min: 'manager' },
+  { g: 'admin', to: '/settings', icon: 'gear', label: 'Settings', min: 'manager' },
+];
+const NAV_GROUPS = [
+  { key: 'today', label: '' },
+  { key: 'front', label: 'Front of house' },
+  { key: 'sell', label: 'Sell and pay' },
+  { key: 'kitchen', label: 'Kitchen' },
+  { key: 'stock', label: 'Menu and stock' },
+  { key: 'team', label: 'Team' },
+  { key: 'guests', label: 'Guests and marketing' },
+  { key: 'money', label: 'Money and reports' },
+  { key: 'upkeep', label: 'Upkeep and back office' },
+  { key: 'admin', label: 'Admin' },
 ];
 const RANK = { staff: 1, manager: 2, owner: 3 };
+
+/** The left rail: pages grouped by what part of the business they run, each group folds away, plus a quick find. */
+function SideNav({ nav, waitCount, unread }: { nav: any[]; waitCount: number; unread: number }) {
+  const loc = useLocation();
+  const [q, setQ] = useState('');
+  const [closed, setClosed] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('bh_nav_closed') || '[]'); } catch { return []; } });
+  const toggle = (k: string) => setClosed((c) => { const n = c.includes(k) ? c.filter((x) => x !== k) : [...c, k]; try { localStorage.setItem('bh_nav_closed', JSON.stringify(n)); } catch { /* private mode */ } return n; });
+  const here = (n: any) => (n.end ? loc.pathname === n.to : loc.pathname === n.to || loc.pathname.startsWith(`${n.to}/`));
+  const link = (n: any) => (
+    <NavLink key={n.to} to={n.to} end={n.end} onClick={() => setQ('')}><Icon name={n.icon} />{n.label}{n.count && waitCount > 0 && <span className="count">{waitCount}</span>}{n.chat && unread > 0 && <span className="count">{unread}</span>}</NavLink>
+  );
+  const term = q.trim().toLowerCase();
+  if (term) {
+    const hits = nav.filter((n) => n.label.toLowerCase().includes(term) || NAV_GROUPS.find((g) => g.key === n.g)?.label.toLowerCase().includes(term));
+    return (
+      <nav className="nav">
+        <input className="input nav-find" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a page" aria-label="Find a page" autoFocus
+          onKeyDown={(e) => { if (e.key === 'Escape') setQ(''); if (e.key === 'Enter' && hits[0]) { (document.querySelector('.nav a') as HTMLElement | null)?.click(); } }} />
+        {hits.length ? hits.map(link) : <div className="dim nav-empty">No page called that</div>}
+      </nav>
+    );
+  }
+  return (
+    <nav className="nav">
+      <input className="input nav-find" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a page" aria-label="Find a page" />
+      {NAV_GROUPS.map((g) => {
+        const items = nav.filter((n) => n.g === g.key);
+        if (!items.length) return null;
+        if (!g.label) return <div key={g.key} className="nav-group">{items.map(link)}</div>;
+        const open = !closed.includes(g.key) || items.some(here);
+        return (
+          <div key={g.key} className="nav-group">
+            <button type="button" className="nav-head" aria-expanded={open} onClick={() => toggle(g.key)}>
+              <span>{g.label}</span><span className="nav-n">{items.length}</span><span className={`nav-caret ${open ? 'open' : ''}`} aria-hidden>›</span>
+            </button>
+            {open && items.map(link)}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
 
 export default function CommandCenter() {
   const [phase, setPhase] = useState('loading'); // loading | setup | locked | open
@@ -253,11 +309,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
               {locs.locations.map((l) => <option key={l.slug} value={l.slug}>{l.name}</option>)}
             </select>
           )}
-          <nav className="nav">
-            {nav.map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end}><Icon name={n.icon} />{n.label}{n.count && waitCount > 0 && <span className="count">{waitCount}</span>}{n.chat && unread > 0 && <span className="count">{unread}</span>}</NavLink>
-            ))}
-          </nav>
+          <SideNav nav={nav} waitCount={waitCount} unread={unread} />
           <div className="rail-foot">
             <div className="me"><div className="avatar">{user.name[0]}</div><div className="grow"><b style={{ fontSize: 14 }}>{user.name}</b><div className="dim" style={{ fontSize: 12, textTransform: 'capitalize' }}>{user.role}</div></div></div>
             <button className="btn block" onClick={onLock}><Icon name="lock" size={17} />Lock terminal</button>
@@ -321,6 +373,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && settings?.safe_log_enabled === '1' && <Route path="safe" element={<Safe />} />}
                   <Route path="equipment" element={<Equipment />} />
                   <Route path="office" element={<Office />} />
+                  <Route path="counter" element={<Counter />} />
                   {can('manager') && <Route path="tipouts" element={<TipOuts />} />}
                   {can('owner') && <Route path="supplier-bills" element={<SupplierBills />} />}
                   {can('owner') && <Route path="report" element={<WeeklyReport />} />}

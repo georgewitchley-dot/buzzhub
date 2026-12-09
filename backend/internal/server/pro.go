@@ -149,6 +149,7 @@ func (c *C) proReceiptData(o store.Row) (M, error) {
 		"items": items, "subtotalCents": o["subtotal_cents"], "discountCents": o["discount_cents"], "promo": o["promo_code"], "taxCents": o["tax_cents"], "feeCents": i64(o["fee_cents"]),
 		"giftCents": i64(o["gift_cents"]), "tipCents": o["tip_cents"], "totalCents": o["total_cents"], "method": o["payment_method"], "paid": truthy(o["paid_at"]), "status": o["status"],
 		"payments": payments, "proof": proof, "currency": s["currency"], "taxRate": f64(s["tax_rate"]),
+		"surchargeCents": i64(o["surcharge_cents"]), "taxExempt": truthy(o["tax_exempt"]), "footer": s["receipt_footer"],
 	}, nil
 }
 

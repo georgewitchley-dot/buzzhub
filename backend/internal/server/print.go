@@ -657,8 +657,11 @@ func (c *C) printReceiptLines(r M, width int) []M {
 		lines = append(lines, M{"text": "Discount", "right": "-" + printMoney(i64(r["discountCents"]))})
 	}
 	lines = append(lines, M{"text": "Tax", "right": printMoney(i64(r["taxCents"]))})
-	if i64(r["feeCents"]) != 0 {
-		lines = append(lines, M{"text": "Delivery", "right": printMoney(i64(r["feeCents"]))})
+	if d := i64(r["feeCents"]) - i64(r["surchargeCents"]); d != 0 {
+		lines = append(lines, M{"text": "Delivery", "right": printMoney(d)})
+	}
+	if sc := i64(r["surchargeCents"]); sc != 0 {
+		lines = append(lines, M{"text": "Card surcharge", "right": printMoney(sc)})
 	}
 	if i64(r["tipCents"]) != 0 {
 		lines = append(lines, M{"text": "Tip", "right": printMoney(i64(r["tipCents"]))})
@@ -671,6 +674,14 @@ func (c *C) printReceiptLines(r M, width int) []M {
 		}
 	}
 	lines = append(lines, M{"text": "Total", "right": printMoney(i64(r["totalCents"])), "bold": true, "big": true}, M{"text": paid, "center": true}, M{"text": ""}, M{"text": "Thank you!", "center": true})
+	if truthy(r["taxExempt"]) {
+		lines = append(lines, M{"text": "Tax exempt", "center": true})
+	}
+	if f := str(r["footer"]); f != "" {
+		for _, t := range strings.Split(f, "\n") {
+			lines = append(lines, M{"text": t, "center": true})
+		}
+	}
 	if truthy(r["qrUrl"]) {
 		lines = append(lines, M{"text": ""}, M{"qr": r["qrUrl"], "text": ""}, M{"text": "Scan to rate your visit and join our rewards", "center": true})
 	}

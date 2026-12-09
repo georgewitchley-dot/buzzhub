@@ -126,6 +126,18 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .nav a.active::before { content: ''; position: absolute; left: -12px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
 .nav svg { width: 19px; height: 19px; flex: none; }
 .nav .count { margin-left: auto; font-size: 12px; background: rgba(var(--accent-rgb), .16); color: var(--accent); border-radius: 99px; padding: 0 8px; font-weight: 700; }
+.nav { display: grid; gap: 2px; }
+.nav a { padding: 8px 12px; }
+.nav-find { height: 34px; font-size: 13.5px; margin: 0 0 8px; padding: 0 10px; }
+.nav-empty { padding: 8px 12px; font-size: 13px; }
+.nav-group { display: grid; gap: 1px; }
+.nav-group + .nav-group { margin-top: 6px; }
+.nav-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; color: var(--dim); font: inherit; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; padding: 8px 12px 4px; cursor: pointer; text-align: left; border-radius: var(--r-sm); }
+.nav-head:hover { color: var(--muted); }
+.nav-head span:first-child { flex: 1; }
+.nav-n { font-size: 11px; font-weight: 600; opacity: .7; letter-spacing: 0; }
+.nav-caret { font-size: 15px; transition: transform .15s; transform: rotate(0deg); line-height: 1; }
+.nav-caret.open { transform: rotate(90deg); }
 .rail-foot { margin-top: auto; display: grid; gap: 8px; padding: 0 4px; }
 .me { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: var(--r-md); background: var(--panel); }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); font-family: var(--display); font-weight: 700; border: 1px solid var(--line-2); }
@@ -177,6 +189,30 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .key:active, .key.hit { transform: scale(.93); border-color: var(--accent); }
 .key.fn { background: transparent; box-shadow: none; border-color: transparent; font-family: var(--ui); font-size: 14px; font-weight: 600; color: var(--muted); }
 .lock-msg { min-height: 22px; font-size: 14px; color: var(--dirty); }
+.lock-hint { font-size: 12.5px; margin: -8px 0 0; }
+/* lock screen: personal time card after a clock PIN */
+.tc-panel { position: relative; z-index: 2; width: min(980px, 94vw); max-height: 92vh; overflow: auto; background: rgba(27, 30, 38, .92); backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 24px 26px; display: grid; gap: 16px; }
+.tc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.tc-head h2 { margin: 0; font-family: var(--display); font-size: 2rem; letter-spacing: -0.03em; }
+.tc-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.tc-actions .btn { min-width: 180px; }
+.tc-done { background: rgba(63, 193, 165, .12); border: 1px solid rgba(63, 193, 165, .4); color: var(--text); border-radius: var(--r-md); padding: 12px 14px; font-weight: 600; }
+.tc-warn { background: rgba(var(--accent-rgb), .12); border: 1px solid rgba(var(--accent-rgb), .4); border-radius: var(--r-md); padding: 10px 14px; }
+.tc-notes p { margin: 6px 0 0; font-weight: 400; }
+.tc-mgr { display: grid; gap: 12px; justify-items: center; text-align: center; }
+.tc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.tc-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px 16px; }
+.tc-box h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.tc-box p { margin: 6px 0; font-size: 14px; }
+.tc-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 8px; }
+.tc-stats div { display: grid; }
+.tc-stats b { font-family: var(--display); font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.tc-stats span { color: var(--muted); font-size: 12.5px; }
+.tc-stats .warn b { color: var(--accent); }
+.tc-table { width: 100%; font-size: 13.5px; }
+.tc-table td { padding: 5px 4px; }
+.tc-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tc-foot { font-size: 12px; margin: 0; }
 
 /* ---------- dashboard ---------- */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
