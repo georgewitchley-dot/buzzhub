@@ -35,7 +35,10 @@ Status:
   - Modules register themselves (`module.go`); cross-module hooks use `a.G["<same name as Node's G.x>"]`; timers use `a.every`. How-to: `backend/PORTING.md`.
   - `tests/contractlib.py` + `tests/contract_core.py` (44 checks pass, Node vs Go).
 - [x] Data migration: `server/scripts/export-to-postgres.js` copies every location's SQLite file into Postgres (schemas, rows, sequences, JWT + VAPID secrets). Runs from the Node service, which has the data volume.
-- [ ] Remaining 39 Node modules: being ported by 10 parallel agents in git worktrees `/home/claude/wt/a1..a10` (branches `port/a1..a10`), then merged and tested together.
+- [x] All 41 Node modules ported (2026-12-09), by 10 parallel agents in git worktrees, then merged. Every one of Node's 617 API routes is answered by Go. `tests/run_all.sh` runs 40 Node-vs-Go contract test files, each on fresh data (2,953 checks, all passing), including first-run setup with demo data for restaurant, cafe and service.
+  - Cross-module hooks keep Node's names in `a.G`; payment hooks are `payHooks.<kind>`. Intended double registrations: `memberDiscount` (owner.go wraps club.go) and `onBookingCheckin` (station.go wraps pro.go); file-name order sets who registers first.
+  - Known differences are deliberate: Go rolls back a whole request on error (Node sometimes kept partial writes); a few `ORDER BY`s got tie-breakers; renewals run hourly without Node's extra run 20 s after start-up.
+  - Small JS-style helpers (dayBounds, Number(), ordered JSON, Stripe client) are duplicated with module prefixes; a later clean-up can move them into a shared file.
 - [ ] Switch-over: Railway Postgres, run the export, rename `Dockerfile.go` → `Dockerfile`, deploy, verify, keep the Node service for rollback.
 
 Go module downloads: the owner allowed proxy.golang.org and sum.golang.org on 2026-11-23. Downloads work with checksum verification on. If they fail in a new session, check those two hosts are still allowed (claude.ai → Settings → Capabilities).

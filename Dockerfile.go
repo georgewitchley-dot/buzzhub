@@ -23,6 +23,7 @@ WORKDIR /app
 COPY --from=api /out/buzzhub /app/buzzhub
 COPY --from=web /web/dist /app/client
 COPY backend/migrations /app/migrations
+COPY tools /app/tools
 ENV PORT=8080 STATIC_DIR=/app/client MIGRATIONS_DIR=/app/migrations
 USER buzzhub
 EXPOSE 8080
