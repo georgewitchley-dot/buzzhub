@@ -19,6 +19,7 @@ import { LinePanel } from './Line';
 import { PassPanel } from './Pass';
 import { RunPanel } from './Run';
 import { TablePanel } from './Table';
+import { BackupPanel, HoursPanel, OfficePanel } from './Office';
 
 /* ================= Menu ================= */
 function ItemModal({ item, onClose, currency }: { item?: any; onClose?: any; currency?: any; }) {
@@ -192,34 +193,25 @@ function PaymentsPanel() {
   );
 }
 
-export function SettingsAdmin() {
-  const { settings, reloadSettings } = useCC();
-  const toast = useToast();
-  const [f, setF] = useState(settings);
-  const [printing, setPrinting] = useState(false);
-  useEffect(() => setF(settings), [settings]);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const flag = (k) => (e) => setF({ ...f, [k]: e.target.checked ? '1' : '0' });
-  const save = async (e) => {
-    e?.preventDefault();
-    const keys = ['business_name', 'business_type', 'unit_label', 'accent', 'currency', 'tax_rate', 'avg_turn_minutes', 'idle_lock_minutes', 'self_checkin', 'welcome_message',
-      'preorder_enabled', 'preorder_open_minutes', 'heads_up_minutes', 'sign_headline', 'timezone',
-      'online_enabled', 'online_pickup', 'online_delivery', 'delivery_fee_cents', 'delivery_min_cents', 'delivery_area', 'online_prep_minutes', 'online_pay_later', 'table_ordering',
-      'tip_pool_enabled', 'tip_pool_managers', 'forecast_city', 'forecast_rain_pct', 'staff_sales_per_hour_cents', 'staff_min',
-      'booking_deposit_cents', 'deposit_refund_hours', 'ot_weekly_hours', 'payroll_week_start', 'ot_alerts', 'break_after_hours', 'food_cost_target', 'insights_summary', 'insights_hour', 'insights_alerts', 'insights_void_limit', 'insights_refund_cents', 'kiosk_reader_id', 'kiosk_message', 'chat_enabled', 'chat_quick', 'table_long_minutes', 'kitchen_slow_minutes', 'price_watch_pct', 'labor_target_pct', 'labor_alerts', 'clock_message', 'app_punch', 'booking_preorder', 'preorder_reminder', 'preorder_reminder_hour', 'delivery_signature_cents', 'booking_preorder_pay', 'auto_vip', 'auto_vip_members', 'auto_vip_spend_cents', 'pace_default_minutes', 'auto_join_tables', 'prep_split_hour', 'print_tickets_auto', 'prep_labels', 'prep_learn', 'remake_alerts', 'remake_alert_count', 'leftover_rollover', 'vip_arrival_alert', 'fire_reminders', 'photo_check', 'course_gap_minutes', 'ingredient_86', 'makegood_minutes', 'makegood_item_id', 'makegood_pct', 'batch_radius_km', 'batch_window_minutes', 'bar_tabs', 'area_alerts', 'area_alert_high', 'area_alert_quiet_minutes', 'pass_alert_minutes', 'slot_capacity', 'pickup_shelves', 'kds_quick_messages', 'dish_ratings', 'schedule_by_area', 'area_sales_per_hour_cents', 'smart_quotes', 'kitchen_parallel', 'rush_mode', 'rush_busy_tickets', 'rush_busy_late', 'rush_pause_tickets', 'rush_pause_late', 'rush_extra_minutes', 'shift_pulse', 'pulse_anonymous', 'tipout_at_clockout', 'curbside', 'curbside_prompt', 'declare_tips', 'break_minutes_planned', 'ot_guard', 'punch_geofence', 'punch_radius_m', 'biz_lat', 'biz_lng', 'punch_photo', 'handoff_notes', 'adp_company_code', 'rooms_online', 'rooms_lead_days', 'board_categories', 'board_title', 'board_rotate_seconds', 'board_cols', 'board_photos', 'catering_followup', 'pay_bank_enabled', 'pay_bank_min_cents', 'menu_photos', 'catering_online', 'catering_lead_hours', 'catering_deposit_pct', 'catering_delivery_cents', 'catering_min_cents', 'safe_log_enabled', 'safe_two_person', 'languages', 'loyalty_tiers', 'table_calls', 'auto_reorder', 'weekly_report', 'weekly_report_hour', 'report_email', 'online_schedule', 'online_schedule_days', 'booking_duration_minutes', 'label_shelf_days', 'screen_message', 'upsell_enabled', 'prep_buffer_pct', 'referral_enabled', 'referral_reward_cents', 'referral_min_cents', 'recovery_enabled', 'recovery_max_rating', 'recovery_kind', 'recovery_value', 'recovery_days', 'recovery_message', 'pay_handles_enabled', 'pay_cashapp', 'pay_venmo', 'pay_paypalme', 'pay_zelle', 'card_provider', 'cash_discount_pct', 'fee_rates',
-      'smart_waits', 'loyalty_enabled', 'loyalty_visits', 'loyalty_reward', 'feedback_enabled', 'feedback_delay_minutes', 'feedback_review_threshold', 'review_url',
-      'booking_enabled', 'booking_open', 'booking_close', 'booking_days', 'booking_slot_minutes', 'booking_capacity', 'booking_days_ahead', 'booking_reminder_minutes'];
-    try { await api('/staff/settings', { method: 'PUT', body: Object.fromEntries(keys.map((k) => [k, f[k]])) }); toast('Settings saved', 'ok'); reloadSettings(); } catch (e2) { toast(e2.message, 'err'); }
-  };
-  const toggleDay = (i) => setF({ ...f, booking_days: f.booking_days.split('').map((c, j) => (j === i ? (c === '1' ? '0' : '1') : c)).join('') });
-
-  return (
-    <>
-      <PageHead title="Settings" sub="Make the command center and the guest's phone fit your business.">
-        <button className="btn" onClick={() => setPrinting(true)}><Icon name="print" size={17} />Print door sign</button>
-        <button className="btn primary" onClick={save}>Save settings</button>
-      </PageHead>
-      <form className="settings-grid" onSubmit={save}>
+/**
+ * Settings sections. To add settings: write a panel (`({ f, setF }) => <section className="panel">…`) and add ONE entry here
+ * with its category. The page groups, searches and packs the panels itself (CSS columns, so there are no gaps), and Save
+ * sends only the keys that changed, so there is no list of keys to keep up to date. Add the key to the server's settings
+ * schema (server/src/index.js and backend/internal/server/settings.go) and its default (db.js and defaults.json).
+ */
+type SettingsCtx = { f: any; setF: (x: any) => void; set: (k: string) => (e: any) => void; flag: (k: string) => (e: any) => void; settings: any; reloadSettings: () => void; toggleDay: (i: number) => void; setPrinting: (v: boolean) => void };
+type SettingsSection = { id: string; group: GroupId; title: string; words?: string; min?: 'manager' | 'owner'; render: (c: SettingsCtx) => any };
+type GroupId = 'business' | 'guests' | 'ordering' | 'payments' | 'kitchen' | 'team';
+const GROUPS: { id: GroupId; label: string; icon: string; sub: string }[] = [
+  { id: 'business', label: 'Business', icon: 'home', sub: 'Name, brand, hours, records and security' },
+  { id: 'guests', label: 'Guests', icon: 'list', sub: 'Waitlist, bookings, loyalty and screens guests see' },
+  { id: 'ordering', label: 'Ordering', icon: 'bag', sub: 'Online, kiosk, pickup, menu board and rush' },
+  { id: 'payments', label: 'Payments', icon: 'cash', sub: 'Ways to get paid, card readers and deposits' },
+  { id: 'kitchen', label: 'Kitchen and floor', icon: 'flame', sub: 'Courses, timers, tickets and the floor' },
+  { id: 'team', label: 'Team', icon: 'staff', sub: 'Clocking in, tips, payroll and staffing' },
+];
+const SECTIONS: SettingsSection[] = [
+  { id: 'business', group: 'business', title: 'Business', words: 'name type currency tax time zone brand color', render: ({ f, setF, set }) => (
         <section className="panel"><div className="panel-h"><h3>Business</h3></div><div className="panel-b stack">
           <label className="field"><span>Name guests see</span><input className="input" value={f.business_name} onChange={set('business_name')} maxLength={60} /></label>
           <div className="row">
@@ -239,7 +231,8 @@ export function SettingsAdmin() {
             <select className="input" value={f.timezone} onChange={set('timezone')}>{[...new Set<any>([f.timezone, ...ZONES])].map((z) => <option key={z} value={z}>{z.replace('_', ' ')}</option>)}</select>
           </label>
         </div></section>
-
+      ) },
+  { id: 'logo', group: 'business', title: 'Logo and door sign', words: 'qr print sign welcome self check-in', render: ({ f, set, flag, settings, reloadSettings, setPrinting }) => (
         <section className="panel"><div className="panel-h"><h3>Logo and door sign</h3></div><div className="panel-b stack">
           <LogoBox settings={settings} onChange={reloadSettings} />
           <label className="field"><span>Headline on the printed sign</span><input className="input" value={f.sign_headline} onChange={set('sign_headline')} maxLength={60} /></label>
@@ -247,7 +240,19 @@ export function SettingsAdmin() {
           <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.self_checkin === '1'} onChange={flag('self_checkin')} /> Guests can join the line by scanning the door sign</label>
           <button type="button" className="btn block" onClick={() => setPrinting(true)}><Icon name="print" size={17} />Preview and print the sign</button>
         </div></section>
-
+      ) },
+  { id: 'hours', group: 'business', title: 'Opening hours', words: 'open close week holidays closed', render: ({ f, setF }) => <HoursPanel f={f} setF={setF} /> },
+  { id: 'office', group: 'business', title: 'Back office', words: 'permits licenses lost found renew', render: ({ f, setF }) => <OfficePanel f={f} setF={setF} /> },
+  { id: 'owner', group: 'business', title: 'Languages, member levels, reports and reorders', words: 'spanish tiers weekly report email reorder call server', render: ({ f, setF }) => <OwnerPanel f={f} setF={setF} /> },
+  { id: 'security', group: 'business', title: 'Security and alerts', words: 'lock idle email notifications', render: ({ f, set, settings }) => (
+        <section className="panel"><div className="panel-h"><h3>Security and alerts</h3></div><div className="panel-b stack">
+          <label className="field"><span>Lock the terminal after this many idle minutes</span><input className="input" type="number" min={1} max={60} value={f.idle_lock_minutes} onChange={set('idle_lock_minutes')} /></label>
+          <p className="muted" style={{ margin: 0, fontSize: 14 }}>Phone notifications are built in and free. Guests allow them once on their phone.</p>
+          <p className="muted" style={{ margin: 0, fontSize: 14 }}>Email alerts are {settings.email_enabled ? 'on' : 'off'}. {settings.email_enabled ? '' : 'To turn them on for free, add your own mailbox (for example a Gmail app password) to the server settings.'}</p>
+        </div></section>
+      ) },
+  { id: 'backup', group: 'business', title: 'Backup and restore', words: 'export import download file copy', render: () => <BackupPanel /> },
+  { id: 'wait', group: 'guests', title: 'Waitlist and ordering ahead', words: 'wait times almost ready preorder', render: ({ f, set, flag }) => (
         <section className="panel"><div className="panel-h"><h3>Waitlist and ordering ahead</h3></div><div className="panel-b stack">
           <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.smart_waits === '1'} onChange={flag('smart_waits')} /> Learn wait times from real seating data (uses the number below until there's enough history)</label>
           <label className="field"><span>Average minutes per party in line (for quoted waits)</span><input className="input" type="number" min={1} max={240} value={f.avg_turn_minutes} onChange={set('avg_turn_minutes')} /></label>
@@ -257,7 +262,8 @@ export function SettingsAdmin() {
             <label className="field"><span>Open ordering when the wait is this many minutes or less</span><input className="input" type="number" min={0} max={240} value={f.preorder_open_minutes} onChange={set('preorder_open_minutes')} /><span className="dim" style={{ fontSize: 12.5 }}>Orders wait until you call the party, then go to the bar or kitchen. Choose which items in Menu.</span></label>
           )}
         </div></section>
-
+      ) },
+  { id: 'booking', group: 'guests', title: 'Online booking', words: 'reservations slots days reminder', render: ({ f, setF, set, flag, toggleDay }) => (
         <section className="panel"><div className="panel-h"><h3>Online booking</h3></div><div className="panel-b stack">
           <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.booking_enabled === '1'} onChange={flag('booking_enabled')} /> Customers can book a time from their account</label>
           {f.booking_enabled === '1' && (
@@ -281,7 +287,8 @@ export function SettingsAdmin() {
             </>
           )}
         </div></section>
-
+      ) },
+  { id: 'loyalty', group: 'guests', title: 'Loyalty and feedback', words: 'visits reward review stars google yelp', render: ({ f, set, flag }) => (
         <section className="panel"><div className="panel-h"><h3>Loyalty and feedback</h3></div><div className="panel-b stack">
           <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.loyalty_enabled === '1'} onChange={flag('loyalty_enabled')} /> Reward customers with accounts for repeat visits</label>
           {f.loyalty_enabled === '1' && (
@@ -302,51 +309,71 @@ export function SettingsAdmin() {
             </>
           )}
         </div></section>
+      ) },
+  { id: 'grow', group: 'guests', title: 'Lobby screen, add-ons, referrals and recovery', words: 'upsell referral unhappy', render: ({ f, setF }) => <GrowPanel f={f} setF={setF} /> },
+  { id: 'online', group: 'ordering', title: 'Online ordering', words: 'pickup delivery table qr', render: ({ f, setF }) => <OnlinePanel f={f} setF={setF} /> },
+  { id: 'kiosk', group: 'ordering', title: 'Self-order kiosk', render: ({ f, setF }) => <KioskPanel f={f} setF={setF} /> },
+  { id: 'line', group: 'ordering', title: 'Pickup times, rush and shift wrap-up', words: 'rush mode pulse', render: ({ f, setF }) => <LinePanel f={f} setF={setF} /> },
+  { id: 'pass', group: 'ordering', title: 'Pass, pickup and schedules', words: 'shelves slots', render: ({ f, setF }) => <PassPanel f={f} setF={setF} /> },
+  { id: 'board', group: 'ordering', title: 'Menu board TV', words: 'tv screen categories', render: ({ f, setF }) => <MenuBoardPanel f={f} setF={setF} /> },
+  { id: 'pay', group: 'payments', title: 'Ways to get paid', words: 'square stripe cash app venmo zelle paypal cash discount', render: ({ f, setF }) => <PaymentsSetup f={f} setF={setF} /> },
+  { id: 'cardphone', group: 'payments', title: 'Card payments by phone', words: 'stripe webhook', render: () => <PaymentsPanel /> },
+  { id: 'readers', group: 'payments', title: 'Card readers', words: 'terminal', render: ({ f, setF }) => <ReadersPanel f={f} setF={setF} /> },
+  { id: 'smart', group: 'payments', title: 'Bank payments, photos, catering and safe', words: 'ach catering safe', render: ({ f, setF }) => <SmartPanel f={f} setF={setF} /> },
+  { id: 'floor', group: 'kitchen', title: 'Customer display, timers, labor and scheduling', words: 'display table timer', render: ({ f, setF }) => <FloorPanel f={f} setF={setF} /> },
+  { id: 'run', group: 'kitchen', title: 'Courses, make-goods, deliveries and tabs', words: 'course fire bar tabs batching', render: ({ f, setF }) => <RunPanel f={f} setF={setF} /> },
+  { id: 'table', group: 'kitchen', title: 'Plate photos', words: 'expo photo', render: ({ f, setF }) => <TablePanel f={f} setF={setF} /> },
+  { id: 'team', group: 'team', title: 'Staffing and tips', words: 'tip pool forecast weather', render: ({ f, setF }) => <TeamPanel f={f} setF={setF} /> },
+  { id: 'more', group: 'team', title: 'Deposits, payroll and owner alerts', words: 'overtime break chat food cost summary', render: ({ f, setF }) => <MorePanel f={f} setF={setF} /> },
+  { id: 'desk', group: 'team', title: 'Time clock and follow-ups', render: ({ f, setF }) => <DeskPanel f={f} setF={setF} /> },
+  { id: 'crew', group: 'team', title: 'Clocking in, payroll and events', words: 'geofence photo adp gusto', render: ({ f, setF }) => <CrewPanel f={f} setF={setF} /> },
+  { id: 'pace', group: 'team', title: 'Curbside, breaks and tips', words: 'declare tips', render: ({ f, setF }) => <PacePanel f={f} setF={setF} /> },
+];
 
-        <OnlinePanel f={f} setF={setF} />
+export function SettingsAdmin() {
+  const { settings, reloadSettings, can } = useCC();
+  const toast = useToast();
+  const [f, setF] = useState(settings);
+  const [printing, setPrinting] = useState(false);
+  const [group, setGroup] = useState<GroupId | 'all'>(() => { const h = window.location.hash.slice(1); return (GROUPS.some((g) => g.id === h) || h === 'all' ? h : 'business') as any; });
+  const [q, setQ] = useState('');
+  useEffect(() => setF(settings), [settings]);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const flag = (k) => (e) => setF({ ...f, [k]: e.target.checked ? '1' : '0' });
+  const changed = Object.keys(f).filter((k) => f[k] !== settings[k]);
+  const save = async (e?) => {
+    e?.preventDefault();
+    if (!changed.length) { toast('Nothing to save', 'ok'); return; }
+    try { await api('/staff/settings', { method: 'PUT', body: Object.fromEntries(changed.map((k) => [k, f[k]])) }); toast('Settings saved', 'ok'); reloadSettings(); } catch (e2) { toast(e2.message, 'err'); }
+  };
+  const toggleDay = (i) => setF({ ...f, booking_days: f.booking_days.split('').map((c, j) => (j === i ? (c === '1' ? '0' : '1') : c)).join('') });
+  const pick = (g) => { setGroup(g); setQ(''); window.history.replaceState(null, '', `#${g}`); };
+  const ctx: SettingsCtx = { f, setF, set, flag, settings, reloadSettings, toggleDay, setPrinting };
+  const allowed = SECTIONS.filter((s) => !s.min || can(s.min));
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length ? allowed.filter((s) => words.every((w) => `${s.title} ${s.words || ''} ${s.group}`.toLowerCase().includes(w))) : allowed.filter((s) => group === 'all' || s.group === group);
+  const g = GROUPS.find((x) => x.id === group);
 
-        <TeamPanel f={f} setF={setF} />
-
-        <PaymentsSetup f={f} setF={setF} />
-
-        <MorePanel f={f} setF={setF} />
-
-        <ReadersPanel f={f} setF={setF} />
-
-        <KioskPanel f={f} setF={setF} />
-
-        <GrowPanel f={f} setF={setF} />
-
-        <FloorPanel f={f} setF={setF} />
-
-        <OwnerPanel f={f} setF={setF} />
-
-        <SmartPanel f={f} setF={setF} />
-
-        <DeskPanel f={f} setF={setF} />
-
-        <CrewPanel f={f} setF={setF} />
-
-        <PacePanel f={f} setF={setF} />
-
-        <LinePanel f={f} setF={setF} />
-
-        <PassPanel f={f} setF={setF} />
-
-        <RunPanel f={f} setF={setF} />
-
-        <TablePanel f={f} setF={setF} />
-
-        <MenuBoardPanel f={f} setF={setF} />
-
-        <PaymentsPanel />
-
-        <section className="panel"><div className="panel-h"><h3>Security and alerts</h3></div><div className="panel-b stack">
-          <label className="field"><span>Lock the terminal after this many idle minutes</span><input className="input" type="number" min={1} max={60} value={f.idle_lock_minutes} onChange={set('idle_lock_minutes')} /></label>
-          <p className="muted" style={{ margin: 0, fontSize: 14 }}>Phone notifications are built in and free. Guests allow them once on their phone.</p>
-          <p className="muted" style={{ margin: 0, fontSize: 14 }}>Email alerts are {settings.email_enabled ? 'on' : 'off'}. {settings.email_enabled ? '' : 'To turn them on for free, add your own mailbox (for example a Gmail app password) to the server settings.'}</p>
-          <button className="btn primary lg block">Save settings</button>
-        </div></section>
+  return (
+    <>
+      <PageHead title="Settings" sub={words.length ? `${shown.length} section${shown.length === 1 ? '' : 's'} match “${q.trim()}”` : g ? g.sub : 'Every setting, all on one page.'}>
+        <button className="btn" onClick={() => setPrinting(true)}><Icon name="print" size={17} />Print door sign</button>
+      </PageHead>
+      <div className="settings-bar">
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+          {GROUPS.map((x) => { const n = allowed.filter((s) => s.group === x.id).length; return <button key={x.id} role="tab" aria-pressed={!words.length && group === x.id} onClick={() => pick(x.id)}><Icon name={x.icon} size={15} />{x.label}<small>{n}</small></button>; })}
+          <button role="tab" aria-pressed={!words.length && group === 'all'} onClick={() => pick('all')}>All</button>
+        </div>
+        <input className="input settings-search" type="search" placeholder="Search settings" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search settings" />
+        <div className="row" style={{ gap: 8 }}>
+          {changed.length > 0 && <span className="chip amber">{changed.length} unsaved</span>}
+          {changed.length > 0 && <button type="button" className="btn ghost sm" onClick={() => setF(settings)}>Undo</button>}
+          <button className="btn primary" onClick={save} disabled={!changed.length}>Save</button>
+        </div>
+      </div>
+      <form className="settings-grid" onSubmit={save}>
+        {shown.map((s) => <div key={s.id} className="settings-item" data-section={s.id}>{s.render(ctx)}</div>)}
+        {shown.length === 0 && <div className="panel empty"><b>No settings match</b><span>Try another word, or pick a section above.</span></div>}
       </form>
       {printing && <PrintSign settings={{ ...settings, sign_headline: f.sign_headline }} onClose={() => setPrinting(false)} />}
     </>

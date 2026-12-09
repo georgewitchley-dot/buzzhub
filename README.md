@@ -30,6 +30,20 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 
 **Email (optional, free)**: add your own mailbox (for example a Gmail app password) as `SMTP_*` variables, and guests who give an email also get alerts by email.
 
+## Back office
+
+- **Licenses and permits**: business license, health permit, liquor license, insurance and lease, with expiry dates and renewal costs. Owners get a phone alert before each one expires, again a week out, and when it lapses.
+- **Service contacts**: the plumber, alarm company, landlord and POS support, with emergency contacts at the top and one-tap calling.
+- **Lost and found**: log what was left behind, mark it returned to its owner, and donate or discard it after the holding period.
+- **Keys and gear**: sign out keys, tablets, radios, uniforms and tools to a person, and see who has what and the full history.
+- **Menu price history**: every price change is recorded with the old price, the new price and the percentage.
+- **Privacy requests**: download all of a customer's data, or erase them on request. Sales totals stay so the books still add up, and every request is logged.
+- **Opening hours and closed days**: weekly hours and holidays show on the join page, and guests can't join the line on a closed day.
+- **Staff quizzes**: multiple-choice quizzes with a pass mark. Staff take them on any terminal and managers see who passed.
+- **Guest watch list**: "do not serve", "heads up" and note entries. The host sees a warning when a matching name or phone is typed into the waitlist.
+- **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
+- **Organized settings**: Settings has category tabs (Business, Guests, Ordering, Payments, Kitchen and floor, Team), a search box, and only saves what changed.
+
 ## Security
 
 - **PINs**: 4–8 digits, hashed with bcrypt (cost 12), unique per person. Weak PINs (1234, 0000, repeated digits) are rejected.

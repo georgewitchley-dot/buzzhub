@@ -317,7 +317,7 @@ const DEFAULTS = {
   pay_bank_enabled: '0', pay_bank_min_cents: '10000', menu_photos: '0', catering_online: '0', catering_lead_hours: '48', catering_deposit_pct: '50', catering_delivery_cents: '0', catering_min_cents: '0', safe_log_enabled: '0', safe_two_person: '1',
   show_calories: '0', loyalty_tiers: '[]', tipout_rules: '[]', table_calls: '1', weekly_report: '1', weekly_report_hour: '8', report_email: '', languages: '["en","es"]', auto_reorder: '0',
   labor_target_pct: '25', labor_alerts: '1', online_schedule: '1', online_schedule_days: '7', booking_duration_minutes: '90', kitchen_stations: '["Kitchen","Bar"]', station_map: '{}', label_shelf_days: '3',
-  sales_goals: '[]', table_long_minutes: '90', kitchen_slow_minutes: '20', price_watch_pct: '5', display_version: '1',
+  sales_goals: '[]', table_long_minutes: '90', permit_alert_days: '30', lost_keep_days: '30', hours_week: '[]', kitchen_slow_minutes: '20', price_watch_pct: '5', display_version: '1',
   screen_message: '', screen_version: '1', upsell_enabled: '1', prep_buffer_pct: '10',
   referral_enabled: '0', referral_reward_cents: '500', referral_min_cents: '1500',
   recovery_enabled: '1', recovery_max_rating: '2', recovery_kind: 'pct', recovery_value: '20', recovery_days: '30', recovery_message: '',
