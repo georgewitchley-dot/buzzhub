@@ -267,6 +267,41 @@ func (c *C) timeclockNotes(uid int64) (any, error) {
 	return []any{}, nil
 }
 
+// timeclockLockExtras is Node's lockExtras(user): the next two weeks of shifts, open time off, gear held and quizzes to do.
+func (c *C) timeclockLockExtras(uid int64) (M, error) {
+	today := c.teamToday()
+	rows, err := c.All(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local LIMIT 30`, uid, today, addDays(today, 13))
+	if err != nil {
+		return nil, err
+	}
+	upcoming := []M{}
+	for _, x := range rows {
+		st := str(x["start_local"])
+		upcoming = append(upcoming, M{"day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "position": str(x["role_note"])})
+	}
+	timeOff, err := c.All(`SELECT id, start_date, end_date, reason, status FROM time_off WHERE user_id = ? AND end_date >= ? AND status IN ('pending','approved') ORDER BY start_date LIMIT 10`, uid, today)
+	if err != nil {
+		return nil, err
+	}
+	gear, err := c.All(`SELECT g.id, g.name, g.kind, g.tag FROM gear_loans l JOIN gear g ON g.id = l.gear_id WHERE l.user_id = ? AND l.back_at IS NULL ORDER BY g.name`, uid)
+	if err != nil {
+		return nil, err
+	}
+	quizzes, err := c.All(`SELECT q.id, q.title FROM quizzes q WHERE q.active = 1 AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = ? AND a.passed = 1) ORDER BY q.id`, uid)
+	if err != nil {
+		return nil, err
+	}
+	u, err := c.One(`SELECT hourly_cents FROM users WHERE id = ?`, uid)
+	if err != nil {
+		return nil, err
+	}
+	var hourly int64
+	if u != nil {
+		hourly = i64(u["hourly_cents"])
+	}
+	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly}, nil
+}
+
 func (a *App) registerTimeClock(rt *router) {
 	a.G["whosOn"] = func(c *C, args ...any) (any, error) { return c.timeclockWhosOn() }
 	a.G["timeCard"] = func(c *C, args ...any) (any, error) { return c.timeclockCard(i64(args[0])) }
@@ -445,6 +480,96 @@ func (a *App) registerTimeClock(rt *router) {
 			res = result
 		}
 		return c.JSON(M{"name": user.Name, "firstName": first, "result": res, "card": card, "approval": approval, "otWarn": otWarn, "tipout": tipout, "notes": notes, "choices": choices})
+	})
+
+	// Lock screen: your PIN opens your own time card (hours, schedule, time off, gear, quizzes) with punch buttons.
+	// Nothing is signed in; every call carries the PIN again, so closing the panel is all it takes to leave.
+	rt.pub("POST /api/auth/timecard", func(c *C) error {
+		ip := c.IP()
+		if wait := a.lockout.Blocked(ip); wait > 0 {
+			return fail(http.StatusTooManyRequests, fmt.Sprintf("Too many wrong PINs. Try again in %ds.", wait))
+		}
+		b, err := c.Body(valid.Ordered(
+			"pin", valid.String().RegexMsg(`^\d{4,8}$`, "Enter your PIN"),
+			"action", valid.Enum("check", "in", "out", "break_start", "break_end").Default("check"),
+			"managerPin", pin().Optional(),
+			"tipsCents", valid.Int().Min(0).Max(1_000_000).Optional(),
+		))
+		if err != nil {
+			return err
+		}
+		user, _, err := auth.FindUserByPin(c.Ctx, c.Tx, str(b["pin"]))
+		if err != nil {
+			return err
+		}
+		if user == nil {
+			_, locked := a.lockout.Fail(ip)
+			if err := c.AuditAs(nil, "auth.fail", "bad PIN at lock screen time card", ip); err != nil {
+				return err
+			}
+			msg := "Wrong PIN"
+			if locked > 0 {
+				msg = fmt.Sprintf("Too many wrong PINs. Locked for %ds.", locked)
+			}
+			return &committedError{HTTPError{Status: http.StatusUnauthorized, Msg: msg}}
+		}
+		a.lockout.Clear(ip)
+		action := str(b["action"])
+		var result M
+		var approval any
+		if action == "in" {
+			if approval, err = c.G("punchGuard", M{"user": user, "action": "in", "managerPin": b["managerPin"], "ip": ip, "where": "lock screen"}); err != nil {
+				return err
+			}
+		}
+		if action != "check" {
+			if result, err = c.timeclockPunch(user, action, ip, "lock"); err != nil {
+				return err
+			}
+			if result["action"] == "out" {
+				if _, has := b["tipsCents"]; has {
+					if _, err := c.G("declareTips", user.ID, b["tipsCents"]); err != nil {
+						return err
+					}
+				}
+			}
+			c.Notify("shifts")
+		}
+		card, err := c.timeclockCard(user.ID)
+		if err != nil {
+			return err
+		}
+		var otWarn any
+		if action == "check" && card["clockedIn"] == false {
+			if _, err := c.G("punchGuard", M{"user": user, "action": "in", "ip": ip, "where": "check"}); err != nil {
+				var he *HTTPError
+				if errors.As(err, &he) && he.Extra != nil && he.Extra["needsManager"] == true {
+					otWarn = he.Msg
+				}
+			}
+		}
+		extra, err := c.timeclockLockExtras(user.ID)
+		if err != nil {
+			return err
+		}
+		notes := any([]any{})
+		if result != nil && result["action"] == "in" {
+			if notes, err = c.timeclockNotes(user.ID); err != nil {
+				return err
+			}
+		}
+		choices := []string{"in"}
+		if card["clockedIn"] == true {
+			choices = []string{"out", "break_start"}
+			if card["onBreak"] == true {
+				choices = []string{"break_end", "out"}
+			}
+		}
+		var res any
+		if result != nil {
+			res = result
+		}
+		return c.JSON(M{"name": user.Name, "firstName": timeclockFirst(user.Name), "role": user.Role, "result": res, "card": card, "approval": approval, "otWarn": otWarn, "extra": extra, "notes": notes, "choices": choices})
 	})
 
 	rt.staff("GET /whos-on", "staff", func(c *C) error {

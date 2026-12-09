@@ -372,6 +372,15 @@ var settingsFields = []field{
 	{"permit_alert_days", valid.Coerce().Int().Min(1).Max(180)},
 	{"lost_keep_days", valid.Coerce().Int().Min(1).Max(365)},
 	{"hours_week", valid.String().Max(600).Refine(officeHoursOK, "Opening hours look wrong")},
+	{"auto_grat_party", valid.Coerce().Int().Min(0).Max(50)},
+	{"auto_grat_pct", valid.Coerce().Min(0).Max(30)},
+	{"card_surcharge_pct", valid.Coerce().Min(0).Max(3)},
+	{"age_min", valid.Coerce().Int().Min(16).Max(25)},
+	{"roundup_enabled", bit()},
+	{"roundup_cause", valid.String().Trim().Max(60)},
+	{"receipt_footer", valid.String().Trim().Max(300)},
+	{"staff_meal_allowance_cents", valid.Coerce().Int().Min(0).Max(10000)},
+	{"staff_meal_discount_pct", valid.Coerce().Int().Min(0).Max(100)},
 }
 
 var settingsSchema = func() *valid.ObjectS {
@@ -422,7 +431,14 @@ func (a *App) putSettings(c *C) error {
 			keys = append(keys, k)
 		}
 	}
+	before := map[string]string{}
+	for k, v := range c.S() {
+		before[k] = v
+	}
 	if err := c.Tx.SetSettings(c.Ctx, kv); err != nil {
+		return err
+	}
+	if err := c.counterRecordSettings(before, body, keys); err != nil {
 		return err
 	}
 	if tz, ok := kv["timezone"]; ok {

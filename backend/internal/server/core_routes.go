@@ -1360,7 +1360,34 @@ func (a *App) registerCore(rt *router) {
 		if method == "cash" && cashPct > 0 {
 			cashOff = roundJS(float64(i64(o["subtotal_cents"])-i64(o["discount_cents"])) * cashPct / 100)
 			disc := i64(o["discount_cents"]) + cashOff
-			if _, err := c.Run(`UPDATE orders SET discount_cents = ?, tax_cents = ? WHERE id = ?`, disc, roundJS(float64(i64(o["subtotal_cents"])-disc)*f64(c.S()["tax_rate"])/100), o["id"]); err != nil {
+			tax := roundJS(float64(i64(o["subtotal_cents"])-disc) * f64(c.S()["tax_rate"]) / 100)
+			if truthy(o["tax_exempt"]) {
+				tax = 0
+			}
+			if _, err := c.Run(`UPDATE orders SET discount_cents = ?, tax_cents = ? WHERE id = ?`, disc, tax, o["id"]); err != nil {
+				return err
+			}
+			if o, err = c.Get(`SELECT * FROM orders WHERE id=?`, id); err != nil {
+				return err
+			}
+		}
+		// tax-exempt orders stay at zero tax even if items changed after the exemption
+		if truthy(o["tax_exempt"]) && truthy(o["tax_cents"]) {
+			if _, err := c.Run(`UPDATE orders SET tax_cents = 0 WHERE id = ?`, o["id"]); err != nil {
+				return err
+			}
+			if o, err = c.Get(`SELECT * FROM orders WHERE id=?`, id); err != nil {
+				return err
+			}
+		}
+		// card surcharge (a fee on card payments, capped at 3%); replaces any earlier surcharge on this order
+		surPct := f64(c.S()["card_surcharge_pct"])
+		surcharge := int64(0)
+		if method == "card" && surPct > 0 {
+			surcharge = roundJS(float64(i64(o["subtotal_cents"])-i64(o["discount_cents"])+i64(o["tax_cents"])) * surPct / 100)
+		}
+		if surcharge != i64(o["surcharge_cents"]) {
+			if _, err := c.Run(`UPDATE orders SET fee_cents = COALESCE(fee_cents,0) - ? + ?, surcharge_cents = ? WHERE id = ?`, i64(o["surcharge_cents"]), surcharge, surcharge, o["id"]); err != nil {
 				return err
 			}
 			if o, err = c.Get(`SELECT * FROM orders WHERE id=?`, id); err != nil {
@@ -1409,7 +1436,7 @@ func (a *App) registerCore(rt *router) {
 		if hasTender {
 			change = i64(b["tenderedCents"]) - owed
 		}
-		return c.JSON(M{"ok": true, "totalCents": owed, "cashDiscountCents": cashOff, "changeCents": change})
+		return c.JSON(M{"ok": true, "totalCents": owed, "cashDiscountCents": cashOff, "surchargeCents": surcharge, "changeCents": change})
 	})
 	rt.staff("POST /orders/{id}/void", "staff", func(c *C) error {
 		by, err := c.managerOr("void")
