@@ -8,7 +8,7 @@ login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', AN); login(G, '5791
 day = (datetime.date.today() + datetime.timedelta(days=9)).isoformat()
 def add_shift_node(uid):
     js = f"const D=require('better-sqlite3');const d=new D('{NODE_DATA}/buzzhub.db');console.log(d.prepare(\"INSERT INTO schedule (user_id,start_local,end_local,role_note) VALUES (?,?,?,?)\").run({uid},'{day} 17:00','{day} 23:00','Server').lastInsertRowid)"
-    return int(subprocess.run(['node', '-e', js], capture_output=True, text=True, cwd='/home/claude/buzzhub/server').stdout.strip())
+    return int(subprocess.run(['node', '-e', js], capture_output=True, text=True, cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server')).stdout.strip())
 def add_shift_go(uid):
     out = subprocess.run(['psql', '-h', '/tmp', '-p', '54329', '-U', 'buzzhub', '-d', PGDB, '-tAc',
                           f"INSERT INTO schedule (user_id,start_local,end_local,role_note) VALUES ({uid},'{day} 17:00','{day} 23:00','Server') RETURNING id"], capture_output=True, text=True).stdout
