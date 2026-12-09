@@ -15,9 +15,11 @@ export default function Join() {
   const [f, setF] = useState<any>({ name: saved.name || '', phone: saved.phone || '', email: saved.email || '', notifyEmail: true, partySize: 2 });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [hours, setHours] = useState(null);
 
   useEffect(() => {
     api('/public/business').then((b) => { setBiz(b); applyAccent(b.accent); document.title = `Join the list at ${b.name}`; });
+    api('/public/hours').then(setHours).catch(() => {});
     api('/c/me').then(({ customer }) => { setMe(customer); setF((x) => ({ ...x, name: x.name || customer.name, email: customer.email, phone: x.phone || customer.phone || '' })); }).catch(() => {});
   }, []);
 
@@ -43,7 +45,9 @@ export default function Join() {
         {biz.booking && (
           <Link className="btn lg block" to={withLoc('/account')}>{me ? `Book a time, ${me.name.split(' ')[0]}` : 'Book an appointment instead'}</Link>
         )}
-        {!biz.selfCheckin ? <p>Walk-in check-in is off right now. Please see the front desk.</p> : (
+        {hours?.today?.closed && <p className="card" style={{ padding: '12px 16px' }}><b>Closed today{hours.today.reason ? `: ${hours.today.reason}` : ''}.</b>{(() => { const next = (hours.week || []).length === 7 ? [1, 2, 3, 4, 5, 6, 7].map((n) => { const d = new Date(`${hours.today.day}T12:00:00`); d.setDate(d.getDate() + n); const iso = d.toISOString().slice(0, 10); return { d, iso, slot: hours.week[d.getDay()] }; }).find((x) => x.slot && !hours.closures.some((c) => c.day === x.iso)) : null; return next ? ` We open again ${next.d.toLocaleDateString([], { weekday: 'long' })} at ${next.slot.open}.` : ' See you soon.'; })()}</p>}
+        {!hours?.today?.closed && hours?.today?.open && <p className="dim" style={{ margin: 0 }}>Open today {hours.today.open}–{hours.today.close}{hours.closures?.length ? `. Closed ${new Date(`${hours.closures[0].day}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} (${hours.closures[0].reason})` : ''}.</p>}
+        {hours?.today?.closed ? null : !biz.selfCheckin ? <p>Walk-in check-in is off right now. Please see the front desk.</p> : (
           <form className="card" onSubmit={submit}>
             <label className="field"><span>Your name</span><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={40} autoComplete="given-name" required /></label>
             <div className="field"><span>{service ? 'How many people?' : 'How many in your party?'}</span>

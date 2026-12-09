@@ -28,6 +28,7 @@ import { Chats, MyShifts, Performance, useUnreadChats } from './People';
 import { Checklists, Deposits, Events, Prep } from './House';
 import { Deals, Goals, Training } from './Plus';
 import { Labels, Waste } from './More';
+import { Office } from './Office';
 import { Equipment, LogBanner, LogBook, SupplierBills, TableCalls, TipOuts, WeeklyReport } from './Owner';
 import { Safe, StockCount } from './Smart';
 import { OnClockChip } from './Clock';
@@ -82,6 +83,7 @@ const NAV = [
   { to: '/allergens-chart', icon: 'list', label: 'Allergen chart' },
   { to: '/logbook', icon: 'list', label: 'Log book' },
   { to: '/equipment', icon: 'gear', label: 'Equipment' },
+  { to: '/office', icon: 'box', label: 'Back office' },
   { to: '/waste', icon: 'box', label: 'Waste' },
   { to: '/use-first', icon: 'box', label: 'Use first' },
   { to: '/labels', icon: 'print', label: 'Labels' },
@@ -318,6 +320,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="count" element={<StockCount />} />}
                   {can('manager') && settings?.safe_log_enabled === '1' && <Route path="safe" element={<Safe />} />}
                   <Route path="equipment" element={<Equipment />} />
+                  <Route path="office" element={<Office />} />
                   {can('manager') && <Route path="tipouts" element={<TipOuts />} />}
                   {can('owner') && <Route path="supplier-bills" element={<SupplierBills />} />}
                   {can('owner') && <Route path="report" element={<WeeklyReport />} />}

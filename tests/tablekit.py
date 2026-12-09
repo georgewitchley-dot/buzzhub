@@ -5,7 +5,7 @@ from contractlib import N, G
 
 DATA = os.environ.get('DATA', '/tmp/bhm')
 PGDB = os.environ.get('PGDB', 'merged')
-NODE_DIR = '/home/claude/buzzhub/server'
+NODE_DIR = os.environ.get('NODE_DIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server'))
 
 
 def sqlite(sql, params=()):

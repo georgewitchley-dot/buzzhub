@@ -369,6 +369,9 @@ var settingsFields = []field{
 	}, "Fee rates look wrong")},
 	{"insights_void_limit", valid.Coerce().Int().Min(1).Max(50)},
 	{"insights_refund_cents", valid.Coerce().Int().Min(100).Max(10000000)},
+	{"permit_alert_days", valid.Coerce().Int().Min(1).Max(180)},
+	{"lost_keep_days", valid.Coerce().Int().Min(1).Max(365)},
+	{"hours_week", valid.String().Max(600).Refine(officeHoursOK, "Opening hours look wrong")},
 }
 
 var settingsSchema = func() *valid.ObjectS {

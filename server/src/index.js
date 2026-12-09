@@ -49,6 +49,7 @@ import { registerServe } from './serve.js';
 import { registerCare } from './care.js';
 import { registerPrint } from './print.js';
 import { registerHardware } from './hardware.js';
+import { registerOffice } from './office.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -644,6 +645,9 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     fee_rates: z.string().max(600).refine((v) => { try { const o = JSON.parse(v); return Object.values(o).every((r) => Array.isArray(r) && r.length === 2 && r.every((n) => typeof n === 'number' && n >= 0 && n < 100)); } catch { return false; } }, 'Fee rates look wrong'),
     insights_void_limit: z.coerce.number().int().min(1).max(50),
     insights_refund_cents: z.coerce.number().int().min(100).max(10000000),
+    permit_alert_days: z.coerce.number().int().min(1).max(180),
+    lost_keep_days: z.coerce.number().int().min(1).max(365),
+    hours_week: z.string().max(600).refine((v) => { try { const a = JSON.parse(v); return Array.isArray(a) && (a.length === 0 || (a.length === 7 && a.every((d) => d === null || (d && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.open) && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.close) && Object.keys(d).length === 2)))); } catch { return false; } }, 'Opening hours look wrong'),
   }).partial(), req.body);
   setSettings(body);
   audit(req.user, 'settings.update', Object.keys(body).join(', '), clientIp(req));
@@ -1293,6 +1297,7 @@ registerServe({ app, staff, io, h: G });
 registerCare({ app, staff, io, h: G });
 registerPrint({ app, staff, io, h: G });
 registerHardware({ app, staff, io, h: G });
+registerOffice({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

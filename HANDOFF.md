@@ -344,6 +344,13 @@ New module `server/src/hardware.js` (`registerHardware`, after `registerPrint`).
 - Bump keys: `{next, prev, bump, recall, allday, select: '1-9'|'off'}`; area screens fall back to the old keys when unset.
 - EOD print runs every 5 minutes after `eod_print_hour`, once per day (`eod_printed`).
 
+## 3y. Round 25 (2026-12-09): back office + settings reorganized
+New module `server/src/office.js` (`registerOffice`, after `registerHardware`), ported to `backend/internal/server/office.go` with tables in `backend/migrations/0005_office.sql`. Client: `pages/Office.tsx` (Back office page at `/office`, `HoursPanel`, `OfficePanel`, `BackupPanel`, `WatchAlert`), plus changes in `Admin.tsx` (Settings), `Waitlist.tsx` (watch warning in the add-guest form) and `Join.tsx` (hours and closed days). Contract test `tests/contract_office.py` (229 checks, Node vs Go, all passing).
+- The 10 features: settings backup and restore (browser-side, uses `PUT /staff/settings`), licenses and permits with renewal alerts (hourly job; `permits.alerted` = `expires_on:stage` so each stage alerts once), service contacts, lost and found, keys and gear sign-out, menu price history (`price_seen` snapshot compared every 10 min and on each read), customer privacy export and erase (owner only, logged in `privacy_requests`; erase anonymises the `customers` row and keeps orders), opening hours (setting `hours_week`) and closed days (`closures`, public `GET /api/public/hours`), staff quizzes, and a guest watch list (`/staff/office/watch/check`).
+- New settings: `permit_alert_days` (30), `lost_keep_days` (30), `hours_week` ('[]', or 7 entries of `null` | `{open, close}`).
+- **Settings page rule (keep this as settings are added):** every panel is one entry in `SECTIONS` in `Admin.tsx`, with a `group` (business, guests, ordering, payments, kitchen, team). The page shows one group at a time with tabs, a search box, and a CSS-columns layout (`.settings-grid`) so panels pack with no empty space. Save sends only the keys that changed, so there is no list of keys to maintain. For a new setting: add it to the server schemas (`index.js` and `settings.go`), the defaults (`db.js` and `defaults.json`), and put its control in a panel registered in `SECTIONS`.
+- `tests/tablekit.py` finds the Node server folder relative to the repo now (override with `NODE_DIR`).
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

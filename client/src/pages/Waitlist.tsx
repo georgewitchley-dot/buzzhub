@@ -6,6 +6,7 @@ import { PageHead, useCC, useLive } from './CommandCenter';
 import { useCustomerModal } from './Field';
 import { ChatModal } from './People';
 import { NextUp } from './Desk';
+import { WatchAlert } from './Office';
 
 const STATE_TEXT = { waiting: 'Waiting', buzzed: 'Buzzed', acknowledged: 'On the way' };
 const PRE = { held: 'Pre-order waiting', sent: 'Pre-order making', ready: 'Pre-order ready', open: 'Pre-order making', paid: 'Pre-order paid' };
@@ -49,6 +50,7 @@ function AddGuest({ onClose, onAdded, unit }: { onClose?: any; onAdded?: any; un
           <label className="field grow"><span>Mobile (optional, to call them)</span><input className="input" type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} maxLength={20} /></label>
           <label className="field grow"><span>Email (optional)</span><input className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} /></label>
         </div>
+        <WatchAlert name={f.name} phone={f.phone} />
         <label className="field"><span>Notes</span><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} maxLength={200} placeholder={`Booth, high chair, outdoor ${unit.toLowerCase()}…`} /></label>
         {err && <div className="lock-msg">{err}</div>}
         <button className="btn primary lg block">Add and show buzzer code</button>
