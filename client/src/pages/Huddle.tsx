@@ -58,6 +58,8 @@ export function Lineup() {
             <p><b>86'd:</b> {d.eightySixed.length ? d.eightySixed.join(', ') : <span className="muted">nothing</span>}</p>
             <p><b>Running low:</b> {d.low.length ? d.low.map((l: any) => `${l.name} (${l.left} left)`).join(', ') : <span className="muted">nothing</span>}</p>
             <p><b>Bookings:</b> {d.bookings} for {d.bookingCovers} guests</p>
+            {d.equipmentDown?.length > 0 && <p><b>Out of service:</b> {d.equipmentDown.join(', ')}</p>}
+            {d.celebrations?.length > 0 && <p><b>Celebrate:</b> {d.celebrations.map((c: any) => (c.kind === 'birthday' ? `${c.name.split(' ')[0]}'s birthday` : `${c.name.split(' ')[0]}, ${c.years} year${c.years === 1 ? '' : 's'} here`)).join(', ')}</p>}
             {d.bigParties.length > 0 && <p><b>Big parties:</b> {d.bigParties.map((b: any) => `${b.size} at ${clock(b.time)}`).join(', ')}</p>}
           </div></section>
           {mgr && d.readBy && (

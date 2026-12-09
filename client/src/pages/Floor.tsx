@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, minutesSince, useTick } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { TableGuestCard } from './Upkeep';
 import { TableQrModal } from './Commerce';
 import { SplitModal } from './Register';
 import { NextUp } from './Desk';
@@ -30,6 +31,7 @@ function TableModal({ table, waiting, unit, team, onClose }: { table?: any; wait
   return (
     <Modal title={`${unit} ${table.label}`} onClose={onClose}>
       <div className="muted">{table.zone}, seats {table.seats}. {STATUS[table.status]}{table.guest_name ? `, ${table.guest_name}, party of ${table.party_size}` : ''}{table.seated_at ? `, ${minutesSince(table.seated_at)} min` : ''}.</div>
+      {table.status === 'seated' && <TableGuestCard tableId={table.id} />}
       <label className="field"><span>Server</span>
         <select className="input" defaultValue={table.server_id || ''} onChange={(e) => assign(e.target.value)}>
           <option value="">Nobody</option>{team.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}

@@ -107,6 +107,28 @@ func (c *C) huddleLineupFor(day string, withReads bool) (M, error) {
 	}
 	res := M{"day": day, "note": str(l["note"]), "specials": str(l["specials"]), "focus": str(l["focus"]), "updatedBy": orNil(l["by_name"]), "updatedAt": orNil(l["updated_at"]),
 		"eightySixed": out, "low": low, "bookings": i64(bk["n"]), "bookingCovers": i64(bk["p"]), "bigParties": big}
+	celebs, downNames := []any{}, []any{}
+	if day == officeToday(c) {
+		cv, err := c.G("celebrationsToday")
+		if err != nil {
+			return nil, err
+		}
+		if l, ok := cv.([]M); ok {
+			for _, x := range l {
+				celebs = append(celebs, x)
+			}
+		}
+		dv, err := c.G("equipmentDown")
+		if err != nil {
+			return nil, err
+		}
+		if l, ok := dv.([]M); ok {
+			for _, x := range l {
+				downNames = append(downNames, x["name"])
+			}
+		}
+	}
+	res["celebrations"], res["equipmentDown"] = celebs, downNames
 	if withReads {
 		reads, err := c.All(`SELECT u.name, r.at FROM lineup_reads r JOIN users u ON u.id = r.user_id WHERE r.day = ? ORDER BY r.at, r.user_id`, day)
 		if err != nil {
@@ -350,7 +372,7 @@ func (a *App) registerHuddle(rt *router) {
 		if err != nil {
 			return nil, err
 		}
-		if l["note"] != "" || l["specials"] != "" || l["focus"] != "" || len(l["eightySixed"].([]any)) > 0 {
+		if l["note"] != "" || l["specials"] != "" || l["focus"] != "" || len(l["eightySixed"].([]any)) > 0 || len(l["celebrations"].([]any)) > 0 || len(l["equipmentDown"].([]any)) > 0 {
 			return l, nil
 		}
 		return nil, nil

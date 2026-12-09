@@ -169,6 +169,8 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
             {x.lineup.specials && <p><b>Specials:</b> {x.lineup.specials}</p>}
             {x.lineup.focus && <p><b>Focus:</b> {x.lineup.focus}</p>}
             {x.lineup.eightySixed?.length > 0 && <p><b>86'd:</b> {x.lineup.eightySixed.join(', ')}</p>}
+            {x.lineup.celebrations?.length > 0 && <p><b>🎉</b> {x.lineup.celebrations.map((c: any) => (c.kind === 'birthday' ? `${c.name.split(' ')[0]}'s birthday` : `${c.name.split(' ')[0]}, ${c.years} year${c.years === 1 ? '' : 's'} here`)).join(', ')}</p>}
+            {x.lineup.equipmentDown?.length > 0 && <p><b>Out of service:</b> {x.lineup.equipmentDown.join(', ')}</p>}
             {x.lineup.low?.length > 0 && <p><b>Running low:</b> {x.lineup.low.map((l: any) => `${l.name} (${l.left})`).join(', ')}</p>}
             <p className="muted">{x.lineup.bookings || 0} bookings, {x.lineup.bookingCovers || 0} covers{x.lineup.bigParties?.length ? `. Big parties: ${x.lineup.bigParties.map((b: any) => `${b.size} at ${clockTime(b.time)}`).join(', ')}` : ''}</p>
           </section>

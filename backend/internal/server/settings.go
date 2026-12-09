@@ -383,6 +383,8 @@ var settingsFields = []field{
 	{"staff_meal_discount_pct", valid.Coerce().Int().Min(0).Max(100)},
 	{"mileage_rate_cents", valid.Coerce().Int().Min(0).Max(500)},
 	{"mileage_round_trip", bit()},
+	{"celebrate_lineup", bit()},
+	{"temp_check_hours", valid.Coerce().Int().Min(0).Max(24)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

@@ -31,6 +31,7 @@ import { Labels, Waste } from './More';
 import { Office } from './Office';
 import { Counter } from './Counter';
 import { Lineup, MenuEngineeringPage, Mileage, Prices, Recipes, Sections } from './Huddle';
+import { Celebrations, DeliveryProblems, WaitAccuracy } from './Upkeep';
 import { Equipment, LogBanner, LogBook, SupplierBills, TableCalls, TipOuts, WeeklyReport } from './Owner';
 import { Safe, StockCount } from './Smart';
 import { OnClockChip } from './Clock';
@@ -69,6 +70,7 @@ const NAV = [
   { g: 'today', to: '/insights', icon: 'chart', label: 'Insights', min: 'manager' },
   { g: 'today', to: '/locations', icon: 'pin', label: 'All locations', min: 'manager' },
   { g: 'front', to: '/waitlist', icon: 'list', label: 'Waitlist', count: true },
+  { g: 'front', to: '/wait-accuracy', icon: 'clock', label: 'Wait accuracy', min: 'manager' },
   { g: 'front', to: '/chats', icon: 'bell', label: 'Messages', chat: true, when: (s) => s?.chat_enabled === '1' },
   { g: 'front', to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
   { g: 'front', to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
@@ -97,6 +99,7 @@ const NAV = [
   { g: 'stock', to: '/count', icon: 'qr', label: 'Stock count', min: 'manager' },
   { g: 'stock', to: '/purchasing', icon: 'bag', label: 'Purchasing', min: 'manager' },
   { g: 'stock', to: '/supplier-prices', icon: 'bag', label: 'Supplier prices', min: 'manager' },
+  { g: 'stock', to: '/delivery-problems', icon: 'bag', label: 'Delivery problems', min: 'manager' },
   { g: 'stock', to: '/menu-engineering', icon: 'chart', label: 'Menu engineering', min: 'manager' },
   { g: 'stock', to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
   { g: 'team', to: '/training', icon: 'star', label: 'Training' },
@@ -104,6 +107,7 @@ const NAV = [
   { g: 'team', to: '/shifts', icon: 'clock', label: 'Shifts' },
   { g: 'team', to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
   { g: 'team', to: '/lineup', icon: 'list', label: 'Pre-shift lineup' },
+  { g: 'team', to: '/celebrations', icon: 'star', label: 'Birthdays' },
   { g: 'team', to: '/mileage', icon: 'pin', label: 'Driver mileage', when: (s) => s?.online_delivery === '1' },
   { g: 'team', to: '/performance', icon: 'star', label: 'Team performance', min: 'manager' },
   { g: 'team', to: '/tips', icon: 'cash', label: 'Tips', min: 'manager' },
@@ -387,6 +391,9 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="menu-engineering" element={<MenuEngineeringPage />} />
                   <Route path="mileage" element={<Mileage />} />
                   <Route path="recipes" element={<Recipes />} />
+                  <Route path="celebrations" element={<Celebrations />} />
+                  <Route path="wait-accuracy" element={<WaitAccuracy />} />
+                  <Route path="delivery-problems" element={<DeliveryProblems />} />
                   {can('manager') && <Route path="tipouts" element={<TipOuts />} />}
                   {can('owner') && <Route path="supplier-bills" element={<SupplierBills />} />}
                   {can('owner') && <Route path="report" element={<WeeklyReport />} />}
