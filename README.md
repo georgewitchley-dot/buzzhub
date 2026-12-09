@@ -44,6 +44,16 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
 - **Organized settings**: Settings has category tabs (Business, Guests, Ordering, Payments, Kitchen and floor, Team), a search box, and only saves what changed.
 
+## The cellar, the taps and the paperwork
+
+- **Wine cellar**: every bottle by bin and vintage, what's open by the glass and for how long, and what's below par.
+- **Draft beer**: what's on each tap line and how full it is from sales, and how many pours each kicked keg really gave.
+- **Gas tanks**: log CO2 and propane swaps, see how long a tank lasts and when to order more.
+- **Staff under 18**: daily and weekly hour limits and a latest finish time. The schedule warns you when a shift breaks them.
+- **Standing orders**: the same weekly supplier order, made as a draft for you on its day.
+- **Event sheets**: one printable page per private party or catering job, started from a room booking.
+- **Manager on duty**: who's in charge for the open and the close, filled in from the schedule, shown on the lineup and the clock-in screen.
+
 ## Sidework, safety and the bar
 
 - **Breakage**: log broken glasses and plates, see the monthly cost and what has dropped below par.

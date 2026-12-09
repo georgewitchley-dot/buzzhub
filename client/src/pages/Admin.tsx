@@ -24,6 +24,7 @@ import { CounterPayPanel, ReceiptFooterPanel, StaffMealPanel } from './Counter';
 import { MileagePanel } from './Huddle';
 import { UpkeepPanel } from './Upkeep';
 import { OilPanel } from './Sidework';
+import { MinorsPanel, ModPanel } from './Backbar';
 
 /* ================= Menu ================= */
 function ItemModal({ item, onClose, currency }: { item?: any; onClose?: any; currency?: any; }) {
@@ -337,6 +338,8 @@ const SECTIONS: SettingsSection[] = [
   { id: 'upkeep', group: 'team', title: 'Temperature checks and team days', words: 'temperature fridge freezer missed check alert hours birthday anniversary lineup', render: ({ f, setF }) => <UpkeepPanel f={f} setF={setF} /> },
   { id: 'oil', group: 'kitchen', title: 'Fryer oil', words: 'fryer oil test strip polar tpm change', render: ({ f, setF }) => <OilPanel f={f} setF={setF} /> },
   { id: 'mileage', group: 'team', title: 'Driver mileage', words: 'delivery driver miles reimbursement rate gas car round trip', render: ({ f, setF }) => <MileagePanel f={f} setF={setF} /> },
+  { id: 'minors', group: 'team', title: 'Staff under 18', words: 'minor teen child labor hours school curfew age 16 17', render: ({ f, setF }) => <MinorsPanel f={f} setF={setF} /> },
+  { id: 'mod', group: 'team', title: 'Manager on duty', words: 'mod manager in charge open close shift lead', render: ({ f, setF }) => <ModPanel f={f} setF={setF} /> },
   { id: 'meals', group: 'team', title: 'Staff meals and ID checks', words: 'employee meal allowance discount comp alcohol age id 21', render: ({ f, setF }) => <StaffMealPanel f={f} setF={setF} /> },
 ];
 

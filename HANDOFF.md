@@ -394,6 +394,20 @@ New module `server/src/sidework.js` (`registerSidework`, after `registerUpkeep`)
 - **Valet and coat check:** `claim_tickets`, with a random token per ticket. The guest page `/c/:token` shows the status and has one button to ask for the car or coat, which alerts staff. "Ready" pushes to the waitlist guest when linked. There is no SMS provider; staff can text the link from their own phone.
 - New setting: `oil_tpm_max` (24).
 
+### 3zd. Round 30: wine cellar, draft kegs, gas tanks, staff under 18, standing orders, event sheets, manager on duty
+
+`server/src/backbar.js` (`registerBackbar`, after `registerSidework`) and `backend/internal/server/backbar.go` (migration `0010_backbar.sql`). Client: `client/src/pages/Backbar.tsx`. Contract test: `tests/contract_backbar.py`.
+
+- **Wine cellar:** `wines` (bin, vintage, colour, size, cost, bottle and glass price, on hand, par), `wine_moves` and `wine_open`. Staff log sold or broken bottles and open one for the glass; managers log received, comped and counted. A count sets on hand and stores the difference. Cost and margin are manager only. Managers get one alert when a wine first drops below par.
+- **Draft kegs:** `keg_beers` (keg size in litres, pour ml, linked menu item, full kegs on hand, par) and `keg_taps`. Tapping a line kicks whatever was on it. The level is sales-based: pours sold = linked item qty on paid, non-void orders since the tap. A kicked keg stores the pours sold, so yield = sold / (size / pour).
+- **Gas tanks:** `tanks` (CO2, propane, nitrogen, beer gas) and `tank_swaps`. A swap uses a full spare and resets the level to 100%. "A tank lasts" is the average gap between swaps in 90 days; "next swap in" counts down from the last one.
+- **Staff under 18:** `minor_staff` (birth date; only 12 to 17 accepted). Settings `minor_day_hours` (8), `minor_week_hours` (40), `minor_latest_end` (22:00). `h.shiftConflicts` is wrapped so adding a shift on the schedule returns "under 18: ..." warnings (the day, the payroll week from `payroll_week_start`, the finish time). `/staff/minors` lists the next 14 days of problem shifts. These are warnings, not blocks, and the defaults are not legal advice. Shift swaps (people.js) still call the unwrapped check.
+- **Standing orders:** `standing_orders` (supplier, weekday, fixed amounts or up to par, lines as JSON). Running one makes a draft purchase order. A 15-minute sweep makes it on its weekday after 06:00 local, once a day, and pushes to managers. Up to par with nothing short makes nothing (409 when run by hand).
+- **Event sheets:** `event_sheets` (menu, timeline, setup, staffing, bar, allergies, notes; draft or final). Rooms and catering already existed; this only adds the sheet. One can be started from a room booking (prefilled, one sheet per booking). Marking final within 7 days pushes to the whole team. Today's sheets show on the lineup (`events`).
+- **Manager on duty:** `mod_days` (day, open or close, user). Setting `mod_split` (15:00). With nobody set, the open is the first scheduled manager or owner starting before the split and the close is the one ending latest after it (`auto: true`). It shows on the lineup (`mod`) and so on the lock-screen time card.
+- The lineup's `mod` and `events` make `h.lineupFor` non-null, so the time card shows the lineup box whenever a manager is scheduled.
+- New settings: `minor_day_hours`, `minor_week_hours`, `minor_latest_end`, `mod_split`.
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server
