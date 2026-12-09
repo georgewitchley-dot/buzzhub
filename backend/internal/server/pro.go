@@ -455,12 +455,42 @@ func (c *C) proReaderChargeStatus(id int64) (M, error) {
 	return M{"id": r["id"], "status": r["status"], "error": r["error"], "amountCents": i64(r["amount_cents"]) + i64(r["tip_cents"])}, nil
 }
 
-var proChargeSchema = valid.Ordered(
+var proShareFields = valid.Ordered(
 	"split", valid.Enum("full", "even", "items").Default("full"), "ways", valid.Int().Min(2).Max(20).Optional(), "itemIds", valid.Array(valid.Int()).Max(200).Optional(),
-	"tipCents", valid.Int().Min(0).Max(1_000_000).Default(0),
-	"readerId", valid.String().Regex(`^tmr_[A-Za-z0-9]+$`), "orderId", valid.Int().Optional(), "billId", valid.Int().Optional(), "label", valid.String().Trim().Max(30).Optional(),
-).Refine(func(b valid.M) bool { return b["split"] != "even" || truthy(b["ways"]) }, "Pick how many ways to split").
-	Refine(func(b valid.M) bool { l, _ := b["itemIds"].([]any); return b["split"] != "items" || len(l) > 0 }, "Pick your items")
+	"tipCents", valid.Int().Min(0).Max(1_000_000).Default(0))
+var proChargeExtra = valid.Ordered("readerId", valid.String().Regex(`^tmr_[A-Za-z0-9]+$`), "orderId", valid.Int().Optional(), "billId", valid.Int().Optional(), "label", valid.String().Trim().Max(30).Optional())
+
+// proChargeBody is h.shareSchema.and(z.object({...})): zod reports the share fields, then the share
+// refinements (they run even when a field failed), then the extra fields.
+func (c *C) proChargeBody() (valid.M, error) {
+	errs := []string{}
+	left, err := valid.Obj(proShareFields, c.Raw())
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	raw, _ := c.Raw().(map[string]any)
+	split := "full"
+	if v, ok := raw["split"]; ok {
+		split = fmt.Sprint(v)
+	}
+	if split == "even" && !truthy(raw["ways"]) {
+		errs = append(errs, "input: Pick how many ways to split")
+	}
+	if l, _ := raw["itemIds"].([]any); split == "items" && len(l) == 0 {
+		errs = append(errs, "input: Pick your items")
+	}
+	right, err := valid.Obj(proChargeExtra, c.Raw())
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	if len(errs) > 0 {
+		return nil, bad(strings.Join(errs, "; "))
+	}
+	for k, v := range right {
+		left[k] = v
+	}
+	return left, nil
+}
 
 /* ---------- booking deposits ---------- */
 
@@ -765,7 +795,7 @@ func (a *App) registerPro(rt *router) {
 		return c.OK()
 	})
 	rt.staff("POST /terminal/charge", "staff", func(c *C) error {
-		b, err := c.Body(proChargeSchema)
+		b, err := c.proChargeBody()
 		if err != nil {
 			return err
 		}
