@@ -130,6 +130,8 @@
  "makegood_minutes": "0",
  "makegood_pct": "10",
  "menu_photos": "0",
+ "mileage_rate_cents": "70",
+ "mileage_round_trip": "1",
  "online_delivery": "0",
  "online_enabled": "0",
  "online_paused_until": "",

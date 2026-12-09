@@ -270,14 +270,15 @@ func (c *C) timeclockNotes(uid int64) (any, error) {
 // timeclockLockExtras is Node's lockExtras(user): the next two weeks of shifts, open time off, gear held and quizzes to do.
 func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	today := c.teamToday()
-	rows, err := c.All(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local LIMIT 30`, uid, today, addDays(today, 13))
+	rows, err := c.All(`SELECT s.id, s.start_local, s.end_local, s.role_note, (SELECT w.status FROM shift_swaps w WHERE w.schedule_id = s.id AND w.status IN ('open','claimed') LIMIT 1) swap, (SELECT w.id FROM shift_swaps w WHERE w.schedule_id = s.id AND w.status IN ('open','claimed') LIMIT 1) swap_id FROM schedule s WHERE s.user_id = ? AND substr(s.start_local,1,10) >= ? AND substr(s.start_local,1,10) <= ? ORDER BY s.start_local LIMIT 30`, uid, today, addDays(today, 13))
 	if err != nil {
 		return nil, err
 	}
 	upcoming := []M{}
 	for _, x := range rows {
 		st := str(x["start_local"])
-		upcoming = append(upcoming, M{"day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "position": str(x["role_note"])})
+		upcoming = append(upcoming, M{"id": x["id"], "day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "position": str(x["role_note"]),
+			"swap": orNil(x["swap"]), "swapId": orNil(x["swap_id"])})
 	}
 	timeOff, err := c.All(`SELECT id, start_date, end_date, reason, status FROM time_off WHERE user_id = ? AND end_date >= ? AND status IN ('pending','approved') ORDER BY start_date LIMIT 10`, uid, today)
 	if err != nil {
@@ -299,7 +300,25 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	if u != nil {
 		hourly = i64(u["hourly_cents"])
 	}
-	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly}, nil
+	swaps, err := c.peopleOpenSwapsFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	openSwaps := []M{}
+	for _, w := range swaps {
+		st := str(w["start_local"])
+		openSwaps = append(openSwaps, M{"id": w["id"], "day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(w["end_local"]), 11, 99), "position": str(w["role_note"]),
+			"from": timeclockFirst(str(w["from_name"])), "note": str(w["note"])})
+	}
+	avail, err := c.peopleAvailabilityOf(uid)
+	if err != nil {
+		return nil, err
+	}
+	lineup, err := c.G("lineupFor", today)
+	if err != nil {
+		return nil, err
+	}
+	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly, "openSwaps": openSwaps, "availability": avail, "lineup": lineup}, nil
 }
 
 func (a *App) registerTimeClock(rt *router) {
@@ -533,6 +552,11 @@ func (a *App) registerTimeClock(rt *router) {
 					}
 				}
 			}
+			if result["action"] == "in" {
+				if _, err := c.G("lineupRead", user.ID); err != nil {
+					return err
+				}
+			}
 			c.Notify("shifts")
 		}
 		card, err := c.timeclockCard(user.ID)
@@ -570,6 +594,89 @@ func (a *App) registerTimeClock(rt *router) {
 			res = result
 		}
 		return c.JSON(M{"name": user.Name, "firstName": timeclockFirst(user.Name), "role": user.Role, "result": res, "card": card, "approval": approval, "otWarn": otWarn, "extra": extra, "notes": notes, "choices": choices})
+	})
+
+	// Lock screen: ask for time off, set availability, and give away or pick up shifts, with the PIN instead of a session.
+	rt.pub("POST /api/auth/timecard/request", func(c *C) error {
+		ip := c.IP()
+		if wait := a.lockout.Blocked(ip); wait > 0 {
+			return fail(http.StatusTooManyRequests, fmt.Sprintf("Too many wrong PINs. Try again in %ds.", wait))
+		}
+		b, err := c.Body(valid.Ordered(
+			"pin", valid.String().RegexMsg(`^\d{4,8}$`, "Enter your PIN"),
+			"kind", valid.Enum("time_off", "cancel_time_off", "availability", "swap_offer", "swap_claim", "swap_cancel", "lineup_read"),
+		))
+		if err != nil {
+			return err
+		}
+		user, _, err := auth.FindUserByPin(c.Ctx, c.Tx, str(b["pin"]))
+		if err != nil {
+			return err
+		}
+		if user == nil {
+			_, locked := a.lockout.Fail(ip)
+			if err := c.AuditAs(nil, "auth.fail", "bad PIN at lock screen time card", ip); err != nil {
+				return err
+			}
+			msg := "Wrong PIN"
+			if locked > 0 {
+				msg = fmt.Sprintf("Too many wrong PINs. Locked for %ds.", locked)
+			}
+			return &committedError{HTTPError{Status: http.StatusUnauthorized, Msg: msg}}
+		}
+		a.lockout.Clear(ip)
+		idOf := func() (int64, error) {
+			m, err := c.Body(valid.Ordered("id", valid.Int().Positive()))
+			if err != nil {
+				return 0, err
+			}
+			return i64(m["id"]), nil
+		}
+		var aerr error
+		switch str(b["kind"]) {
+		case "time_off":
+			m, err := c.Body(peopleTimeOffSchema())
+			if err != nil {
+				return err
+			}
+			aerr = c.peopleActTimeOff(user, m, ip)
+		case "cancel_time_off":
+			id, err := idOf()
+			if err != nil {
+				return err
+			}
+			aerr = c.peopleActCancelTimeOff(user, id)
+		case "availability":
+			days, err := peopleAvailabilityDays(c.Raw())
+			if err != nil {
+				return err
+			}
+			aerr = c.peopleActAvailability(user, days, ip)
+		case "swap_offer":
+			m, err := c.Body(peopleSwapOfferSchema())
+			if err != nil {
+				return err
+			}
+			aerr = c.peopleActOfferSwap(user, m, ip)
+		case "swap_claim":
+			id, err := idOf()
+			if err != nil {
+				return err
+			}
+			aerr = c.peopleActClaimSwap(user, id, ip)
+		case "swap_cancel":
+			id, err := idOf()
+			if err != nil {
+				return err
+			}
+			aerr = c.peopleActCancelSwap(user, id)
+		default:
+			_, aerr = c.G("lineupRead", user.ID)
+		}
+		if aerr != nil {
+			return aerr
+		}
+		return c.OK()
 	})
 
 	rt.staff("GET /whos-on", "staff", func(c *C) error {
