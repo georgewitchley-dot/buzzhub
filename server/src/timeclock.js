@@ -121,6 +121,33 @@ export function registerTimeClock({ app, staff, h }) {
       choices: card.clockedIn ? (card.onBreak ? ['break_end', 'out'] : ['out', 'break_start']) : ['in'] });
   }));
 
+  // Lock screen: your PIN opens your own time card (hours, schedule, time off, gear, quizzes) with punch buttons.
+  // Nothing is signed in; every call carries the PIN again, so closing the panel is all it takes to leave.
+  const lockExtras = (user) => {
+    const today = localToday();
+    const upcoming = db.prepare('SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local LIMIT 30')
+      .all(user.id, today, addDays(today, 13)).map((x) => ({ day: x.start_local.slice(0, 10), start: x.start_local.slice(11), end: x.end_local.slice(11), position: x.role_note || '' }));
+    const timeOff = db.prepare("SELECT id, start_date, end_date, reason, status FROM time_off WHERE user_id = ? AND end_date >= ? AND status IN ('pending','approved') ORDER BY start_date LIMIT 10").all(user.id, today);
+    const quizzes = db.prepare('SELECT q.id, q.title FROM quizzes q WHERE q.active = 1 AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = ? AND a.passed = 1) ORDER BY q.id').all(user.id);
+    const u = db.prepare('SELECT hourly_cents FROM users WHERE id = ?').get(user.id);
+    return { upcoming, timeOff, gear: h.gearHeldBy?.(user.id) || [], quizzes, hourlyCents: u?.hourly_cents || 0 };
+  };
+  app.post('/api/auth/timecard', wrap(async (req, res) => {
+    const ip = clientIp(req); const wait = loginBlocked(ip);
+    if (wait) return res.status(429).json({ error: `Too many wrong PINs. Try again in ${wait}s.` });
+    const b = parse(z.object({ pin: z.string().regex(/^\d{4,8}$/, 'Enter your PIN'), action: z.enum(['check', 'in', 'out', 'break_start', 'break_end']).default('check'), managerPin: z.string().regex(/^\d{4,8}$/).optional(), tipsCents: z.number().int().min(0).max(1_000_000).optional() }), req.body);
+    const user = await findUserByPin(b.pin);
+    if (!user) { const r = recordLoginFail(ip); audit(null, 'auth.fail', 'bad PIN at lock screen time card', ip); return res.status(401).json({ error: r.lockedFor ? `Too many wrong PINs. Locked for ${r.lockedFor}s.` : 'Wrong PIN' }); }
+    clearLoginFails(ip);
+    let result = null; let approval = null;
+    if (b.action === 'in') approval = await h.punchGuard?.({ user, action: 'in', managerPin: b.managerPin, ip, where: 'lock screen' });
+    if (b.action !== 'check') { result = punch(user, b.action, ip, 'lock'); if (result.action === 'out' && b.tipsCents !== undefined) h.declareTips?.(user.id, b.tipsCents); notifyStaff('shifts'); }
+    const card = timeCard(user.id);
+    let otWarn = null; if (b.action === 'check' && !card.clockedIn) { try { await h.punchGuard?.({ user, action: 'in', ip, where: 'check' }); } catch (e) { if (e.needsManager) otWarn = e.message; } }
+    res.json({ name: user.name, firstName: user.name.split(' ')[0], role: user.role, result, card, approval, otWarn, extra: lockExtras(user),
+      notes: result?.action === 'in' ? (h.handoffFor?.(user.id) || []) : [], choices: card.clockedIn ? (card.onBreak ? ['break_end', 'out'] : ['out', 'break_start']) : ['in'] });
+  }));
+
   // In the command center
   staff.get('/whos-on', (req, res) => {
     const list = whosOn(); const isMgr = ['manager', 'owner'].includes(req.user.role);

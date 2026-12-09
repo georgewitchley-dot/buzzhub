@@ -209,9 +209,12 @@ export function registerPrint({ app, staff, io, h }) {
     lines.push({ text: '-'.repeat(width) }, { text: 'Subtotal', right: fmt(r.subtotalCents) });
     if (r.discountCents) lines.push({ text: 'Discount', right: `-${fmt(r.discountCents)}` });
     lines.push({ text: 'Tax', right: fmt(r.taxCents) });
-    if (r.feeCents) lines.push({ text: 'Delivery', right: fmt(r.feeCents) });
+    if (r.feeCents - (r.surchargeCents || 0)) lines.push({ text: 'Delivery', right: fmt(r.feeCents - (r.surchargeCents || 0)) });
+    if (r.surchargeCents) lines.push({ text: 'Card surcharge', right: fmt(r.surchargeCents) });
     if (r.tipCents) lines.push({ text: 'Tip', right: fmt(r.tipCents) });
     lines.push({ text: 'Total', right: fmt(r.totalCents), bold: true, big: true }, { text: r.paid ? `Paid${r.method ? ` by ${r.method}` : ''}` : 'Not paid yet', center: true }, { text: '' }, { text: 'Thank you!', center: true });
+    if (r.taxExempt) lines.push({ text: 'Tax exempt', center: true });
+    if (r.footer) for (const t of String(r.footer).split('\n')) lines.push({ text: t, center: true });
     if (r.qrUrl) lines.push({ text: '' }, { qr: r.qrUrl, text: '' }, { text: 'Scan to rate your visit and join our rewards', center: true });
     return lines;
   };

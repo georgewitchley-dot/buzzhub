@@ -20,6 +20,7 @@ import { PassPanel } from './Pass';
 import { RunPanel } from './Run';
 import { TablePanel } from './Table';
 import { BackupPanel, HoursPanel, OfficePanel } from './Office';
+import { CounterPayPanel, ReceiptFooterPanel, StaffMealPanel } from './Counter';
 
 /* ================= Menu ================= */
 function ItemModal({ item, onClose, currency }: { item?: any; onClose?: any; currency?: any; }) {
@@ -320,6 +321,8 @@ const SECTIONS: SettingsSection[] = [
   { id: 'cardphone', group: 'payments', title: 'Card payments by phone', words: 'stripe webhook', render: () => <PaymentsPanel /> },
   { id: 'readers', group: 'payments', title: 'Card readers', words: 'terminal', render: ({ f, setF }) => <ReadersPanel f={f} setF={setF} /> },
   { id: 'smart', group: 'payments', title: 'Bank payments, photos, catering and safe', words: 'ach catering safe', render: ({ f, setF }) => <SmartPanel f={f} setF={setF} /> },
+  { id: 'counterpay', group: 'payments', title: 'Gratuity, surcharge and round-up', words: 'auto gratuity large party service charge card fee surcharge donation charity round up', render: ({ f, setF }) => <CounterPayPanel f={f} setF={setF} /> },
+  { id: 'receiptfoot', group: 'payments', title: 'Receipt footer', words: 'return policy refund wifi thank you receipt bottom', render: ({ f, setF }) => <ReceiptFooterPanel f={f} setF={setF} /> },
   { id: 'floor', group: 'kitchen', title: 'Customer display, timers, labor and scheduling', words: 'display table timer', render: ({ f, setF }) => <FloorPanel f={f} setF={setF} /> },
   { id: 'run', group: 'kitchen', title: 'Courses, make-goods, deliveries and tabs', words: 'course fire bar tabs batching', render: ({ f, setF }) => <RunPanel f={f} setF={setF} /> },
   { id: 'table', group: 'kitchen', title: 'Plate photos', words: 'expo photo', render: ({ f, setF }) => <TablePanel f={f} setF={setF} /> },
@@ -328,6 +331,7 @@ const SECTIONS: SettingsSection[] = [
   { id: 'desk', group: 'team', title: 'Time clock and follow-ups', render: ({ f, setF }) => <DeskPanel f={f} setF={setF} /> },
   { id: 'crew', group: 'team', title: 'Clocking in, payroll and events', words: 'geofence photo adp gusto', render: ({ f, setF }) => <CrewPanel f={f} setF={setF} /> },
   { id: 'pace', group: 'team', title: 'Curbside, breaks and tips', words: 'declare tips', render: ({ f, setF }) => <PacePanel f={f} setF={setF} /> },
+  { id: 'meals', group: 'team', title: 'Staff meals and ID checks', words: 'employee meal allowance discount comp alcohol age id 21', render: ({ f, setF }) => <StaffMealPanel f={f} setF={setF} /> },
 ];
 
 export function SettingsAdmin() {

@@ -50,6 +50,7 @@ import { registerCare } from './care.js';
 import { registerPrint } from './print.js';
 import { registerHardware } from './hardware.js';
 import { registerOffice } from './office.js';
+import { registerCounter, recordSettings } from './counter.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -648,8 +649,19 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     permit_alert_days: z.coerce.number().int().min(1).max(180),
     lost_keep_days: z.coerce.number().int().min(1).max(365),
     hours_week: z.string().max(600).refine((v) => { try { const a = JSON.parse(v); return Array.isArray(a) && (a.length === 0 || (a.length === 7 && a.every((d) => d === null || (d && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.open) && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.close) && Object.keys(d).length === 2)))); } catch { return false; } }, 'Opening hours look wrong'),
+    auto_grat_party: z.coerce.number().int().min(0).max(50),
+    auto_grat_pct: z.coerce.number().min(0).max(30),
+    card_surcharge_pct: z.coerce.number().min(0).max(3),
+    age_min: z.coerce.number().int().min(16).max(25),
+    roundup_enabled: z.union([z.literal('0'), z.literal('1')]),
+    roundup_cause: z.string().trim().max(60),
+    receipt_footer: z.string().trim().max(300),
+    staff_meal_allowance_cents: z.coerce.number().int().min(0).max(10000),
+    staff_meal_discount_pct: z.coerce.number().int().min(0).max(100),
   }).partial(), req.body);
+  const before = getSettings();
   setSettings(body);
+  recordSettings(req.user, before, body);
   audit(req.user, 'settings.update', Object.keys(body).join(', '), clientIp(req));
   io.emit('settings', getSettings());
   pushAllWaiting();
@@ -949,7 +961,16 @@ staff.post('/orders/:id/pay', (req, res) => {
   if (b.method === 'cash' && cashPct > 0) {
     cashOff = Math.round((o.subtotal_cents - o.discount_cents) * cashPct / 100);
     const disc = o.discount_cents + cashOff;
-    db.prepare('UPDATE orders SET discount_cents = ?, tax_cents = ? WHERE id = ?').run(disc, Math.round((o.subtotal_cents - disc) * Number(getSettings().tax_rate) / 100), o.id);
+    db.prepare('UPDATE orders SET discount_cents = ?, tax_cents = ? WHERE id = ?').run(disc, o.tax_exempt ? 0 : Math.round((o.subtotal_cents - disc) * Number(getSettings().tax_rate) / 100), o.id);
+    o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+  }
+  // tax-exempt orders stay at zero tax even if items changed after the exemption
+  if (o.tax_exempt && o.tax_cents) { db.prepare('UPDATE orders SET tax_cents = 0 WHERE id = ?').run(o.id); o = db.prepare('SELECT * FROM orders WHERE id=?').get(id); }
+  // card surcharge (a fee on card payments, capped at 3%); replaces any earlier surcharge on this order
+  const surPct = Number(getSettings().card_surcharge_pct) || 0;
+  const surcharge = b.method === 'card' && surPct > 0 ? Math.round((o.subtotal_cents - o.discount_cents + o.tax_cents) * surPct / 100) : 0;
+  if (surcharge !== (o.surcharge_cents || 0)) {
+    db.prepare('UPDATE orders SET fee_cents = COALESCE(fee_cents,0) - ? + ?, surcharge_cents = ? WHERE id = ?').run(o.surcharge_cents || 0, surcharge, surcharge, o.id);
     o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
   }
   const total = o.subtotal_cents - o.discount_cents + o.tax_cents + (o.fee_cents || 0) + tip;
@@ -962,7 +983,7 @@ staff.post('/orders/:id/pay', (req, res) => {
   if (o.guest_id && o.source !== 'guest') { db.prepare("UPDATE guests SET status='done', closed_at=? WHERE id=? AND kind='order' AND status IN ('waiting','buzzed','acknowledged')").run(now(), o.guest_id); pushGuest(o.guest_id); }
   audit(req.user, 'order.pay', `#${o.number} ${b.method} ${(total / 100).toFixed(2)}`, clientIp(req));
   notifyStaff('orders'); notifyStaff('guests');
-  res.json({ ok: true, totalCents: owed, cashDiscountCents: cashOff, changeCents: b.tenderedCents !== undefined ? b.tenderedCents - owed : 0 });
+  res.json({ ok: true, totalCents: owed, cashDiscountCents: cashOff, surchargeCents: surcharge, changeCents: b.tenderedCents !== undefined ? b.tenderedCents - owed : 0 });
 });
 
 staff.post('/orders/:id/void', (req, res, next) => G.managerOr('void')(req, res, next), (req, res) => {
@@ -1298,6 +1319,7 @@ registerCare({ app, staff, io, h: G });
 registerPrint({ app, staff, io, h: G });
 registerHardware({ app, staff, io, h: G });
 registerOffice({ app, staff, io, h: G });
+registerCounter({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

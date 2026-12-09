@@ -44,6 +44,22 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Settings backup and restore**: download every setting as a file, and restore it with a preview of each change.
 - **Organized settings**: Settings has category tabs (Business, Guests, Ordering, Payments, Kitchen and floor, Team), a search box, and only saves what changed.
 
+## Counter tools and the lock screen
+
+- **Time card on the lock screen**: choose "Clock in or out" and type your PIN. Your own time card opens with clock in, break and clock out buttons, your hours today and this week, overtime, estimated pay, recent shifts, your schedule for the next two weeks, time off, gear you have signed out and quizzes to take. It closes by itself.
+- **No Unlock button needed**: the PIN pad opens as soon as your PIN is in. It learns the PIN lengths used on each terminal.
+- **Organized left menu**: pages are grouped into Front of house, Sell and pay, Kitchen, Menu and stock, Team, Guests and marketing, Money and reports, Upkeep and back office, and Admin. Each group folds away, and "Find a page" jumps to any page by name.
+- **Auto-gratuity**: a set percentage is suggested for parties at or above a size you choose.
+- **Card surcharge**: an optional fee on card payments (up to 3%), shown in the pay window and on the receipt. Check your state's rules before turning it on.
+- **ID checks**: mark items such as alcohol, and the pay window asks staff to confirm the ID. Every check and refusal is logged.
+- **Chargebacks**: log card disputes with the bank's reply deadline. Owners get an alert three days before it's due.
+- **Settings history**: every settings change with who made it, the old and new value, and one-tap undo.
+- **Tax-exempt sales**: a manager removes tax from an order with the guest's certificate number. Certificates can be saved on the customer.
+- **Round-up for charity**: guests can round up their bill for a cause you name, with a monthly total.
+- **Health inspection practice**: walk a standard checklist, mark each line OK, Fix or N/A, and keep a history of scores.
+- **Receipt footer**: your return policy, Wi-Fi password or a thank-you at the bottom of every receipt.
+- **Staff meals**: a free daily allowance per person and a discount on the rest, with a weekly report.
+
 ## Security
 
 - **PINs**: 4–8 digits, hashed with bcrypt (cost 12), unique per person. Weak PINs (1234, 0000, repeated digits) are rejected.

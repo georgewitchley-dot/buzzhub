@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { PayExtras, RoundUpPick, recordRoundUp } from './Counter';
 import { ReaderCharge } from '../pro-ui';
 import { CustomerPicker } from './Club';
 import { gsap } from 'gsap';
@@ -83,7 +84,10 @@ export function PayModal({ order, currency, onClose, onPaid }: { order?: any; cu
   const [giftOpen, setGiftOpen] = useState(false);
   const [applied, setApplied] = useState(order.gift_cents || 0);
   const payByPhone = async (notify) => { try { const r = await api(`/staff/orders/${order.id}/paylink`, { method: 'POST', body: { notify, wholeTable: Boolean(order.table_id) } }); setPhone(r); if (notify) toast(r.pushed ? 'Sent the check to their phone' : 'They have no phone alerts on. Show them the code instead.', r.pushed ? 'ok' : 'err'); } catch (e) { toast(e.message, 'err'); } };
-  const base = order.subtotal_cents - order.discount_cents + order.tax_cents + (order.fee_cents || 0) - applied;
+  const [info, setInfo] = useState<any>(null);
+  const [roundUp, setRoundUp] = useState(0);
+  const taxNow = info?.taxExempt ? 0 : order.tax_cents;
+  const base = order.subtotal_cents - order.discount_cents + taxNow + (order.fee_cents || 0) - (order.surcharge_cents || 0) - applied;
   const [method, setMethod] = useState('card');
   const [tipPct, setTipPct] = useState(0);
   const [customTip, setCustomTip] = useState('');
@@ -98,14 +102,16 @@ export function PayModal({ order, currency, onClose, onPaid }: { order?: any; cu
   }, [socket]); // eslint-disable-line react-hooks/exhaustive-deps
   const cashPct = Number(useCC().settings.cash_discount_pct) || 0;
   const cashOff = method === 'cash' && cashPct > 0 && !order.offlineKey ? Math.round((order.subtotal_cents - order.discount_cents) * cashPct / 100 * (1 + (Number(useCC().settings.tax_rate) || 0) / 100)) : 0;
-  const total = base + tip - cashOff;
+  const surcharge = method === 'card' && info?.surchargePct > 0 && !order.offlineKey ? Math.round((order.subtotal_cents - order.discount_cents + taxNow) * info.surchargePct / 100) : 0;
+  const total = base + tip - cashOff + surcharge;
   const tenderedCents = tendered === '' ? undefined : dollars(tendered);
   const pay = async () => {
     if (order.offlineKey) { attachPayment(order.offlineKey, { method, tipCents: tip, tenderedCents: method === 'cash' ? tenderedCents : undefined }); toast(`Offline: ${money(total, currency)} ${method} saved. It syncs when the connection is back.`, 'ok'); onPaid({}); return; }
     setBusy(true);
     try {
       const r = await api(`/staff/orders/${order.id}/pay`, { method: 'POST', body: { method, tipCents: tip, tenderedCents: method === 'cash' ? tenderedCents : undefined } });
-      toast(r.changeCents > 0 ? `Paid. Change due ${money(r.changeCents, currency)}` : `Paid ${money(r.totalCents, currency)}`, 'ok');
+      if (roundUp > 0) recordRoundUp(order.id, roundUp).catch(() => toast('The round-up was not recorded', 'err'));
+      toast(r.changeCents > 0 ? `Paid. Change due ${money(r.changeCents, currency)}` : `Paid ${money(r.totalCents, currency)}${roundUp ? `, plus ${money(roundUp, currency)} round-up` : ''}`, 'ok');
       onPaid(r);
     } catch (e) {
       toast(isNetworkError(e) ? 'No connection. Try again in a moment, or record it once you are back online.' : e.message, 'err');
@@ -131,6 +137,8 @@ export function PayModal({ order, currency, onClose, onPaid }: { order?: any; cu
           <input className="input" style={{ width: 110, height: 34 }} inputMode="decimal" placeholder="Custom" value={customTip} onChange={(e) => setCustomTip(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Custom tip amount" />
         </div>
       </div>
+      {order.id && !order.offlineKey && <PayExtras orderId={order.id} method={method} tip={tip} setTip={(c) => { setCustomTip(c ? (c / 100).toFixed(2) : ''); if (!c) setTipPct(0); }} onInfo={setInfo} />}
+      {order.id && !order.offlineKey && <RoundUpPick totalCents={total} value={roundUp} onChange={setRoundUp} />}
       {method === 'cash' && (
         <label className="field"><span>Cash received</span>
           <input className="input" inputMode="decimal" value={tendered} onChange={(e) => setTendered(e.target.value.replace(/[^\d.]/g, ''))} placeholder={(total / 100).toFixed(2)} />
@@ -141,9 +149,12 @@ export function PayModal({ order, currency, onClose, onPaid }: { order?: any; cu
         {order.fee_cents > 0 && <div><span>Delivery fee</span><span>{money(order.fee_cents, currency)}</span></div>}
         {applied > 0 && <div><span>Gift card</span><span>−{money(applied, currency)}</span></div>}
         {cashOff > 0 && <div><span>Cash discount ({cashPct}%)</span><span>−{money(cashOff, currency)}</span></div>}
+        {surcharge > 0 && <div><span>Card surcharge ({info.surchargePct}%)</span><span>{money(surcharge, currency)}</span></div>}
+        {info?.taxExempt && <div><span>Tax</span><span>exempt</span></div>}
         <div><span>Before tip</span><span>{money(base, currency)}</span></div>
         <div><span>Tip</span><span>{money(tip, currency)}</span></div>
         <div className="grand"><span>Total</span><span>{money(total, currency)}</span></div>
+        {roundUp > 0 && <div><span>Round-up (collect too)</span><span>{money(roundUp, currency)}</span></div>}
       </div>
       {method === 'card' && order.id && !order.offlineKey && <ReaderCharge currency={currency} label={`Charge ${money(total, currency)} on reader`} body={{ orderId: order.id, split: 'full', tipCents: tip }} onPaid={(s) => onPaid({ totalCents: s.amountCents })} />}
       {method === 'card' && <p className="dim" style={{ margin: 0, fontSize: 13 }}>No card reader? Run the card on your own terminal, then record it here.</p>}

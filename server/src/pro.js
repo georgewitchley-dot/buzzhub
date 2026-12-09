@@ -47,6 +47,7 @@ export function receiptData(o) {
     payments: pays.map((p) => ({ method: p.method, label: p.label, cents: p.amount_cents + p.tip_cents })),
     proof: o.fulfillment === 'delivery' && proofHook.fn ? proofHook.fn(o.id) : null,
     currency: s.currency, taxRate: Number(s.tax_rate),
+    surchargeCents: o.surcharge_cents || 0, taxExempt: Boolean(o.tax_exempt), footer: s.receipt_footer || '',
   };
 }
 
