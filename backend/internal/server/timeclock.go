@@ -329,8 +329,26 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	timesheet, err := c.G("timesheetFor", uid)
+	if err != nil {
+		return nil, err
+	}
+	openShifts, err := c.G("openShiftsFor", uid)
+	if err != nil {
+		return nil, err
+	}
+	if openShifts == nil {
+		openShifts = []M{}
+	}
+	policies, err := c.G("policiesFor", uid)
+	if err != nil {
+		return nil, err
+	}
+	if policies == nil {
+		policies = []M{}
+	}
 	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly, "openSwaps": openSwaps, "availability": avail, "lineup": lineup, "sidework": sidework,
-		"survey": survey}, nil
+		"survey": survey, "timesheet": timesheet, "openShifts": openShifts, "policies": policies}, nil
 }
 
 func (a *App) registerTimeClock(rt *router) {
@@ -616,7 +634,7 @@ func (a *App) registerTimeClock(rt *router) {
 		}
 		b, err := c.Body(valid.Ordered(
 			"pin", valid.String().RegexMsg(`^\d{4,8}$`, "Enter your PIN"),
-			"kind", valid.Enum("time_off", "cancel_time_off", "availability", "swap_offer", "swap_claim", "swap_cancel", "lineup_read", "sidework_done", "survey"),
+			"kind", valid.Enum("time_off", "cancel_time_off", "availability", "swap_offer", "swap_claim", "swap_cancel", "lineup_read", "sidework_done", "survey", "timesheet", "open_claim", "policy_sign"),
 		))
 		if err != nil {
 			return err
@@ -694,6 +712,20 @@ func (a *App) registerTimeClock(rt *router) {
 			_, aerr = c.G("sideworkDone", user, id, m["done"])
 		case "survey":
 			_, aerr = c.G("surveyAnswer", user)
+		case "timesheet":
+			_, aerr = c.G("timesheetSign", user)
+		case "open_claim":
+			id, err := idOf()
+			if err != nil {
+				return err
+			}
+			_, aerr = c.G("openShiftClaim", user, id)
+		case "policy_sign":
+			id, err := idOf()
+			if err != nil {
+				return err
+			}
+			_, aerr = c.G("policySign", user, id)
 		default:
 			_, aerr = c.G("lineupRead", user.ID)
 		}

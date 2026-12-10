@@ -394,6 +394,9 @@ var settingsFields = []field{
 	{"rest_min_hours", valid.Coerce().Int().Min(0).Max(16)},
 	{"min_wage_cents", valid.Coerce().Int().Min(0).Max(10000)},
 	{"void_reason_required", valid.Enum("0", "1")},
+	{"timesheet_signoff", valid.Enum("0", "1")},
+	{"high_chairs", valid.Coerce().Int().Min(0).Max(50)},
+	{"boosters", valid.Coerce().Int().Min(0).Max(50)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

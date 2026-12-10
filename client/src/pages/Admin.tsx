@@ -27,6 +27,8 @@ import { OilPanel } from './Sidework';
 import { MinorsPanel, ModPanel } from './Backbar';
 import { RestPanel, SurveyPanel, TipCreditPanel } from './TeamCare';
 import { VoidReasonPanel } from './Books';
+import { TimesheetPanel } from './TeamDesk';
+import { NeedsPanel } from './FloorLog';
 
 /* ================= Menu ================= */
 function ItemModal({ item, onClose, currency }: { item?: any; onClose?: any; currency?: any; }) {
@@ -343,6 +345,8 @@ const SECTIONS: SettingsSection[] = [
   { id: 'mileage', group: 'team', title: 'Driver mileage', words: 'delivery driver miles reimbursement rate gas car round trip', render: ({ f, setF }) => <MileagePanel f={f} setF={setF} /> },
   { id: 'minors', group: 'team', title: 'Staff under 18', words: 'minor teen child labor hours school curfew age 16 17', render: ({ f, setF }) => <MinorsPanel f={f} setF={setF} /> },
   { id: 'survey', group: 'team', title: 'Staff survey', words: 'pulse anonymous feedback morale engagement questions monthly', render: ({ f, setF }) => <SurveyPanel f={f} setF={setF} /> },
+  { id: 'timesheet', group: 'team', title: 'Timesheet sign-off', words: 'hours confirm dispute payroll timecard sign', render: ({ f, setF }) => <TimesheetPanel f={f} setF={setF} /> },
+  { id: 'needs', group: 'guests', title: 'High chairs and boosters', words: 'kids children accessibility wheelchair booster high chair', render: ({ f, setF }) => <NeedsPanel f={f} setF={setF} /> },
   { id: 'rest', group: 'team', title: 'Rest between shifts', words: 'clopen close open rest hours schedule predictive scheduling', render: ({ f, setF }) => <RestPanel f={f} setF={setF} /> },
   { id: 'tipcredit', group: 'team', title: 'Tip credit check', words: 'minimum wage tipped tip credit top up flsa', render: ({ f, setF }) => <TipCreditPanel f={f} setF={setF} /> },
   { id: 'mod', group: 'team', title: 'Manager on duty', words: 'mod manager in charge open close shift lead', render: ({ f, setF }) => <ModPanel f={f} setF={setF} /> },

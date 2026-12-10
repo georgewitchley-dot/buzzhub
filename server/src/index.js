@@ -58,6 +58,8 @@ import { registerBackbar } from './backbar.js';
 import { registerSafety } from './safety.js';
 import { registerTeamCare } from './teamcare.js';
 import { registerBooks } from './books.js';
+import { registerTeamDesk } from './teamdesk.js';
+import { registerFloorLog } from './floorlog.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -678,6 +680,9 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     rest_min_hours: z.coerce.number().int().min(0).max(16),
     min_wage_cents: z.coerce.number().int().min(0).max(10000),
     void_reason_required: z.enum(['0', '1']),
+    timesheet_signoff: z.enum(['0', '1']),
+    high_chairs: z.coerce.number().int().min(0).max(50),
+    boosters: z.coerce.number().int().min(0).max(50),
   }).partial(), req.body);
   const before = getSettings();
   setSettings(body);
@@ -1349,6 +1354,8 @@ registerBackbar({ app, staff, io, h: G });
 registerSafety({ app, staff, io, h: G });
 registerTeamCare({ app, staff, io, h: G });
 registerBooks({ app, staff, io, h: G });
+registerTeamDesk({ app, staff, io, h: G });
+registerFloorLog({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
