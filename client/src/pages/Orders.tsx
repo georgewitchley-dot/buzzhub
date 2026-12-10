@@ -7,6 +7,7 @@ import { ScheduledList } from './More';
 import { PayModal } from './Register';
 import { HereChip } from './Pace';
 import { OrderMakeGood, TabsPanel } from './Run';
+import { CompModal, VoidModal } from './Books';
 
 const LABEL = { held: 'Waiting',  open: 'Open', sent: 'In progress', ready: 'Ready', paid: 'Paid', void: 'Voided' };
 
@@ -36,6 +37,8 @@ export default function Orders() {
   const [paying, setPaying] = useState(null);
   const [refunding, setRefunding] = useState(null);
   const [receipt, setReceipt] = useState(null);
+  const [voiding, setVoiding] = useState<any>(null);
+  const [comping, setComping] = useState<any>(null);
   useTick(30000);
 
   const act = async (path, msg) => { try { const r = await api(path, { method: 'POST' }); toast(r.buzz ? `${msg}. Customer buzzed.` : msg, 'ok'); } catch (e) { toast(e.message, 'err'); } };
@@ -84,13 +87,16 @@ export default function Orders() {
                 {o.status === 'held' && <button className="btn sm primary grow" onClick={() => act(`/staff/orders/${o.id}/fire`, `Pre-order #${o.number} started`)}>Start now</button>}
                 {o.status !== 'ready' && o.status !== 'held' && <button className="btn sm primary grow" onClick={() => act(`/staff/orders/${o.id}/ready`, `Order #${o.number} ready`)}><Icon name="bell" size={16} />Ready</button>}
                 {!o.prepaid && <button className="btn sm grow" onClick={() => setPaying(o)}>Take payment</button>}
-                <button className="btn sm ghost danger" onClick={() => confirm(`Void order #${o.number}?`) && act(`/staff/orders/${o.id}/void`, `Order #${o.number} voided`)}>Void</button>
+                {!o.paid_at && <button className="btn sm ghost" onClick={() => setComping(o)}>Comp</button>}
+                <button className="btn sm ghost danger" onClick={() => setVoiding(o)}>Void</button>
               </div>
             )}
           </article>
         ))}
       </div>
       {receipt && <ReceiptModal order={receipt} onClose={() => setReceipt(null)} />}
+      {voiding && <VoidModal order={voiding} onClose={() => setVoiding(null)} />}
+      {comping && <CompModal order={comping} currency={cur} onClose={() => setComping(null)} />}
       {refunding && <RefundModal order={refunding} currency={cur} onClose={() => setRefunding(null)} />}
       {paying && <PayModal order={paying} currency={cur} onClose={() => setPaying(null)} onPaid={() => setPaying(null)} />}
     </>

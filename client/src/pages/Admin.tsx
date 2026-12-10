@@ -25,6 +25,8 @@ import { MileagePanel } from './Huddle';
 import { UpkeepPanel } from './Upkeep';
 import { OilPanel } from './Sidework';
 import { MinorsPanel, ModPanel } from './Backbar';
+import { RestPanel, SurveyPanel, TipCreditPanel } from './TeamCare';
+import { VoidReasonPanel } from './Books';
 
 /* ================= Menu ================= */
 function ItemModal({ item, onClose, currency }: { item?: any; onClose?: any; currency?: any; }) {
@@ -326,6 +328,7 @@ const SECTIONS: SettingsSection[] = [
   { id: 'readers', group: 'payments', title: 'Card readers', words: 'terminal', render: ({ f, setF }) => <ReadersPanel f={f} setF={setF} /> },
   { id: 'smart', group: 'payments', title: 'Bank payments, photos, catering and safe', words: 'ach catering safe', render: ({ f, setF }) => <SmartPanel f={f} setF={setF} /> },
   { id: 'counterpay', group: 'payments', title: 'Gratuity, surcharge and round-up', words: 'auto gratuity large party service charge card fee surcharge donation charity round up', render: ({ f, setF }) => <CounterPayPanel f={f} setF={setF} /> },
+  { id: 'voidreasons', group: 'payments', title: 'Void reasons', words: 'void comp reason required loss theft audit', render: ({ f, setF }) => <VoidReasonPanel f={f} setF={setF} /> },
   { id: 'receiptfoot', group: 'payments', title: 'Receipt footer', words: 'return policy refund wifi thank you receipt bottom', render: ({ f, setF }) => <ReceiptFooterPanel f={f} setF={setF} /> },
   { id: 'floor', group: 'kitchen', title: 'Customer display, timers, labor and scheduling', words: 'display table timer', render: ({ f, setF }) => <FloorPanel f={f} setF={setF} /> },
   { id: 'run', group: 'kitchen', title: 'Courses, make-goods, deliveries and tabs', words: 'course fire bar tabs batching', render: ({ f, setF }) => <RunPanel f={f} setF={setF} /> },
@@ -339,6 +342,9 @@ const SECTIONS: SettingsSection[] = [
   { id: 'oil', group: 'kitchen', title: 'Fryer oil', words: 'fryer oil test strip polar tpm change', render: ({ f, setF }) => <OilPanel f={f} setF={setF} /> },
   { id: 'mileage', group: 'team', title: 'Driver mileage', words: 'delivery driver miles reimbursement rate gas car round trip', render: ({ f, setF }) => <MileagePanel f={f} setF={setF} /> },
   { id: 'minors', group: 'team', title: 'Staff under 18', words: 'minor teen child labor hours school curfew age 16 17', render: ({ f, setF }) => <MinorsPanel f={f} setF={setF} /> },
+  { id: 'survey', group: 'team', title: 'Staff survey', words: 'pulse anonymous feedback morale engagement questions monthly', render: ({ f, setF }) => <SurveyPanel f={f} setF={setF} /> },
+  { id: 'rest', group: 'team', title: 'Rest between shifts', words: 'clopen close open rest hours schedule predictive scheduling', render: ({ f, setF }) => <RestPanel f={f} setF={setF} /> },
+  { id: 'tipcredit', group: 'team', title: 'Tip credit check', words: 'minimum wage tipped tip credit top up flsa', render: ({ f, setF }) => <TipCreditPanel f={f} setF={setF} /> },
   { id: 'mod', group: 'team', title: 'Manager on duty', words: 'mod manager in charge open close shift lead', render: ({ f, setF }) => <ModPanel f={f} setF={setF} /> },
   { id: 'meals', group: 'team', title: 'Staff meals and ID checks', words: 'employee meal allowance discount comp alcohol age id 21', render: ({ f, setF }) => <StaffMealPanel f={f} setF={setF} /> },
 ];

@@ -6,6 +6,7 @@ import ShinyText from '../bits/ShinyText';
 import { api, setLoc, money } from '../lib';
 import { Puck } from '../ui';
 import { LockSidework } from './Sidework';
+import { LockSurvey } from './TeamCare';
 
 export function PinPad({ value, onChange, onSubmit, max = 8, disabled }: { value?: any; onChange?: any; onSubmit?: any; max?: any; disabled?: any; }) {
   const press = useCallback((k) => {
@@ -178,6 +179,7 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
             <p className="muted">{x.lineup.bookings || 0} bookings, {x.lineup.bookingCovers || 0} covers{x.lineup.bigParties?.length ? `. Big parties: ${x.lineup.bigParties.map((b: any) => `${b.size} at ${clockTime(b.time)}`).join(', ')}` : ''}</p>
           </section>
         )}
+        {x.survey && <section className="tc-box"><LockSurvey survey={x.survey} onSend={(body) => ask('survey', body, body.skip ? 'Skipped until next month' : 'Thanks. Your answers are anonymous.')} /></section>}
         {x.sidework?.length > 0 && <section className="tc-box"><LockSidework items={x.sidework} onToggle={(id, done) => ask('sidework_done', { id, done }, done ? 'Marked done' : 'Marked not done')} /></section>}
         {x.openSwaps?.length > 0 && (
           <section className="tc-box">

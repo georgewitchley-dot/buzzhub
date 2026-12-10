@@ -325,7 +325,12 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	if sidework == nil {
 		sidework = []M{}
 	}
-	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly, "openSwaps": openSwaps, "availability": avail, "lineup": lineup, "sidework": sidework}, nil
+	survey, err := c.G("surveyFor", uid)
+	if err != nil {
+		return nil, err
+	}
+	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly, "openSwaps": openSwaps, "availability": avail, "lineup": lineup, "sidework": sidework,
+		"survey": survey}, nil
 }
 
 func (a *App) registerTimeClock(rt *router) {
@@ -611,7 +616,7 @@ func (a *App) registerTimeClock(rt *router) {
 		}
 		b, err := c.Body(valid.Ordered(
 			"pin", valid.String().RegexMsg(`^\d{4,8}$`, "Enter your PIN"),
-			"kind", valid.Enum("time_off", "cancel_time_off", "availability", "swap_offer", "swap_claim", "swap_cancel", "lineup_read", "sidework_done"),
+			"kind", valid.Enum("time_off", "cancel_time_off", "availability", "swap_offer", "swap_claim", "swap_cancel", "lineup_read", "sidework_done", "survey"),
 		))
 		if err != nil {
 			return err
@@ -687,6 +692,8 @@ func (a *App) registerTimeClock(rt *router) {
 				return err
 			}
 			_, aerr = c.G("sideworkDone", user, id, m["done"])
+		case "survey":
+			_, aerr = c.G("surveyAnswer", user)
 		default:
 			_, aerr = c.G("lineupRead", user.ID)
 		}

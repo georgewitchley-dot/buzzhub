@@ -390,6 +390,10 @@ var settingsFields = []field{
 	{"minor_week_hours", valid.Coerce().Int().Min(1).Max(80)},
 	{"minor_latest_end", valid.String().RegexMsg(`^([01]\d|2[0-3]):[0-5]\d$`, "Use a time like 22:00")},
 	{"mod_split", valid.String().RegexMsg(`^([01]\d|2[0-3]):[0-5]\d$`, "Use a time like 15:00")},
+	{"survey_enabled", valid.Enum("0", "1")},
+	{"rest_min_hours", valid.Coerce().Int().Min(0).Max(16)},
+	{"min_wage_cents", valid.Coerce().Int().Min(0).Max(10000)},
+	{"void_reason_required", valid.Enum("0", "1")},
 }
 
 var settingsSchema = func() *valid.ObjectS {
