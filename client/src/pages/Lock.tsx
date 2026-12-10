@@ -7,6 +7,7 @@ import { api, setLoc, money } from '../lib';
 import { Puck } from '../ui';
 import { LockSidework } from './Sidework';
 import { LockSurvey } from './TeamCare';
+import { LockOpenShifts, LockPolicies, LockTimesheet } from './TeamDesk';
 
 export function PinPad({ value, onChange, onSubmit, max = 8, disabled }: { value?: any; onChange?: any; onSubmit?: any; max?: any; disabled?: any; }) {
   const press = useCallback((k) => {
@@ -179,6 +180,9 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
             <p className="muted">{x.lineup.bookings || 0} bookings, {x.lineup.bookingCovers || 0} covers{x.lineup.bigParties?.length ? `. Big parties: ${x.lineup.bigParties.map((b: any) => `${b.size} at ${clockTime(b.time)}`).join(', ')}` : ''}</p>
           </section>
         )}
+        {x.timesheet && <section className="tc-box"><LockTimesheet sheet={x.timesheet} onSend={(body) => ask('timesheet', body, body.ok ? 'Thanks. Your hours are confirmed.' : 'Sent. A manager will look at it before payroll.')} /></section>}
+        {x.policies?.length > 0 && <section className="tc-box"><LockPolicies list={x.policies} busy={busy} onSign={(id) => ask('policy_sign', { id }, 'Signed. Thank you.')} /></section>}
+        {x.openShifts?.some((o: any) => !o.clash) && <section className="tc-box"><LockOpenShifts list={x.openShifts} busy={busy} onClaim={(id) => ask('open_claim', { id }, "It's yours. It's on your schedule now.")} /></section>}
         {x.survey && <section className="tc-box"><LockSurvey survey={x.survey} onSend={(body) => ask('survey', body, body.skip ? 'Skipped until next month' : 'Thanks. Your answers are anonymous.')} /></section>}
         {x.sidework?.length > 0 && <section className="tc-box"><LockSidework items={x.sidework} onToggle={(id, done) => ask('sidework_done', { id, done }, done ? 'Marked done' : 'Marked not done')} /></section>}
         {x.openSwaps?.length > 0 && (

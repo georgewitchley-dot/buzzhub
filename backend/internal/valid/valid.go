@@ -314,7 +314,7 @@ type NumberS struct {
 	hasMin, hasMax bool
 	gt, hasGt      bool
 	minExcl        float64
-	minMsg         string
+	minMsg, maxMsg string
 }
 
 func Number() *NumberS { return &NumberS{} }
@@ -329,6 +329,12 @@ func (s *NumberS) Max(n float64) *NumberS { s.max, s.hasMax = n, true; return s 
 // MinMsg is .min(n, message).
 func (s *NumberS) MinMsg(n float64, msg string) *NumberS {
 	s.min, s.hasMin, s.minMsg = n, true, msg
+	return s
+}
+
+// MaxMsg is .max(n, message).
+func (s *NumberS) MaxMsg(n float64, msg string) *NumberS {
+	s.max, s.hasMax, s.maxMsg = n, true, msg
 	return s
 }
 func (s *NumberS) Positive() *NumberS         { s.minExcl, s.hasGt = 0, true; return s }
@@ -415,7 +421,11 @@ func (s *NumberS) parse(v any, present bool, path string, errs *[]string) (any, 
 			}
 		}
 		if s.hasMax && f > s.max {
-			add(errs, path, "Too big: expected number to be <="+fmtNum(s.max))
+			if s.maxMsg != "" {
+				add(errs, path, s.maxMsg)
+			} else {
+				add(errs, path, "Too big: expected number to be <="+fmtNum(s.max))
+			}
 		}
 		return s.num(f), true
 	})
