@@ -31,7 +31,7 @@ const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).
 const dayDiff = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 const validMD = (md) => { if (!MD.test(md)) return false; const [m, d] = md.split('-').map(Number); return d <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]; };
-const validDay = (d) => DAY.test(d) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
+const validDay = (d) => { if (typeof d !== 'string' || !DAY.test(d)) return false; const t = new Date(`${d}T12:00:00Z`); return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d; };
 const r1 = (x) => Math.round(x * 10) / 10;
 const minutesBetween = (a, b) => (Date.parse(`${b.replace(' ', 'T')}Z`) - Date.parse(`${a.replace(' ', 'T')}Z`)) / 60000;
 const localHour = (sql) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date(`${sql.replace(' ', 'T')}Z`)));

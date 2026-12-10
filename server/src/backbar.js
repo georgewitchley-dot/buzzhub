@@ -39,7 +39,7 @@ const agoSql = (days) => new Date(Date.now() - days * 86400000).toISOString().re
 const minutesBetween = (a, b) => (Date.parse(`${b.replace(' ', 'T')}Z`) - Date.parse(`${a.replace(' ', 'T')}Z`)) / 60000;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const validDay = (d) => typeof d === 'string' && DAY.test(d) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
+const validDay = (d) => { if (typeof d !== 'string' || !DAY.test(d)) return false; const t = new Date(`${d}T12:00:00Z`); return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d; };
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const dowOf = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
 const parseJ = (s, d) => { try { return JSON.parse(s); } catch { return d; } };

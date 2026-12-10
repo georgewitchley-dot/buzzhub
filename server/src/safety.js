@@ -23,7 +23,7 @@ const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const r1 = (x) => Math.round(x * 10) / 10;
 const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const validDay = (d) => typeof d === 'string' && DAY.test(d) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
+const validDay = (d) => { if (typeof d !== 'string' || !DAY.test(d)) return false; const t = new Date(`${d}T12:00:00Z`); return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d; };
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);

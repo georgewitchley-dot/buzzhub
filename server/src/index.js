@@ -56,6 +56,8 @@ import { registerUpkeep } from './upkeep.js';
 import { registerSidework } from './sidework.js';
 import { registerBackbar } from './backbar.js';
 import { registerSafety } from './safety.js';
+import { registerTeamCare } from './teamcare.js';
+import { registerBooks } from './books.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -672,6 +674,10 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     minor_week_hours: z.coerce.number().int().min(1).max(80),
     minor_latest_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 22:00'),
     mod_split: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 15:00'),
+    survey_enabled: z.enum(['0', '1']),
+    rest_min_hours: z.coerce.number().int().min(0).max(16),
+    min_wage_cents: z.coerce.number().int().min(0).max(10000),
+    void_reason_required: z.enum(['0', '1']),
   }).partial(), req.body);
   const before = getSettings();
   setSettings(body);
@@ -1003,7 +1009,9 @@ staff.post('/orders/:id/pay', (req, res) => {
 staff.post('/orders/:id/void', (req, res, next) => G.managerOr('void')(req, res, next), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(idParam(req));
   if (!o || o.status === 'void') return res.status(409).json({ error: 'Cannot void' });
+  const why = G.voidReason ? G.voidReason(req.body) : null;
   db.prepare("UPDATE orders SET status='void' WHERE id=?").run(o.id);
+  if (why) G.voidLogged(o, why, req.user, req.approvedBy);
   returnStock(o.id, req.user.id);
   if (o.guest_id && o.source !== 'guest') { db.prepare("UPDATE guests SET status='cancelled', closed_at=? WHERE id=? AND kind='order' AND status IN ('waiting','buzzed','acknowledged')").run(now(), o.guest_id); }
   if (o.guest_id) pushGuest(o.guest_id);
@@ -1339,6 +1347,8 @@ registerUpkeep({ app, staff, io, h: G });
 registerSidework({ app, staff, io, h: G });
 registerBackbar({ app, staff, io, h: G });
 registerSafety({ app, staff, io, h: G });
+registerTeamCare({ app, staff, io, h: G });
+registerBooks({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
