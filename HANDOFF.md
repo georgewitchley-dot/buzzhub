@@ -408,6 +408,13 @@ New module `server/src/sidework.js` (`registerSidework`, after `registerUpkeep`)
 - The lineup's `mod` and `events` make `h.lineupFor` non-null, so the time card shows the lineup box whenever a manager is scheduled.
 - New settings: `minor_day_hours`, `minor_week_hours`, `minor_latest_end`, `mod_split`.
 
+### 3ze. Round 31: fire and safety gear checks, delivery app payouts
+
+`server/src/safety.js` (`registerSafety`, after `registerBackbar`) and `backend/internal/server/safety.go` (migration `0011_safety.sql`). Client: `client/src/pages/Safety.tsx`. Contract test: `tests/contract_safety.py`.
+
+- **Fire and safety gear:** `safety_gear` (kind, location, check interval in days, optional expiry or next-service date), `safety_checks` (ok or problem with a note) and `safety_alerts` (one row per alert sent). Each kind has a default interval (eyewash 7 days, sprinklers 90, the rest 30). Status: never, problem (the last check failed), overdue, due (within 3 days) or ok. The next check is the business-local date of the last check plus the interval. Any staff member can log a check; a problem pushes to managers at once. An hourly sweep pushes overdue gear once per due date, and gear expiring within 14 days once per expiry date. It is a walk-round log only; licensed yearly servicing still goes in the expiry date. The weekly deep-clean checklist line "Check fire extinguisher" and permits are unchanged.
+- **Delivery app payouts:** `delivery_apps` (agreed commission %), `app_orders` (unique per app and order number) and `app_payouts` (the days covered and the amount). There is no live link to DoorDash, Uber Eats or others: managers paste the app's CSV order report, and the client reads the columns by name (`parseReport` in Safety.tsx) and sends rows in cents. Net per order = subtotal + tax + tip - commission - fees + adjustments. A payout's expected amount is the net of that app's orders inside its dates; within 5 cents counts as a match. A commission more than 1 cent over the agreed % is flagged as overcharged. Orders outside every payout's dates are "not paid out yet", and late after 14 days. Payout dates for one app can't overlap, and one payout covers at most 63 days.
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server
