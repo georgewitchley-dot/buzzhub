@@ -166,7 +166,7 @@ export function Kegs() {
         <section className="panel" style={{ marginTop: 16 }}><div className="panel-h"><h3>Kicked kegs: actual yield</h3></div>
           <table className="list"><thead><tr><th>Beer</th><th>Line</th><th>Lasted</th><th>Pours sold</th><th>Yield</th></tr></thead><tbody>{k.history.map((t: any) => (
             <tr key={t.id}><td>{t.name}</td><td className="dim">{t.line}</td><td className="dim">{t.days} days</td><td className="num">{t.soldPours ?? '—'} / {t.poursPerKeg}</td>
-              <td className="num">{t.yieldPct === null ? '—' : <span className={`chip ${t.yieldPct < 85 ? 'amber' : 'green'}`}>{t.yieldPct}%</span>}</td></tr>
+              <td className="num">{t.yieldPct === null ? '—' : <span className={`chip ${t.yieldPct < 85 ? 'amber' : 'teal'}`}>{t.yieldPct}%</span>}</td></tr>
           ))}</tbody></table>
           <div className="panel-b dim" style={{ fontSize: 12.5 }}>Under about 85% usually means foam, free pours or line cleaning loss.</div>
         </section>
@@ -391,14 +391,14 @@ export function EventSheets() {
       {list.length === 0 ? <Empty title="No event sheets">{can('manager') ? 'Start one from a private room booking, or make one for a catering job.' : 'Managers write these for private parties and catering.'}</Empty> : (
         <section className="panel"><table className="list"><thead><tr><th>When</th><th>Event</th><th>Guests</th><th /></tr></thead><tbody>{list.map((x: any) => (
           <tr key={x.id} style={{ cursor: 'pointer' }} onClick={() => open(x.id)}><td>{nice(x.date)}{x.startTime ? ` ${x.startTime}` : ''}</td><td><b>{x.title}</b></td><td className="num">{x.guests || ''}</td>
-            <td className="num">{x.status === 'final' ? <span className="chip green">Final</span> : <span className="chip">Draft</span>}</td></tr>
+            <td className="num">{x.status === 'final' ? <span className="chip teal">Final</span> : <span className="chip">Draft</span>}</td></tr>
         ))}</tbody></table></section>
       )}
       {view && (
         <Modal title={view.title} onClose={() => setView(null)} width={720}>
           <div className="print-sheet">
             <div className="row" style={{ flexWrap: 'wrap', gap: 14 }}><b>{nice(view.date)}{view.startTime ? `, ${view.startTime}` : ''}{view.endTime ? `–${view.endTime}` : ''}</b>{view.guests > 0 && <span>{view.guests} guests</span>}
-              {(view.contact || view.phone) && <span className="dim">Contact: {[view.contact, view.phone].filter(Boolean).join(', ')}</span>}{view.status === 'final' ? <span className="chip green">Final</span> : <span className="chip">Draft</span>}</div>
+              {(view.contact || view.phone) && <span className="dim">Contact: {[view.contact, view.phone].filter(Boolean).join(', ')}</span>}{view.status === 'final' ? <span className="chip teal">Final</span> : <span className="chip">Draft</span>}</div>
             {view.allergies && <div style={{ marginTop: 10, padding: 10, border: '2px solid var(--red, #e53e3e)', borderRadius: 6 }}><b>Allergies:</b> {view.allergies}</div>}
             {view.timeline.length > 0 && <><h4 style={{ margin: '12px 0 4px' }}>Timeline</h4><table className="list"><tbody>{view.timeline.map((t: any, i: number) => <tr key={i}><td style={{ width: 70 }}><b>{t.time}</b></td><td>{t.what}</td></tr>)}</tbody></table></>}
             {view.menu.length > 0 && <><h4 style={{ margin: '12px 0 4px' }}>Menu</h4><table className="list"><tbody>{view.menu.map((m: any, i: number) => <tr key={i}><td className="dim">{m.course}</td><td>{m.item}{m.note ? <span className="dim"> · {m.note}</span> : ''}</td><td className="num">{m.qty || ''}</td></tr>)}</tbody></table></>}

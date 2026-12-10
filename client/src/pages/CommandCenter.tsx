@@ -45,6 +45,7 @@ import { DevicesPage } from './Devices';
 import { VipCard } from './Station';
 import { BarInventory, BreakCompliance, Breakage, Chemicals, FryerOil, Incidents, Linens, SideworkPage, Tastings, Valet } from './Sidework';
 import { EventSheets, Kegs, ManagerOnDuty, Minors, StandingOrders, Tanks, WineCellar } from './Backbar';
+import { DeliveryPayouts, SafetyGear } from './Safety';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -140,6 +141,7 @@ const NAV = [
   { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
   { g: 'money', to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
   { g: 'money', to: '/deposits', icon: 'cash', label: 'Bank deposits', min: 'owner' },
+  { g: 'money', to: '/delivery-apps', icon: 'pin', label: 'Delivery app payouts', min: 'manager' },
   { g: 'money', to: '/report', icon: 'chart', label: 'Weekly report', min: 'owner' },
   { g: 'money', to: '/table-turns', icon: 'floor', label: 'Table turns', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
@@ -148,6 +150,7 @@ const NAV = [
   { g: 'upkeep', to: '/logbook', icon: 'list', label: 'Log book' },
   { g: 'upkeep', to: '/equipment', icon: 'gear', label: 'Equipment' },
   { g: 'upkeep', to: '/tanks', icon: 'flame', label: 'Gas tanks' },
+  { g: 'upkeep', to: '/safety-gear', icon: 'shield', label: 'Fire and safety gear' },
   { g: 'upkeep', to: '/chemicals', icon: 'shield', label: 'Chemical safety' },
   { g: 'upkeep', to: '/incidents', icon: 'shield', label: 'Incident reports' },
   { g: 'upkeep', to: '/office', icon: 'box', label: 'Back office' },
@@ -428,6 +431,8 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="tanks" element={<Tanks />} />
                   <Route path="event-sheets" element={<EventSheets />} />
                   <Route path="manager-on-duty" element={<ManagerOnDuty />} />
+                  <Route path="safety-gear" element={<SafetyGear />} />
+                  {can('manager') && <Route path="delivery-apps" element={<DeliveryPayouts />} />}
                   {can('manager') && <Route path="minors" element={<Minors />} />}
                   {can('manager') && <Route path="standing-orders" element={<StandingOrders />} />}
                   {can('manager') && <Route path="tipouts" element={<TipOuts />} />}

@@ -53,6 +53,8 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Standing orders**: the same weekly supplier order, made as a draft for you on its day.
 - **Event sheets**: one printable page per private party or catering job, started from a room booking.
 - **Manager on duty**: who's in charge for the open and the close, filled in from the schedule, shown on the lineup and the clock-in screen.
+- **Fire and safety gear**: extinguishers, first-aid kits, the AED, eyewash and exit lights, each with a check interval and an expiry date. Staff tap Checked or report a problem; managers hear about problems and anything overdue or expiring.
+- **Delivery app payouts**: paste each app's order report and enter the payouts as they land. It shows what each payout should have been, orders charged more than your agreed commission, refunds, and orders that haven't been paid out.
 
 ## Sidework, safety and the bar
 
