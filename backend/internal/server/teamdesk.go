@@ -36,7 +36,9 @@ func (c *C) teamdeskLastWeek() string {
 	return addDays(backWeekStartOf(opsToday(c), c.teamdeskWeekStartDow()), -7)
 }
 
-func (c *C) teamdeskTellManagers(title, body, url, tag string) { c.upkeepTellManagers(title, body, url, tag) }
+func (c *C) teamdeskTellManagers(title, body, url, tag string) {
+	c.upkeepTellManagers(title, body, url, tag)
+}
 
 /* ---------- timesheet sign-off ---------- */
 
@@ -386,7 +388,9 @@ func (a *App) registerTeamDesk(rt *router) {
 	}
 	a.G["timesheetSign"] = func(c *C, args ...any) (any, error) { return nil, c.teamdeskTimesheetSign(args[0].(*auth.User)) }
 	a.G["openShiftsFor"] = func(c *C, args ...any) (any, error) { return c.teamdeskOpenShiftsFor(i64(args[0])) }
-	a.G["openShiftClaim"] = func(c *C, args ...any) (any, error) { return c.teamdeskOpenShiftClaim(args[0].(*auth.User), i64(args[1])) }
+	a.G["openShiftClaim"] = func(c *C, args ...any) (any, error) {
+		return c.teamdeskOpenShiftClaim(args[0].(*auth.User), i64(args[1]))
+	}
 	a.G["policiesFor"] = func(c *C, args ...any) (any, error) { return c.teamdeskUnsignedFor(i64(args[0])) }
 	a.G["policySign"] = func(c *C, args ...any) (any, error) { return nil, c.teamdeskPolicySign(args[0].(*auth.User), args[1]) }
 

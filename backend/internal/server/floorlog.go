@@ -725,7 +725,7 @@ func (a *App) registerFloorLog(rt *router) {
 			}
 		}
 		return c.JSON(M{"date": date, "have": M{"highChairs": haveHC, "boosters": haveB}, "bookingMinutes": dur, "peak": M{"highChairs": pkHC, "boosters": pkB},
-			"short":      M{"highChairs": haveHC > 0 && pkHC["count"].(int64) > haveHC, "boosters": haveB > 0 && pkB["count"].(int64) > haveB},
+			"short":       M{"highChairs": haveHC > 0 && pkHC["count"].(int64) > haveHC, "boosters": haveB > 0 && pkB["count"].(int64) > haveB},
 			"wheelchairs": wheel, "list": list, "withNeeds": withNeeds})
 	})
 	a.G["needsFor"] = func(c *C, args ...any) (any, error) {
@@ -754,11 +754,11 @@ func (a *App) registerFloorLog(rt *router) {
 		}
 		tz := opsTZ(c)
 		type agg struct {
-			itemID              any
-			name                any
-			times               int
-			minutes, lostCents  int64
-			hours               map[string]int
+			itemID             any
+			name               any
+			times              int
+			minutes, lostCents int64
+			hours              map[string]int
 		}
 		list := []M{}
 		by := map[int64]*agg{}

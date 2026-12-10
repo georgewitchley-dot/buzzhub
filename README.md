@@ -63,6 +63,14 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Storage map**: put every ingredient in an area and on a shelf, in the order you walk; the stock count follows that order.
 - **Local events**: concerts, games and festivals nearby, with how sales compared with a normal day afterwards and what to expect from the next similar one.
 - **Voids and comps**: pick a reason when voiding (optionally required) or comping, and see totals by person and by reason.
+- **Timesheet sign-off**: each week the clock-in screen shows last week's shifts and asks "are these right?". Anything questioned shows on the Timesheet sign-off page, so a manager can fix it before payroll.
+- **Open shifts**: post a shift with nobody on it; staff pick it up from the clock-in screen, first come first served, and it goes straight onto their schedule with the usual rest and under-18 warnings.
+- **Staff handbook**: write your policies once; everyone signs each one on the clock-in screen, and changing a policy's text asks everyone to sign again. See who hasn't.
+- **Leaving checklist**: when someone leaves, one list for future shifts, still clocked in, keys and uniforms back, final pay, the exit conversation and turning off their PIN.
+- **Cooling log**: cooked food from 135°F to 70°F within 2 hours and to 41°F within 6, with a reminder when each temperature check is due and an alert if a batch misses its time.
+- **Online reviews**: enter Google, Yelp and other reviews by hand, mark which you've answered, and see the rating by month and by site. Nothing is imported automatically.
+- **High chairs and access**: note high chairs, boosters, wheelchair access and other needs on bookings and waiting parties, and get a warning when you'd need more than you own at once.
+- **86 history**: everything that sold out, when, for how long and how often, with an estimate of the sales it cost.
 
 ## Sidework, safety and the bar
 
