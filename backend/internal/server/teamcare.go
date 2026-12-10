@@ -192,8 +192,96 @@ func teamcareQText() *valid.StringS {
 
 func teamcareSpotSchema() *valid.ObjectS {
 	return valid.Ordered("name", valid.String().Trim().MinMsg(1, "Name it").Max(60), "everyMin", valid.Int().Min(10).Max(240).Default(60),
-		"from", valid.String().RegexMsg(teamcareHMRE, "Pick a time").Default("11:00"), "to", valid.String().RegexMsg(teamcareHMRE, "Pick a time").Default("22:00")).
-		Refine(func(b valid.M) bool { return str(b["to"]) > str(b["from"]) }, "Close time must be after open time")
+		"from", valid.String().RegexMsg(teamcareHMRE, "Pick a time").Default("11:00"), "to", valid.String().RegexMsg(teamcareHMRE, "Pick a time").Default("22:00"))
+}
+
+/* zod 4 runs an object's .refine() even when a field already failed a size, pattern or refine check (those issues
+   don't abort); only a wrong type, a bad enum value or a missing field stops it. The valid package skips refines on
+   any field issue, so the bodies with refines are checked here: the field issues first, then each refine that fails. */
+
+// zodRaw is the request body's value for a key, and whether it is there.
+func zodRaw(c *C, k string) (any, bool) {
+	m, _ := c.Raw().(map[string]any)
+	v, ok := m[k]
+	return v, ok
+}
+
+func zodIsStr(c *C, k string, optional bool) bool {
+	v, ok := zodRaw(c, k)
+	if !ok {
+		return optional
+	}
+	_, isS := v.(string)
+	return isS
+}
+
+func zodIsNum(c *C, k string, isInt, optional bool) bool {
+	v, ok := zodRaw(c, k)
+	if !ok {
+		return optional
+	}
+	f, isN := v.(float64)
+	return isN && (!isInt || backbarIsInt(f))
+}
+
+func zodIsEnum(c *C, k string, optional bool, vals ...string) bool {
+	v, ok := zodRaw(c, k)
+	if !ok {
+		return optional
+	}
+	sv, isS := v.(string)
+	for _, x := range vals {
+		if isS && x == sv {
+			return true
+		}
+	}
+	return false
+}
+
+// zodRawStr is the body's string (untrimmed, as a failed field keeps it) or def.
+func zodRawStr(c *C, k, def string) string {
+	if v, ok := zodRaw(c, k); ok {
+		if sv, isS := v.(string); isS {
+			return sv
+		}
+	}
+	return def
+}
+
+// zodBody parses the body with schema; when runRefines (no aborting issue), the failed refines' issues are added.
+func zodBody(c *C, schema *valid.ObjectS, runRefines func() bool, refines func(b valid.M) []string) (valid.M, error) {
+	b, err := valid.Obj(schema, c.Raw())
+	if _, isObj := c.Raw().(map[string]any); c.Raw() != nil && !isObj {
+		return nil, bad(err.Error())
+	}
+	msgs := []string{}
+	if err != nil {
+		if !runRefines() {
+			return nil, bad(err.Error())
+		}
+		msgs = append(msgs, err.Error())
+	}
+	msgs = append(msgs, refines(b)...)
+	if len(msgs) > 0 {
+		return nil, bad(strings.Join(msgs, "; "))
+	}
+	return b, nil
+}
+
+// teamcareSpotBody is parse(spotSchema, req.body).
+func (c *C) teamcareSpotBody() (valid.M, error) {
+	return zodBody(c, teamcareSpotSchema(), func() bool {
+		return zodIsStr(c, "name", false) && zodIsNum(c, "everyMin", true, true) && zodIsStr(c, "from", true) && zodIsStr(c, "to", true)
+	}, func(b valid.M) []string {
+		from, to := zodRawStr(c, "from", "11:00"), zodRawStr(c, "to", "22:00")
+		if b != nil {
+			from, to = str(b["from"]), str(b["to"])
+		}
+		if to > from {
+			return nil
+		}
+		return []string{"input: Close time must be after open time"}
+	})
 }
 
 func teamcareCheckSchema() *valid.ObjectS {
@@ -580,7 +668,7 @@ func (a *App) registerTeamCare(rt *router) {
 		return c.JSON(M{"date": date, "today": opsToday(c), "spots": out})
 	})
 	rt.staff("POST /rounds", "manager", func(c *C) error {
-		b, err := c.Body(teamcareSpotSchema())
+		b, err := c.teamcareSpotBody()
 		if err != nil {
 			return err
 		}
@@ -605,7 +693,7 @@ func (a *App) registerTeamCare(rt *router) {
 		if err != nil {
 			return err
 		}
-		b, err := c.Body(teamcareSpotSchema())
+		b, err := c.teamcareSpotBody()
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
@@ -217,14 +218,21 @@ func booksIDsSchema(max int) *valid.ObjectS {
 func booksEventSchema() *valid.ObjectS {
 	return valid.Ordered("name", valid.String().Trim().MinMsg(1, "Name it").Max(80), "kind", valid.Enum(booksEKinds...), "day", safetyDayField("Pick the day"),
 		"endDay", safetyDayField("Pick a real date").Optional(), "venue", valid.String().Trim().Max(60).Default(""),
-		"size", valid.Enum("small", "medium", "large").Default("medium"), "notes", valid.String().Trim().Max(300).Default("")).
-		RefineAt("endDay", func(b valid.M) bool {
-			e, ok := b["endDay"]
-			if !ok || str(e) == "" {
-				return true
-			}
-			return str(e) >= str(b["day"]) && safetyDaysBetween(str(b["day"]), str(e)) <= 13
-		}, "Ends before it starts, or runs over two weeks")
+		"size", valid.Enum("small", "medium", "large").Default("medium"), "notes", valid.String().Trim().Max(300).Default(""))
+}
+
+// booksEventBody is parse(eventSchema, req.body), with its refine on endDay (see zodBody).
+func (c *C) booksEventBody() (valid.M, error) {
+	return zodBody(c, booksEventSchema(), func() bool {
+		return zodIsStr(c, "name", false) && zodIsEnum(c, "kind", false, booksEKinds...) && zodIsStr(c, "day", false) && zodIsStr(c, "endDay", true) &&
+			zodIsStr(c, "venue", true) && zodIsEnum(c, "size", true, "small", "medium", "large") && zodIsStr(c, "notes", true)
+	}, func(b valid.M) []string {
+		day, end := zodRawStr(c, "day", ""), zodRawStr(c, "endDay", "")
+		if end == "" || (end >= day && backbarValidDay(day) && backbarValidDay(end) && safetyDaysBetween(day, end) <= 13) {
+			return nil
+		}
+		return []string{"endDay: Ends before it starts, or runs over two weeks"}
+	})
 }
 
 func booksEndDay(b valid.M) string {
@@ -313,7 +321,10 @@ func (c *C) booksVoidReason() (M, error) {
 		return nil, err
 	}
 	reason, note := str(b["reason"]), str(b["note"])
-	if reason != "" && (!booksIsReason(reason) || reason == "none") {
+	if reason == "none" {
+		reason = ""
+	}
+	if reason != "" && !booksIsReason(reason) {
 		if note == "" {
 			note = reason
 		}
@@ -331,17 +342,40 @@ func (c *C) booksVoidReason() (M, error) {
 	return M{"reason": reason, "note": note}, nil
 }
 
+// booksCompSchema is compSchema. Its errorMap ("Pick a reason") is a zod 3 option that zod 4 ignores, so Node
+// answers with the plain enum message; this does the same.
 func booksCompSchema() *valid.ObjectS {
+	return valid.Ordered("amountCents", valid.Int().Min(1).Max(10_000_000).Optional(), "percent", valid.Number().Min(1).Max(100).Optional(),
+		"reason", valid.Enum(booksCompReasons()...), "note", valid.String().Trim().Max(200).Default(""))
+}
+
+func booksCompReasons() []string {
 	reasons := []string{}
 	for _, r := range booksVoidReasons {
 		if r != "none" {
 			reasons = append(reasons, r)
 		}
 	}
-	return valid.Ordered("amountCents", valid.Int().Min(1).Max(10_000_000).Optional(), "percent", valid.Number().Min(1).Max(100).Optional(),
-		"reason", valid.Enum(reasons...).Msg("Pick a reason"), "note", valid.String().Trim().Max(200).Default("")).
-		Refine(func(b valid.M) bool { _, a := b["amountCents"]; _, p := b["percent"]; return a != p }, "Give an amount or a percent").
-		RefineAt("note", func(b valid.M) bool { return b["reason"] != "other" || str(b["note"]) != "" }, "Say why")
+	return reasons
+}
+
+// booksCompBody is parse(compSchema, req.body) with both its refines (see zodBody).
+func (c *C) booksCompBody() (valid.M, error) {
+	return zodBody(c, booksCompSchema(), func() bool {
+		return zodIsNum(c, "amountCents", true, true) && zodIsNum(c, "percent", false, true) && zodIsEnum(c, "reason", false, booksCompReasons()...) && zodIsStr(c, "note", true)
+	}, func(b valid.M) []string {
+		out := []string{}
+		_, a := zodRaw(c, "amountCents")
+		_, p := zodRaw(c, "percent")
+		if a == p {
+			out = append(out, "input: Give an amount or a percent")
+		}
+		note := strings.TrimSpace(zodRawStr(c, "note", ""))
+		if zodRawStr(c, "reason", "") == "other" && note == "" {
+			out = append(out, "note: Say why")
+		}
+		return out
+	})
 }
 
 func (c *C) booksVoidsComps() error {
@@ -914,7 +948,7 @@ func (a *App) registerBooks(rt *router) {
 		return c.JSON(M{"from": from, "to": to, "today": today, "list": list})
 	})
 	rt.staff("POST /local-events", "manager", func(c *C) error {
-		b, err := c.Body(booksEventSchema())
+		b, err := c.booksEventBody()
 		if err != nil {
 			return err
 		}
@@ -935,7 +969,7 @@ func (a *App) registerBooks(rt *router) {
 		} else if r == nil {
 			return notFound("Not found")
 		}
-		b, err := c.Body(booksEventSchema())
+		b, err := c.booksEventBody()
 		if err != nil {
 			return err
 		}
@@ -1001,7 +1035,7 @@ func (a *App) registerBooks(rt *router) {
 		if o == nil {
 			return notFound("Not found")
 		}
-		b, err := c.Body(booksCompSchema())
+		b, err := c.booksCompBody()
 		if err != nil {
 			return err
 		}

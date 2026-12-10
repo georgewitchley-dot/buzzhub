@@ -231,8 +231,8 @@ export function registerBooks({ staff, h }) {
   // Checked before the void happens so a missing reason stops it.
   h.voidReason = (body) => {
     const b = parse(reasonSchema, body || {});
-    let reason = b.reason || ''; let note = b.note;
-    if (reason && (!VOID_REASONS.includes(reason) || reason === 'none')) { note = note || reason; reason = 'other'; }
+    let reason = b.reason === 'none' ? '' : b.reason || ''; let note = b.note;
+    if (reason && !VOID_REASONS.includes(reason)) { note = note || reason; reason = 'other'; }
     if (reason === 'other' && !note) throw err('Say why');
     if (!reason && getSettings().void_reason_required === '1') throw err('Pick a reason for the void');
     return { reason: reason || 'none', note };

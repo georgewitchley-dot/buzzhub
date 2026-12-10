@@ -446,7 +446,6 @@ func (s *BoolS) parse(v any, present bool, path string, errs *[]string) (any, bo
 type EnumS struct {
 	mods
 	vals []string
-	msg  string
 }
 
 func Enum(vals ...string) *EnumS         { return &EnumS{vals: vals} }
@@ -455,9 +454,6 @@ func (s *EnumS) Nullable() *EnumS        { s.nullable = true; return s }
 func (s *EnumS) Default(v string) *EnumS { s.hasDef, s.def = true, v; return s }
 func (s *EnumS) Catch(v any) *EnumS      { s.hasCatch, s.catch = true, v; return s }
 func (s *EnumS) Or(o ...Schema) *EnumS   { s.or = append(s.or, o...); return s }
-
-// Msg is z.enum(vals, { errorMap: () => ({ message }) }): every issue of this enum gets that message.
-func (s *EnumS) Msg(msg string) *EnumS { s.msg = msg; return s }
 func (s *EnumS) parse(v any, present bool, path string, errs *[]string) (any, bool, bool) {
 	return s.wrap(v, present, path, errs, func(v any, path string, errs *[]string) (any, bool) {
 		str, ok := v.(string)
@@ -467,10 +463,6 @@ func (s *EnumS) parse(v any, present bool, path string, errs *[]string) (any, bo
 					return str, true
 				}
 			}
-		}
-		if s.msg != "" {
-			add(errs, path, s.msg)
-			return nil, false
 		}
 		q := make([]string, len(s.vals))
 		for i, e := range s.vals {
