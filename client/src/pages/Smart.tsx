@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Aurora from '../bits/Aurora';
 import { api, applyAccent, money } from '../lib';
 import { Icon, Modal, Puck, useToast } from '../ui';
@@ -120,7 +120,7 @@ export function AutoSchedule() {
 /* ================= Barcode stock count ================= */
 export function StockCount() {
   const toast = useToast();
-  const [list, reload] = useLive(['menu'], () => api('/staff/count-list'));
+  const [list, reload] = useLive(['menu'], () => api('/staff/count-walk'));
   const [code, setCode] = useState('');
   const [hit, setHit] = useState(null);
   const [qty, setQty] = useState('');
@@ -171,8 +171,8 @@ export function StockCount() {
         <section className="panel"><div className="panel-h"><h3>Counted this session</h3></div>
           {counted.length === 0 ? <div className="panel-b muted">Nothing yet.</div> : <table className="list"><tbody>{counted.map((c, i) => <tr key={i}><td>{c.name}</td><td className="num">{c.qty} {c.unit}</td><td className="num dim">{c.was !== null && c.was !== c.qty ? `${c.qty - c.was > 0 ? '+' : ''}${Math.round((c.qty - c.was) * 100) / 100}` : ''}</td></tr>)}</tbody></table>}
         </section>
-        <section className="panel"><div className="panel-h"><h3>Barcodes</h3></div>
-          <table className="list"><tbody>{list.map((g) => <tr key={g.id}><td>{g.name}</td><td className="muted num" style={{ fontSize: 12.5 }}>{g.barcode || 'No barcode'}</td><td style={{ textAlign: 'right' }}>{g.barcode && <button className="btn sm ghost" onClick={() => api(`/staff/ingredients/${g.id}/barcode`, { method: 'PUT', body: { code: null } }).then(reload)}>Clear</button>}</td></tr>)}</tbody></table>
+        <section className="panel"><div className="panel-h"><h3>In walking order</h3><span className="grow" /><a className="btn sm ghost" href="/storage-map">Storage map</a></div>
+          <table className="list"><tbody>{list.map((g, i) => <Fragment key={g.id}>{(g.area || null) !== (i ? list[i - 1].area || null : undefined) && <tr><td colSpan={3} style={{ paddingTop: 12 }}><b style={{ fontSize: 12.5 }}>{g.area || 'Not on the storage map'}</b></td></tr>}<tr><td>{g.name}{g.shelf ? <span className="dim" style={{ fontSize: 12 }}> · {g.shelf}</span> : null}</td><td className="muted num" style={{ fontSize: 12.5 }}>{g.barcode || 'No barcode'}</td><td style={{ textAlign: 'right' }}>{g.barcode && <button className="btn sm ghost" onClick={() => api(`/staff/ingredients/${g.id}/barcode`, { method: 'PUT', body: { code: null } }).then(reload)}>Clear</button>}</td></tr></Fragment>)}</tbody></table>
         </section>
       </div>
       {assign && (

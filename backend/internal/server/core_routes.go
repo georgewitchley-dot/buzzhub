@@ -1450,8 +1450,18 @@ func (a *App) registerCore(rt *router) {
 		if o == nil || str(o["status"]) == "void" {
 			return conflict("Cannot void")
 		}
+		// books.js: the reason is checked before the void happens so a missing reason stops it
+		why, err := c.G("voidReason")
+		if err != nil {
+			return err
+		}
 		if _, err := c.Run(`UPDATE orders SET status='void' WHERE id=?`, o["id"]); err != nil {
 			return err
+		}
+		if why != nil {
+			if _, err := c.G("voidLogged", o, why, c.U, by); err != nil {
+				return err
+			}
 		}
 		if err := c.returnStock(i64(o["id"]), c.U.ID); err != nil {
 			return err

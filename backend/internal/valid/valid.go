@@ -98,6 +98,7 @@ type mods struct {
 type refine struct {
 	fn  func(any) bool
 	msg string
+	at  string // zod's refine({ path: [at] }): the issue goes on that key
 }
 
 func (m *mods) wrap(v any, present bool, path string, errs *[]string, inner func(any, string, *[]string) (any, bool)) (any, bool, bool) {
@@ -158,7 +159,11 @@ func (m *mods) base(v any, present bool, path string, errs *[]string, inner func
 			if msg == "" {
 				msg = "Invalid input"
 			}
-			add(errs, path, msg)
+			if r.at != "" {
+				add(errs, join(path, r.at), msg)
+			} else {
+				add(errs, path, msg)
+			}
 			return nil, false, false
 		}
 	}
@@ -219,7 +224,7 @@ func (s *StringS) Default(v string) *StringS { s.hasDef, s.def = true, v; return
 func (s *StringS) Catch(v any) *StringS      { s.hasCatch, s.catch = true, v; return s }
 func (s *StringS) Or(o ...Schema) *StringS   { s.or = append(s.or, o...); return s }
 func (s *StringS) Refine(f func(string) bool, msg string) *StringS {
-	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.(string); return f(x) }, msg})
+	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.(string); return f(x) }, msg, ""})
 	return s
 }
 
@@ -309,16 +314,23 @@ type NumberS struct {
 	hasMin, hasMax bool
 	gt, hasGt      bool
 	minExcl        float64
+	minMsg         string
 }
 
 func Number() *NumberS { return &NumberS{} }
 func Int() *NumberS    { return &NumberS{isInt: true} }
 
 // Coerce is z.coerce.number(): strings and booleans are turned into numbers first.
-func Coerce() *NumberS                        { return &NumberS{coerce: true} }
-func (s *NumberS) Int() *NumberS              { s.isInt = true; return s }
-func (s *NumberS) Min(n float64) *NumberS     { s.min, s.hasMin = n, true; return s }
-func (s *NumberS) Max(n float64) *NumberS     { s.max, s.hasMax = n, true; return s }
+func Coerce() *NumberS                    { return &NumberS{coerce: true} }
+func (s *NumberS) Int() *NumberS          { s.isInt = true; return s }
+func (s *NumberS) Min(n float64) *NumberS { s.min, s.hasMin = n, true; return s }
+func (s *NumberS) Max(n float64) *NumberS { s.max, s.hasMax = n, true; return s }
+
+// MinMsg is .min(n, message).
+func (s *NumberS) MinMsg(n float64, msg string) *NumberS {
+	s.min, s.hasMin, s.minMsg = n, true, msg
+	return s
+}
 func (s *NumberS) Positive() *NumberS         { s.minExcl, s.hasGt = 0, true; return s }
 func (s *NumberS) NonNegative() *NumberS      { return s.Min(0) }
 func (s *NumberS) Optional() *NumberS         { s.optional = true; return s }
@@ -327,7 +339,7 @@ func (s *NumberS) Default(v float64) *NumberS { s.hasDef, s.def = true, s.num(v)
 func (s *NumberS) Catch(v any) *NumberS       { s.hasCatch, s.catch = true, v; return s }
 func (s *NumberS) Or(o ...Schema) *NumberS    { s.or = append(s.or, o...); return s }
 func (s *NumberS) Refine(f func(float64) bool, msg string) *NumberS {
-	s.refines = append(s.refines, refine{func(v any) bool { return f(ToFloat(v)) }, msg})
+	s.refines = append(s.refines, refine{func(v any) bool { return f(ToFloat(v)) }, msg, ""})
 	return s
 }
 
@@ -396,7 +408,11 @@ func (s *NumberS) parse(v any, present bool, path string, errs *[]string) (any, 
 			add(errs, path, "Too small: expected number to be >"+fmtNum(s.minExcl))
 		}
 		if s.hasMin && f < s.min {
-			add(errs, path, "Too small: expected number to be >="+fmtNum(s.min))
+			if s.minMsg != "" {
+				add(errs, path, s.minMsg)
+			} else {
+				add(errs, path, "Too small: expected number to be >="+fmtNum(s.min))
+			}
 		}
 		if s.hasMax && f > s.max {
 			add(errs, path, "Too big: expected number to be <="+fmtNum(s.max))
@@ -430,6 +446,7 @@ func (s *BoolS) parse(v any, present bool, path string, errs *[]string) (any, bo
 type EnumS struct {
 	mods
 	vals []string
+	msg  string
 }
 
 func Enum(vals ...string) *EnumS         { return &EnumS{vals: vals} }
@@ -438,6 +455,9 @@ func (s *EnumS) Nullable() *EnumS        { s.nullable = true; return s }
 func (s *EnumS) Default(v string) *EnumS { s.hasDef, s.def = true, v; return s }
 func (s *EnumS) Catch(v any) *EnumS      { s.hasCatch, s.catch = true, v; return s }
 func (s *EnumS) Or(o ...Schema) *EnumS   { s.or = append(s.or, o...); return s }
+
+// Msg is z.enum(vals, { errorMap: () => ({ message }) }): every issue of this enum gets that message.
+func (s *EnumS) Msg(msg string) *EnumS { s.msg = msg; return s }
 func (s *EnumS) parse(v any, present bool, path string, errs *[]string) (any, bool, bool) {
 	return s.wrap(v, present, path, errs, func(v any, path string, errs *[]string) (any, bool) {
 		str, ok := v.(string)
@@ -447,6 +467,10 @@ func (s *EnumS) parse(v any, present bool, path string, errs *[]string) (any, bo
 					return str, true
 				}
 			}
+		}
+		if s.msg != "" {
+			add(errs, path, s.msg)
+			return nil, false
 		}
 		q := make([]string, len(s.vals))
 		for i, e := range s.vals {
@@ -523,7 +547,7 @@ func (s *ArrayS) Nullable() *ArrayS       { s.nullable = true; return s }
 func (s *ArrayS) Default(v []any) *ArrayS { s.hasDef, s.def = true, v; return s }
 func (s *ArrayS) Catch(v any) *ArrayS     { s.hasCatch, s.catch = true, v; return s }
 func (s *ArrayS) Refine(f func([]any) bool, msg string) *ArrayS {
-	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.([]any); return f(x) }, msg})
+	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.([]any); return f(x) }, msg, ""})
 	return s
 }
 func (s *ArrayS) parse(v any, present bool, path string, errs *[]string) (any, bool, bool) {
@@ -573,7 +597,13 @@ func (s *ObjectS) Nullable() *ObjectS   { s.nullable = true; return s }
 func (s *ObjectS) Default(v M) *ObjectS { s.hasDef, s.def = true, v; return s }
 func (s *ObjectS) Catch(v any) *ObjectS { s.hasCatch, s.catch = true, v; return s }
 func (s *ObjectS) Refine(f func(M) bool, msg string) *ObjectS {
-	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.(M); return f(x) }, msg})
+	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.(M); return f(x) }, msg, ""})
+	return s
+}
+
+// RefineAt is .refine(f, { message, path: [key] }): the issue is reported on that key.
+func (s *ObjectS) RefineAt(key string, f func(M) bool, msg string) *ObjectS {
+	s.refines = append(s.refines, refine{func(v any) bool { x, _ := v.(M); return f(x) }, msg, key})
 	return s
 }
 

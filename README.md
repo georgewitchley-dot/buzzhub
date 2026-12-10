@@ -55,6 +55,14 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Manager on duty**: who's in charge for the open and the close, filled in from the schedule, shown on the lineup and the clock-in screen.
 - **Fire and safety gear**: extinguishers, first-aid kits, the AED, eyewash and exit lights, each with a check interval and an expiry date. Staff tap Checked or report a problem; managers hear about problems and anything overdue or expiring.
 - **Delivery app payouts**: paste each app's order report and enter the payouts as they land. It shows what each payout should have been, orders charged more than your agreed commission, refunds, and orders that haven't been paid out.
+- **Staff survey**: once a month the clock-in screen asks three anonymous questions (you can change them), scored 1 to 5 with an optional comment. See the trend month by month; nothing shows until at least three people answer.
+- **Restroom rounds**: a QR code on each restroom door; whoever checks it scans and types their PIN. See every check and the gaps longer than you want, and managers hear when one is badly overdue.
+- **Rest between shifts**: the schedule warns when a close is followed by an open with too little rest (10 hours by default), with a page listing every short turnaround.
+- **Tip credit check**: for staff paid below minimum wage, checks each week that wages plus tips reach minimum wage for every hour, and shows the top-up owed.
+- **Recurring bills**: rent, loans, leases, insurance and subscriptions with due dates, a monthly total by kind, and reminders before anything not on autopay is due.
+- **Storage map**: put every ingredient in an area and on a shelf, in the order you walk; the stock count follows that order.
+- **Local events**: concerts, games and festivals nearby, with how sales compared with a normal day afterwards and what to expect from the next similar one.
+- **Voids and comps**: pick a reason when voiding (optionally required) or comping, and see totals by person and by reason.
 
 ## Sidework, safety and the bar
 
