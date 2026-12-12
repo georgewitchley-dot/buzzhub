@@ -71,6 +71,8 @@ import { registerCheckAdds } from './checkadds.js';
 import { registerTeamCycle } from './teamcycle.js';
 import { registerOpsBook } from './opsbook.js';
 import { registerCrewPath } from './crewpath.js';
+import { registerShiftRules } from './shiftrules.js';
+import { registerBackLine, noShowBlock } from './backline.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -716,6 +718,12 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     staff_referral_bonus_cents: z.coerce.number().int().min(0).max(1_000_000),
     staff_referral_days: z.coerce.number().int().min(1).max(365),
     line_clean_days: z.coerce.number().int().min(0).max(90),
+    fair_notice_days: z.coerce.number().int().min(0).max(30),
+    fair_premium_cents: z.coerce.number().int().min(0).max(100_000),
+    pay_review_months: z.coerce.number().int().min(0).max(36),
+    noshow_flag_count: z.coerce.number().int().min(0).max(10),
+    noshow_block: z.enum(['0', '1']),
+    donation_budget_cents: z.coerce.number().int().min(0).max(100_000_000),
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
@@ -1233,6 +1241,8 @@ app.get('/api/c/bookings', requireCustomer, (req, res) => {
 app.post('/api/c/bookings', requireCustomer, custLimiter, wrap(async (req, res) => {
   const s = getSettings();
   if (s.booking_enabled !== '1') return res.status(403).json({ error: 'Online booking is turned off.' });
+  const blocked = noShowBlock(req.customer.id);
+  if (blocked) return res.status(403).json({ error: blocked });
   const b = parse(z.object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time: z.string().regex(/^\d{2}:\d{2}$/),
     serviceId: z.number().int().optional(), partySize: z.number().int().min(1).max(20).optional(), notes: z.string().trim().max(200).optional(),
@@ -1405,6 +1415,8 @@ registerCheckAdds({ app, staff, io, h: G });
 registerTeamCycle({ app, staff, io, h: G });
 registerOpsBook({ app, staff, io, h: G });
 registerCrewPath({ app, staff, io, h: G });
+registerShiftRules({ app, staff, io, h: G });
+registerBackLine({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

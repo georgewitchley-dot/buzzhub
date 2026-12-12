@@ -34,6 +34,9 @@ function tzOffsetMin(tz, at = new Date()) {
   return (f(tz) - f('UTC')) / 60000;
 }
 /** UTC 'YYYY-MM-DD HH:MM:SS' bounds of a local business day. */
+/** Called after an hourly rate changes: (userId, oldCents, newCents, user, reason). */
+export const wageHooks = [];
+
 export function dayBounds(date, tz = currentTz()) {
   const mid = new Date(`${date}T12:00:00Z`);
   const off = tzOffsetMin(tz, mid);
@@ -241,8 +244,10 @@ export function registerOps({ app, staff, io, h }) {
     notifyStaff('shifts'); res.json({ ok: true });
   });
   staff.put('/users/:id/wage', requireAuth('owner'), (req, res) => {
-    const { hourlyCents } = parse(z.object({ hourlyCents: z.number().int().min(0).max(100_000) }), req.body);
+    const { hourlyCents, reason } = parse(z.object({ hourlyCents: z.number().int().min(0).max(100_000), reason: z.string().trim().max(120).optional() }), req.body);
+    const before = db.prepare('SELECT hourly_cents FROM users WHERE id=?').get(idParam(req));
     db.prepare('UPDATE users SET hourly_cents=? WHERE id=?').run(hourlyCents, idParam(req));
+    if (before) for (const fn of wageHooks) fn(idParam(req), before.hourly_cents, hourlyCents, req.user, reason || '');
     audit(req.user, 'user.wage', `#${req.params.id}`, clientIp(req));
     res.json({ ok: true });
   });
