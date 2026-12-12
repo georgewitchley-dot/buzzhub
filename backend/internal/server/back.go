@@ -614,6 +614,10 @@ func (a *App) registerBack(rt *router) {
 		if err != nil {
 			return err
 		}
+		before, err := c.All(`SELECT ingredient_id, qty FROM item_recipes WHERE item_id = ?`, itemID)
+		if err != nil {
+			return err
+		}
 		if _, err := c.Run(`DELETE FROM item_recipes WHERE item_id = ?`, itemID); err != nil {
 			return err
 		}
@@ -623,6 +627,10 @@ func (a *App) registerBack(rt *router) {
 			if _, err := c.Run(`INSERT OR REPLACE INTO item_recipes (item_id, ingredient_id, qty) VALUES (?, ?, ?)`, itemID, l["ingredientId"], l["qty"]); err != nil {
 				return err
 			}
+		}
+		// the recipe change history (opsbook)
+		if err := c.opsbookRecipeHook(itemID, before, lines); err != nil {
+			return err
 		}
 		if err := c.Audit("recipe.save", fmt.Sprintf("item %d: %d ingredients", itemID, len(lines))); err != nil {
 			return err

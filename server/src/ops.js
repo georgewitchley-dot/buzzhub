@@ -141,7 +141,10 @@ export function registerOps({ app, staff, io, h }) {
   staff.get('/cash', (req, res) => {
     const cur = openSession();
     const recent = db.prepare('SELECT * FROM cash_sessions WHERE closed_at IS NOT NULL ORDER BY id DESC LIMIT 10').all();
-    res.json({ current: cur ? cashSummary(cur) : null, recent: recent.map(cashSummary) });
+    // blind counts (Settings): staff close the drawer without seeing what it should hold; the result shows after they count
+    const blind = getSettings().blind_count === '1' && !['manager', 'owner'].includes(req.user.role);
+    const c = cur ? cashSummary(cur) : null;
+    res.json({ current: c && blind ? { ...c, cashSalesCents: null, expectedCents: null, blind: true } : c, recent: recent.map(cashSummary) });
   });
   staff.post('/cash/open', (req, res) => {
     if (openSession()) return res.status(409).json({ error: 'The drawer is already open' });

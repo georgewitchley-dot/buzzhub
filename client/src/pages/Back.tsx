@@ -10,6 +10,7 @@ import { Nutrition } from './Owner';
 import { PriceCompare } from './Smart';
 import { Transfers } from './Desk';
 import { PayrollFiles } from './Crew';
+import { PayAdjustments } from './CrewPath';
 
 const dayLabel = (d) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 const num = (v) => Number(String(v).replace(/[^\d.-]/g, '')) || 0;
@@ -287,6 +288,7 @@ export function Payroll() {
             ))}</tbody></table>
         )}
       </section>
+      <PayAdjustments from={d.from} to={d.to} />
       <p className="dim" style={{ fontSize: 13, marginTop: 10 }}>Set hourly pay on the Shifts page. Overtime and break rules are under Settings → Staffing and tips. Check local labor laws: some places also count daily overtime.</p>
     </>
   );

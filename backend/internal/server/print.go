@@ -489,7 +489,8 @@ func (c *C) printTicketLines(orderID int64, area string, reprint bool, course in
 	}
 	list := printStationList(c)
 	mp, _ := jparse(c.S()["station_map"], map[string]any{}).(map[string]any)
-	rows, err := c.All(`SELECT oi.*, m.category, m.station FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.item_id WHERE oi.order_id = ? ORDER BY oi.seat NULLS FIRST, oi.id`, o["id"])
+	// merchandise (opsbook) never prints on kitchen tickets
+	rows, err := c.All(`SELECT oi.*, m.category, m.station FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.item_id WHERE oi.order_id = ? AND (oi.item_id IS NULL OR oi.item_id NOT IN (SELECT item_id FROM merch_variants)) ORDER BY oi.seat NULLS FIRST, oi.id`, o["id"])
 	if err != nil {
 		return nil, err
 	}

@@ -38,10 +38,12 @@ function board() {
   const orders = db.prepare(`SELECT o.id, o.number, o.status, o.source, o.customer_name, o.sent_at, o.ready_at, o.created_at, o.fulfillment, o.delivery_address, o.order_notes, o.prepaid, o.allergy_note, o.packed_at, o.expo_at, o.driver_id, o.arrived_at, o.arrival_note, o.handed_at, o.served_at, o.makegood_at, o.tab_id, o.allergy_handed_by, o.priority,
       t.label table_label, g.name guest_name, (SELECT c.tags FROM customers c WHERE c.id = COALESCE(o.customer_id, g.customer_id)) customer_tags, (SELECT name FROM users WHERE id = o.driver_id) driver_name
     FROM orders o LEFT JOIN tables t ON t.id = o.table_id LEFT JOIN guests g ON g.id = o.guest_id
-    WHERE o.status IN ('open','sent') OR (o.status IN ('ready','paid') AND o.ready_at > datetime('now','-45 minutes'))
+    WHERE (o.status IN ('open','sent') OR (o.status IN ('ready','paid') AND o.ready_at > datetime('now','-45 minutes')))
+      AND NOT (EXISTS (SELECT 1 FROM order_items mi WHERE mi.order_id = o.id) AND NOT EXISTS (SELECT 1 FROM order_items mi WHERE mi.order_id = o.id AND (mi.item_id IS NULL OR mi.item_id NOT IN (SELECT item_id FROM merch_variants))))
     ORDER BY o.priority DESC, COALESCE(o.sent_at, o.created_at)`).all();
   const items = orders.length ? db.prepare(`SELECT oi.id, oi.order_id, oi.item_id, oi.name, oi.qty, oi.note, oi.mods, oi.course, oi.fired_at, oi.done_at, oi.done_station, oi.seat, oi.seat_name, oi.done_by, m.category, m.station, m.cook_minutes
-    FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.item_id WHERE oi.order_id IN (${orders.map((x) => x.id).join(',')})`).all() : [];
+    FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.item_id WHERE oi.order_id IN (${orders.map((x) => x.id).join(',')})
+      AND (oi.item_id IS NULL OR oi.item_id NOT IN (SELECT item_id FROM merch_variants))`).all() : []; // merchandise never goes to the kitchen (opsbook.js)
   const pacing = s.kds_pacing === '1';
   return orders.map((x) => {
     let tags = []; try { tags = JSON.parse(x.customer_tags || '[]'); } catch { /* none */ }

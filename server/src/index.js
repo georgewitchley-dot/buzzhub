@@ -69,6 +69,8 @@ import { registerFrontline } from './frontline.js';
 import { registerMenuLife } from './menulife.js';
 import { registerCheckAdds } from './checkadds.js';
 import { registerTeamCycle } from './teamcycle.js';
+import { registerOpsBook } from './opsbook.js';
+import { registerCrewPath } from './crewpath.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -708,6 +710,12 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     cake_fee_cents: z.coerce.number().int().min(0).max(10_000),
     bag_fee_cents: z.coerce.number().int().min(0).max(1_000),
     cash_drop_limit_cents: z.coerce.number().int().min(0).max(10_000_000),
+    blind_count: z.enum(['0', '1']),
+    tip_adjust_hours: z.coerce.number().int().min(0).max(168),
+    pay_advance_max_cents: z.coerce.number().int().min(0).max(1_000_000),
+    staff_referral_bonus_cents: z.coerce.number().int().min(0).max(1_000_000),
+    staff_referral_days: z.coerce.number().int().min(1).max(365),
+    line_clean_days: z.coerce.number().int().min(0).max(90),
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
@@ -1028,7 +1036,9 @@ staff.post('/orders/:id/pay', (req, res) => {
   const owed = dueOf(o) + tip;
   if (b.method === 'cash' && b.tenderedCents !== undefined && b.tenderedCents < owed) return res.status(400).json({ error: 'Not enough cash tendered' });
   // still being made → stays on the kitchen screen as paid; closes when served or picked up
-  const stillCooking = ['sent', 'open', 'held'].includes(o.status);
+  // merchandise never goes to the kitchen, so a check with only merchandise closes when it is paid
+  const merchOnly = db.prepare('SELECT EXISTS (SELECT 1 FROM order_items WHERE order_id = ?) AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = ? AND (item_id IS NULL OR item_id NOT IN (SELECT item_id FROM merch_variants))) m').get(id, id).m;
+  const stillCooking = ['sent', 'open', 'held'].includes(o.status) && !merchOnly;
   db.prepare(`UPDATE orders SET status=?, prepaid=?, tip_cents=?, total_cents=?, payment_method=?, paid_at=?, sent_at=COALESCE(sent_at, ?) WHERE id=?`)
     .run(stillCooking ? (o.status === 'held' ? 'sent' : o.status) : 'paid', stillCooking ? 1 : 0, tip, total, o.gift_cents ? `${b.method}+gift` : b.method, now(), now(), id);
   if (o.guest_id && o.source !== 'guest') { db.prepare("UPDATE guests SET status='done', closed_at=? WHERE id=? AND kind='order' AND status IN ('waiting','buzzed','acknowledged')").run(now(), o.guest_id); pushGuest(o.guest_id); }
@@ -1393,6 +1403,8 @@ registerFrontline({ app, staff, io, h: G });
 registerMenuLife({ app, staff, io, h: G });
 registerCheckAdds({ app, staff, io, h: G });
 registerTeamCycle({ app, staff, io, h: G });
+registerOpsBook({ app, staff, io, h: G });
+registerCrewPath({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

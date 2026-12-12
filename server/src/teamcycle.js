@@ -30,6 +30,8 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const LOCAL_TS = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
+/** Called inside the hire transaction with (applicant, newUserId): referral bonuses (crewpath.js). */
+export const hireHooks = [];
 export const STAGES = ['new', 'interview', 'trial', 'offer', 'hired', 'rejected', 'withdrawn'];
 const SOURCES = ['walk_in', 'referral', 'online', 'job_board', 'other'];
 export const SHOP_CATS = ['greeting', 'wait', 'server', 'food', 'accuracy', 'clean', 'upsell', 'goodbye'];
@@ -105,6 +107,7 @@ export function registerTeamCycle({ staff, io, h }) {
     const uid = db.transaction(() => {
       const id = db.prepare('INSERT INTO users (name, role, pin_hash, hourly_cents) VALUES (?,?,?,?)').run(a.name, b.role, hash, b.hourlyCents).lastInsertRowid;
       db.prepare("UPDATE applicants SET stage = 'hired', user_id = ?, updated_at = ? WHERE id = ?").run(id, nowSql(), a.id);
+      for (const fn of hireHooks) fn(a, Number(id));
       return Number(id);
     })();
     audit(req.user, 'user.add', `${a.name} (${b.role}) hired from applicants`, clientIp(req));
