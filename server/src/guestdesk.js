@@ -58,12 +58,15 @@ export function registerGuestDesk({ app, staff, h }) {
       lastChargeAt: last || null, lastPaymentAt: lastPay || null };
   };
   const account = (id) => { const a = db.prepare('SELECT * FROM house_accounts WHERE id = ?').get(id); if (!a) throw err('Not found', 404); return a; };
-  const acctSchema = z.object({
-    name: z.string().trim().min(1, 'Give the account a name').max(80), contact: z.string().trim().max(80).default(''),
-    email: z.string().trim().toLowerCase().max(120).email('Email looks wrong').or(z.literal('')).default(''),
-    phone: z.string().trim().max(20).regex(/^[+\d\s()-]*$/, 'Phone looks wrong').default(''),
-    limitCents: z.number().int().min(0).max(10_000_000).default(0), note: z.string().trim().max(300).default(''),
-  });
+  // no defaults on the field rules, so an update only changes the fields it sends
+  const acctFields = {
+    name: z.string().trim().min(1, 'Give the account a name').max(80), contact: z.string().trim().max(80),
+    email: z.string().trim().toLowerCase().max(120).email('Email looks wrong').or(z.literal('')),
+    phone: z.string().trim().max(20).regex(/^[+\d\s()-]*$/, 'Phone looks wrong'),
+    limitCents: z.number().int().min(0).max(10_000_000), note: z.string().trim().max(300),
+  };
+  const acctSchema = z.object({ ...acctFields, contact: acctFields.contact.default(''), email: acctFields.email.default(''), phone: acctFields.phone.default(''), limitCents: acctFields.limitCents.default(0), note: acctFields.note.default('') });
+  const acctUpdate = z.object(acctFields).partial().extend({ active: z.boolean().optional() });
   const nameTaken = (name, except = 0) => db.prepare('SELECT 1 FROM house_accounts WHERE lower(name) = lower(?) AND id != ?').get(name, except);
 
   staff.get('/house-accounts', (req, res) => {
@@ -79,7 +82,7 @@ export function registerGuestDesk({ app, staff, h }) {
   });
   staff.put('/house-accounts/:id', mgr, (req, res) => {
     const a = account(idParam(req));
-    const b = parse(acctSchema.partial().extend({ active: z.boolean().optional() }), req.body);
+    const b = parse(acctUpdate, req.body);
     if (b.name !== undefined && nameTaken(b.name, a.id)) throw err('An account with that name already exists', 409);
     const n = { name: b.name ?? a.name, contact: b.contact ?? a.contact, email: b.email ?? a.email, phone: b.phone ?? a.phone, limit: b.limitCents ?? a.limit_cents, note: b.note ?? a.note, active: b.active === undefined ? a.active : (b.active ? 1 : 0) };
     db.prepare('UPDATE house_accounts SET name=?, contact=?, email=?, phone=?, limit_cents=?, note=?, active=? WHERE id=?').run(n.name, n.contact, n.email, n.phone, n.limit, n.note, n.active, a.id);

@@ -397,6 +397,13 @@ var settingsFields = []field{
 	{"timesheet_signoff", valid.Enum("0", "1")},
 	{"high_chairs", valid.Coerce().Int().Min(0).Max(50)},
 	{"boosters", valid.Coerce().Int().Min(0).Max(50)},
+	{"budget_food_pct", valid.Coerce().Min(0).Max(100)},
+	{"budget_drinks_pct", valid.Coerce().Min(0).Max(100)},
+	{"budget_supplies_pct", valid.Coerce().Min(0).Max(100)},
+	{"pto_hours_per_30", valid.Coerce().Min(0).Max(10)},
+	{"pto_cap_hours", valid.Coerce().Int().Min(0).Max(1000)},
+	{"pto_start", valid.String().RegexMsg(`^(\d{4}-\d{2}-\d{2})?$`, "Use a date like 2026-01-01")},
+	{"checkback_minutes", valid.Coerce().Int().Min(0).Max(30)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

@@ -347,8 +347,12 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	if policies == nil {
 		policies = []M{}
 	}
+	pto, err := c.G("ptoFor", uid)
+	if err != nil {
+		return nil, err
+	}
 	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly, "openSwaps": openSwaps, "availability": avail, "lineup": lineup, "sidework": sidework,
-		"survey": survey, "timesheet": timesheet, "openShifts": openShifts, "policies": policies}, nil
+		"survey": survey, "timesheet": timesheet, "openShifts": openShifts, "policies": policies, "pto": pto}, nil
 }
 
 func (a *App) registerTimeClock(rt *router) {

@@ -322,5 +322,11 @@ function RecallForm({ refs, toast, onClose }: { refs: any; toast: any; onClose: 
 
 /** Balance shown to staff on the lock screen time card. */
 export function LockPto({ pto }: { pto: any }) {
-  return <div className="row" style={{ justifyContent: 'space-between' }}><b>Paid time off</b><span>{pto.balance} hours{pto.atCap ? ' (at the cap: use some to keep earning)' : ''}</span></div>;
+  return (
+    <>
+      <h3>Paid time off</h3>
+      <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><b style={{ fontSize: 26 }}>{pto.balance} h</b><span className="dim">available</span></div>
+      <span className="dim" style={{ fontSize: 12.5 }}>{pto.atCap ? 'You are at the most you can hold. Use some to keep earning.' : `You earn ${pto.rate} hour${pto.rate === 1 ? '' : 's'} for every 30 you work${pto.cap ? `, up to ${pto.cap}` : ''}. Ask a manager to book time off.`}</span>
+    </>
+  );
 }
