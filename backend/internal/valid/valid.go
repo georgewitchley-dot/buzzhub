@@ -532,7 +532,7 @@ type ArrayS struct {
 	el             Schema
 	min, max       int
 	hasMin, hasMax bool
-	minMsg         string
+	minMsg, maxMsg string
 }
 
 func Array(el Schema) *ArrayS       { return &ArrayS{el: el} }
@@ -542,6 +542,12 @@ func (s *ArrayS) Max(n int) *ArrayS { s.max, s.hasMax = n, true; return s }
 // MinMsg is .min(n, message).
 func (s *ArrayS) MinMsg(n int, msg string) *ArrayS {
 	s.min, s.hasMin, s.minMsg = n, true, msg
+	return s
+}
+
+// MaxMsg is .max(n, message).
+func (s *ArrayS) MaxMsg(n int, msg string) *ArrayS {
+	s.max, s.hasMax, s.maxMsg = n, true, msg
 	return s
 }
 func (s *ArrayS) Optional() *ArrayS       { s.optional = true; return s }
@@ -567,7 +573,11 @@ func (s *ArrayS) parse(v any, present bool, path string, errs *[]string) (any, b
 			}
 		}
 		if s.hasMax && len(arr) > s.max {
-			add(errs, path, fmt.Sprintf("Too big: expected array to have <=%d items", s.max))
+			if s.maxMsg != "" {
+				add(errs, path, s.maxMsg)
+			} else {
+				add(errs, path, fmt.Sprintf("Too big: expected array to have <=%d items", s.max))
+			}
 			return nil, false
 		}
 		out := make([]any, 0, len(arr))

@@ -408,6 +408,11 @@ var settingsFields = []field{
 	{"driver_float_cents", valid.Coerce().Int().Min(0).Max(100000)},
 	{"employee_discount_pct", valid.Coerce().Int().Min(0).Max(100)},
 	{"employee_discount_cap_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
+	{"corkage_cents", valid.Coerce().Int().Min(0).Max(100_000)},
+	{"corkage_free_bottles", valid.Coerce().Int().Min(0).Max(10)},
+	{"cake_fee_cents", valid.Coerce().Int().Min(0).Max(10_000)},
+	{"bag_fee_cents", valid.Coerce().Int().Min(0).Max(1_000)},
+	{"cash_drop_limit_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

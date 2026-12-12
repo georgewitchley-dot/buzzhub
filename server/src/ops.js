@@ -136,6 +136,7 @@ export function registerOps({ app, staff, io, h }) {
       expectedCents: cs.closed_at ? cs.expected_cents : expected, varianceCents: cs.closed_at ? cs.counted_cents - cs.expected_cents : null };
   }
   const openSession = () => db.prepare('SELECT * FROM cash_sessions WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1').get();
+  if (h.expose) h.expose.cashSummary = cashSummary; // cash drop alerts (checkadds.js)
 
   staff.get('/cash', (req, res) => {
     const cur = openSession();
