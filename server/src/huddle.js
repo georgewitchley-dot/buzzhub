@@ -113,6 +113,7 @@ export function registerHuddle({ app, staff, io, h }) {
     const r = secRow(idParam(req));
     db.prepare('DELETE FROM floor_section_tables WHERE section_id = ?').run(r.id);
     db.prepare('DELETE FROM floor_sections WHERE id = ?').run(r.id);
+    h.syncSections?.();
     audit(req.user, 'section.delete', r.name, clientIp(req)); notifyStaff('tables');
     res.json({ ok: true });
   });
@@ -123,11 +124,13 @@ export function registerHuddle({ app, staff, io, h }) {
     let who = null;
     if (b.userId !== null) { who = db.prepare('SELECT id, name FROM users WHERE id = ? AND active = 1').get(b.userId); if (!who) throw err('Not found', 404); }
     const n = db.prepare('UPDATE tables SET server_id = ? WHERE id IN (SELECT table_id FROM floor_section_tables WHERE section_id = ?)').run(who ? who.id : null, id).changes;
+    h.syncSections?.(); // section history starts the stint now, not at the next minute's sync
     audit(req.user, 'section.assign', `${r.name}: ${who ? who.name : 'nobody'}`, clientIp(req)); notifyStaff('tables');
     res.json({ ok: true, tables: n });
   });
   staff.post('/huddle/sections/clear', mgr, (req, res) => {
     const n = db.prepare('UPDATE tables SET server_id = NULL WHERE id IN (SELECT table_id FROM floor_section_tables)').run().changes;
+    h.syncSections?.();
     audit(req.user, 'section.clear', `${n} tables`, clientIp(req)); notifyStaff('tables');
     res.json({ ok: true, tables: n });
   });

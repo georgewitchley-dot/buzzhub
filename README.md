@@ -71,6 +71,7 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Online reviews**: enter Google, Yelp and other reviews by hand, mark which you've answered, and see the rating by month and by site. Nothing is imported automatically.
 - **High chairs and access**: note high chairs, boosters, wheelchair access and other needs on bookings and waiting parties, and get a warning when you'd need more than you own at once.
 - **86 history**: everything that sold out, when, for how long and how often, with an estimate of the sales it cost.
+- **Section history**: who worked which floor section and when, with orders, sales, tips and sales per hour for each section, each server's share of the best section, and a one-tap suggested rotation for the people on the clock.
 
 ## Sidework, safety and the bar
 

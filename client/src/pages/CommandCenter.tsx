@@ -50,6 +50,7 @@ import { RestGaps, RestroomRounds, StaffSurvey, TipCredit } from './TeamCare';
 import { LocalEvents, RecurringBills, StorageMap, VoidsComps } from './Books';
 import { Handbook, Leavers, OpenShifts, Timesheets } from './TeamDesk';
 import { Cooling, EightySix, GuestNeeds, Reviews } from './FloorLog';
+import { SectionHistory } from './SectionHistory';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -83,6 +84,7 @@ const NAV = [
   { g: 'front', to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
   { g: 'front', to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
   { g: 'front', to: '/sections', icon: 'floor', label: 'Floor sections', when: (s) => s?.business_type === 'restaurant' },
+  { g: 'front', to: '/section-history', icon: 'chart', label: 'Section history', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
   { g: 'front', to: '/deliveries', icon: 'pin', label: 'Deliveries', when: (s) => s?.online_enabled === '1' && s?.online_delivery === '1' },
   { g: 'front', to: '/guest-needs', icon: 'staff', label: 'High chairs and access' },
   { g: 'front', to: '/rooms', icon: 'calendar', label: 'Private rooms', min: 'manager' },
@@ -429,6 +431,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="counter" element={<Counter />} />
                   <Route path="lineup" element={<Lineup />} />
                   <Route path="sections" element={<Sections />} />
+                  {can('manager') && <Route path="section-history" element={<SectionHistory />} />}
                   <Route path="supplier-prices" element={<Prices />} />
                   <Route path="menu-engineering" element={<MenuEngineeringPage />} />
                   <Route path="mileage" element={<Mileage />} />
