@@ -413,6 +413,12 @@ var settingsFields = []field{
 	{"cake_fee_cents", valid.Coerce().Int().Min(0).Max(10_000)},
 	{"bag_fee_cents", valid.Coerce().Int().Min(0).Max(1_000)},
 	{"cash_drop_limit_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
+	{"blind_count", valid.Enum("0", "1")},
+	{"tip_adjust_hours", valid.Coerce().Int().Min(0).Max(168)},
+	{"pay_advance_max_cents", valid.Coerce().Int().Min(0).Max(1_000_000)},
+	{"staff_referral_bonus_cents", valid.Coerce().Int().Min(0).Max(1_000_000)},
+	{"staff_referral_days", valid.Coerce().Int().Min(1).Max(365)},
+	{"line_clean_days", valid.Coerce().Int().Min(0).Max(90)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

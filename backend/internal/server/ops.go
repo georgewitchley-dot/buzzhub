@@ -434,11 +434,23 @@ func (a *App) registerOps(rt *router) {
 		if err != nil {
 			return err
 		}
+		// blind counts (Settings): staff close the drawer without seeing what it should hold; the result shows after they count
+		blind := c.S()["blind_count"] == "1" && c.U.Role != "manager" && c.U.Role != "owner"
 		var current any
 		if cur != nil {
-			if current, err = c.opsCashSummary(cur); err != nil {
+			sum, err := c.opsCashSummary(cur)
+			if err != nil {
 				return err
 			}
+			if blind {
+				hidden := M{}
+				for k, v := range sum {
+					hidden[k] = v
+				}
+				hidden["cashSalesCents"], hidden["expectedCents"], hidden["blind"] = nil, nil, true
+				sum = hidden
+			}
+			current = sum
 		}
 		rs := []M{}
 		for _, r := range recent {

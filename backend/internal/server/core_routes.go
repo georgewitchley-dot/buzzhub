@@ -1401,7 +1401,12 @@ func (a *App) registerCore(rt *router) {
 			return bad("Not enough cash tendered")
 		}
 		st := str(o["status"])
-		cooking := st == "sent" || st == "open" || st == "held"
+		// merchandise never goes to the kitchen, so a check with only merchandise closes when it is paid
+		merchOnly, err := c.N(`SELECT CASE WHEN EXISTS (SELECT 1 FROM order_items WHERE order_id = ?) AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = ? AND (item_id IS NULL OR item_id NOT IN (SELECT item_id FROM merch_variants))) THEN 1 ELSE 0 END m`, o["id"], o["id"])
+		if err != nil {
+			return err
+		}
+		cooking := (st == "sent" || st == "open" || st == "held") && merchOnly == 0
 		newSt, prepaid := "paid", 0
 		if cooking {
 			newSt, prepaid = st, 1
