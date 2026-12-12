@@ -21,7 +21,7 @@ def own(lab, sql):
     else: pg(sql)
 
 TS = re.compile(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')
-IDS = ('id', 'userId', 'orderId', 'dnsId')
+IDS = ('id', 'userId', 'orderId', 'watchId')
 LIVE = ('pushed', 'overdueMinutes', 'due')
 def strip(v):
     if isinstance(v, dict): return {k: strip(x) for k, x in v.items() if k not in IDS and k not in LIVE}
@@ -30,7 +30,7 @@ def strip(v):
     return v
 utc = lambda mins: (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=mins)).strftime('%Y-%m-%d %H:%M:%S')
 
-GETS = ['/api/staff/house-accounts', '/api/staff/dns', '/api/staff/dns/today', '/api/staff/dns/check?name=x', '/api/staff/checkbacks', '/api/staff/checkbacks/report',
+GETS = ['/api/staff/house-accounts', '/api/staff/watch/today', '/api/staff/checkbacks', '/api/staff/checkbacks/report',
         '/api/staff/checkbacks/report?from=2026-13-01', '/api/staff/checkbacks/report?from=2020-01-01', '/api/staff/booking-wishes', '/api/staff/house-accounts/99999999']
 for p in GETS: same_get(p, JN, JG)
 
@@ -94,26 +94,15 @@ for base, jar, sj, lab in [(N, JN, SN, 'node'), (G, JG, SG, 'go')]:
     r.append(C('POST', f'/house-accounts/{acme}/send', {'month': 'May'}))
     r.append(C('POST', f'/house-accounts/{acme}/send', {}))
 
-    # ---- do-not-seat
-    r.append(C('GET', '/dns', j=sj)[0])
-    r.append(C('POST', '/dns', {'name': 'Bad Guest', 'reason': ''}))
-    r.append(C('POST', '/dns', {'reason': 'Rude'}))
-    r.append(C('POST', '/dns', {'phone': '12-34', 'reason': 'Rude'}))
-    r.append(C('POST', '/dns', {'email': 'x', 'reason': 'Rude'}))
-    d1 = R('POST', '/dns', {'name': 'Vic Trouble', 'phone': '+1 (555) 222-3344', 'reason': 'Threatened staff'})[1]['id']
-    r.append(C('POST', '/dns', {'name': 'Walt Skip', 'email': 'Walt@Example.com', 'reason': 'Dine and dash twice'}))
-    r.append(C('POST', '/dns', {'name': 'Nope', 'reason': 'x'}, j=sj)[0])
-    for qs in ['?phone=555.222.3344', '?phone=2223344', '?name=vic%20trouble', '?name=VIC%20TROUBLE&phone=999', '?email=walt@example.COM', '?name=Vic', '?phone=3344', '']:
-        r.append(C('GET', '/dns/check' + qs, j=sj))
-    own(lab, f"INSERT INTO guests (kind, name, phone, party_size, status, token) VALUES ('table', 'Victor T', '555-222-3344', 3, 'waiting', 'dnstok1{lab}'), ('table', 'walt skip', NULL, 2, 'buzzed', 'dnstok2{lab}'), ('table', 'Vic Trouble', NULL, 2, 'seated', 'dnstok3{lab}')")
-    r.append(C('GET', '/dns/today', j=sj))
-    r.append(C('PUT', f'/dns/{d1}', {'active': False}))
-    r.append(C('PUT', f'/dns/{d1}', {'name': '', 'phone': ''}))
-    r.append(C('PUT', '/dns/99999999', {'active': True})[0])
-    r.append(C('GET', '/dns/today'))
-    r.append(C('GET', '/dns'))
-    r.append(C('DELETE', f'/dns/{d1}'))
-    r.append(C('DELETE', f'/dns/{d1}')[0])
+    # ---- today's waitlist and bookings against the guest watch list
+    r.append(C('GET', '/watch/today', j=sj))
+    w1 = R('POST', '/office/watch', {'name': 'Vic Trouble', 'phone': '+1 (555) 222-3344', 'level': 'ban', 'reason': 'Threatened staff'})[1]['id']
+    R('POST', '/office/watch', {'name': 'Walt Skip', 'email': 'Walt@Example.com', 'level': 'warn', 'reason': 'Dine and dash twice'})
+    R('POST', '/office/watch', {'name': 'Nora Note', 'level': 'note', 'reason': 'Likes the corner booth'})
+    own(lab, f"INSERT INTO guests (kind, name, phone, party_size, status, token) VALUES ('table', 'Victor T', '15552223344', 3, 'waiting', 'dnstok1{lab}'), ('table', 'walt skip', NULL, 2, 'buzzed', 'dnstok2{lab}'), ('table', 'Vic Trouble', NULL, 2, 'seated', 'dnstok3{lab}'), ('order', 'Nora Note', NULL, 1, 'waiting', 'dnstok4{lab}')")
+    r.append(C('GET', '/watch/today', j=sj))
+    R('DELETE', f'/office/watch/{w1}')
+    r.append(C('GET', '/watch/today'))
 
     # ---- check-backs
     own(lab, f'UPDATE tables SET server_id = {rae} WHERE id = {t[0]}')

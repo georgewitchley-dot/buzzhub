@@ -1,5 +1,5 @@
-// Round 35 (guest desk): house accounts (business tabs with a limit, payments and a monthly statement), a do-not-seat
-// list checked against the waitlist and bookings, check-back reminders after food is ready, and a "tell me if a time
+// Round 35 (guest desk): house accounts (business tabs with a limit, payments and a monthly statement), today's
+// waitlist and bookings checked against the guest watch list, check-back reminders after food is ready, and a "tell me if a time
 // opens" waitlist for full booking days.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, localDateOf, forEachLocation } from './db.js';
@@ -15,8 +15,6 @@ registerSchema((db) => {
     note TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, by_user INTEGER);
   CREATE TABLE IF NOT EXISTS account_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL, amount_cents INTEGER NOT NULL, method TEXT NOT NULL,
     reference TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, by_user INTEGER);
-  CREATE TABLE IF NOT EXISTS dns_guests (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
-    reason TEXT NOT NULL, decided_by INTEGER, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS checkbacks (order_id INTEGER PRIMARY KEY, user_id INTEGER, ready_at TEXT NOT NULL, due_at TEXT NOT NULL, pushed_at TEXT, done_at TEXT, done_by INTEGER);
   CREATE TABLE IF NOT EXISTS booking_wishes (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, day TEXT NOT NULL, from_time TEXT NOT NULL, to_time TEXT NOT NULL,
     party_size INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'active', slot TEXT, created_at TEXT NOT NULL, notified_at TEXT);
@@ -34,7 +32,6 @@ const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).
 const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const ms = (ts) => Date.parse(`${ts.replace(' ', 'T')}Z`);
 const sqlAt = (t) => new Date(t).toISOString().replace('T', ' ').slice(0, 19);
-const digits = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const money = (c) => `$${(c / 100).toFixed(2)}`;
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -160,66 +157,18 @@ export function registerGuestDesk({ app, staff, h }) {
     } catch (e) { next(e); }
   }
 
-  /* ================= do-not-seat list ================= */
-  const dnsView = (d, who) => ({ id: d.id, name: d.name, phone: d.phone, email: d.email, reason: d.reason, decidedBy: who.get(d.decided_by) || '', active: Boolean(d.active), createdAt: d.created_at, day: localDateOf(d.created_at) });
-  const dnsSchema = z.object({
-    name: z.string().trim().max(80).default(''), phone: z.string().trim().max(20).regex(/^[+\d\s()-]*$/, 'Phone looks wrong').default(''),
-    email: z.string().trim().toLowerCase().max(120).email('Email looks wrong').or(z.literal('')).default(''), reason: z.string().trim().min(1, 'Say why').max(300),
-  });
-  // A guest matches on phone (last 10 digits, at least 7), email, or exact name. A name-only match is flagged so the host double-checks.
-  const dnsMatch = ({ name = '', phone = '', email = '' }) => {
-    const p = digits(phone); const e = String(email).trim().toLowerCase(); const n = String(name).trim().toLowerCase();
-    const who = names(); const out = [];
-    for (const d of db.prepare('SELECT * FROM dns_guests WHERE active = 1 ORDER BY id').all()) {
-      let match = null;
-      if (p.length >= 7 && digits(d.phone).length >= 7 && digits(d.phone) === p) match = 'phone';
-      else if (e && d.email && d.email === e) match = 'email';
-      else if (n && d.name && d.name.toLowerCase() === n) match = 'name';
-      if (match) out.push({ ...dnsView(d, who), match });
-    }
-    return out;
-  };
-  h.dnsMatch = dnsMatch;
-  staff.get('/dns', mgr, (req, res) => {
-    const who = names();
-    res.json({ list: db.prepare('SELECT * FROM dns_guests ORDER BY active DESC, id DESC').all().map((d) => dnsView(d, who)) });
-  });
-  staff.post('/dns', mgr, (req, res) => {
-    const b = parse(dnsSchema, req.body);
-    if (!b.name && !b.phone && !b.email) throw err('Give a name, phone or email');
-    if (b.phone && digits(b.phone).length < 7) throw err('Phone looks wrong');
-    const id = Number(db.prepare('INSERT INTO dns_guests (name, phone, email, reason, decided_by, created_at) VALUES (?,?,?,?,?,?)').run(b.name, b.phone, b.email, b.reason, req.user.id, nowSql()).lastInsertRowid);
-    audit(req.user, 'dns.add', b.name || b.phone || b.email, clientIp(req)); notifyStaff('dns');
-    res.json(dnsView(db.prepare('SELECT * FROM dns_guests WHERE id = ?').get(id), names()));
-  });
-  staff.put('/dns/:id', mgr, (req, res) => {
-    const d = db.prepare('SELECT * FROM dns_guests WHERE id = ?').get(idParam(req)); if (!d) throw err('Not found', 404);
-    const b = parse(dnsSchema.partial().extend({ active: z.boolean().optional() }), req.body);
-    const n = { name: b.name ?? d.name, phone: b.phone ?? d.phone, email: b.email ?? d.email, reason: b.reason ?? d.reason, active: b.active === undefined ? d.active : (b.active ? 1 : 0) };
-    if (!n.name && !n.phone && !n.email) throw err('Give a name, phone or email');
-    if (n.phone && digits(n.phone).length < 7) throw err('Phone looks wrong');
-    db.prepare('UPDATE dns_guests SET name=?, phone=?, email=?, reason=?, active=? WHERE id=?').run(n.name, n.phone, n.email, n.reason, n.active, d.id);
-    audit(req.user, 'dns.update', `${n.name || n.phone || n.email}${n.active ? '' : ' (lifted)'}`, clientIp(req)); notifyStaff('dns');
-    res.json(dnsView(db.prepare('SELECT * FROM dns_guests WHERE id = ?').get(d.id), names()));
-  });
-  staff.delete('/dns/:id', mgr, (req, res) => {
-    const d = db.prepare('SELECT * FROM dns_guests WHERE id = ?').get(idParam(req)); if (!d) throw err('Not found', 404);
-    db.prepare('DELETE FROM dns_guests WHERE id = ?').run(d.id);
-    audit(req.user, 'dns.delete', d.name || d.phone || d.email, clientIp(req)); notifyStaff('dns');
-    res.json({ ok: true });
-  });
-  staff.get('/dns/check', (req, res) => {
-    const q = { name: String(req.query.name || '').slice(0, 80), phone: String(req.query.phone || '').slice(0, 20), email: String(req.query.email || '').slice(0, 120) };
-    res.json({ matches: dnsMatch(q) });
-  });
-  // Today's waitlist and bookings checked against the list, for the host stand.
-  staff.get('/dns/today', (req, res) => {
+  /* ================= watch list: today's bookings and waitlist ================= */
+  // The guest watch list (office.js) already warns while a host types a name into the waitlist form. This checks
+  // everyone already waiting and every booking for today against it, so a "do not serve" guest who booked online
+  // is caught before they arrive.
+  staff.get('/watch/today', (req, res) => {
     const today = localToday(); const out = [];
+    const check = (x) => (h.watchCheck ? h.watchCheck(x) : []);
     for (const g of db.prepare("SELECT id, name, phone, party_size, created_at FROM guests WHERE kind = 'table' AND status IN ('waiting','buzzed','acknowledged') ORDER BY id").all()) {
-      for (const m of dnsMatch({ name: g.name, phone: g.phone })) out.push({ kind: 'waitlist', id: g.id, name: g.name, partySize: g.party_size, when: g.created_at, dnsId: m.id, match: m.match, reason: m.reason });
+      for (const m of check({ name: g.name, phone: g.phone })) out.push({ kind: 'waitlist', id: g.id, name: g.name, partySize: g.party_size, when: g.created_at, watchId: m.id, level: m.level, reason: m.reason });
     }
     for (const bk of db.prepare("SELECT b.id, b.start_local, b.party_size, c.name, c.phone, c.email FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE substr(b.start_local,1,10) = ? AND b.status IN ('booked','checked_in') ORDER BY b.start_local, b.id").all(today)) {
-      for (const m of dnsMatch({ name: bk.name, phone: bk.phone, email: bk.email })) out.push({ kind: 'booking', id: bk.id, name: bk.name, partySize: bk.party_size, when: bk.start_local, dnsId: m.id, match: m.match, reason: m.reason });
+      for (const m of check({ name: bk.name, phone: bk.phone, email: bk.email })) out.push({ kind: 'booking', id: bk.id, name: bk.name, partySize: bk.party_size, when: bk.start_local, watchId: m.id, level: m.level, reason: m.reason });
     }
     res.json({ day: today, list: out });
   });
