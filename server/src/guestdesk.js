@@ -307,11 +307,11 @@ export function registerGuestDesk({ app, staff, h }) {
   const prevCancel = h.onBookingCancel;
   h.onBookingCancel = async (...a) => { const r = prevCancel ? await prevCancel(...a) : null; setTimeout(() => { h.wishSweep().catch(() => {}); }, 0); return r; };
   const requireCustomer = h.requireCustomer;
-  app.get('/api/c/booking-wishes', requireCustomer, (req, res) => {
+  app.get('/api/c/bookings/wishes', requireCustomer, (req, res) => {
     const today = localToday();
     res.json({ list: db.prepare("SELECT * FROM booking_wishes WHERE customer_id = ? AND day >= ? AND status IN ('active','notified') ORDER BY day, from_time, id").all(req.customer.id, today).map((w) => wishView(w)) });
   });
-  app.post('/api/c/booking-wishes', requireCustomer, (req, res, next) => {
+  app.post('/api/c/bookings/wishes', requireCustomer, (req, res, next) => {
     try {
       const s = getSettings();
       if (s.booking_enabled !== '1') throw err('Online booking is turned off.', 403);
@@ -330,7 +330,7 @@ export function registerGuestDesk({ app, staff, h }) {
       res.json(wishView(db.prepare('SELECT * FROM booking_wishes WHERE id = ?').get(id)));
     } catch (e) { next(e); }
   });
-  app.delete('/api/c/booking-wishes/:id', requireCustomer, (req, res, next) => {
+  app.delete('/api/c/bookings/wishes/:id', requireCustomer, (req, res, next) => {
     try {
       const w = db.prepare('SELECT * FROM booking_wishes WHERE id = ? AND customer_id = ?').get(Number(req.params.id) || 0, req.customer.id); if (!w) throw err('Not found', 404);
       db.prepare("UPDATE booking_wishes SET status = 'cancelled' WHERE id = ?").run(w.id); notifyStaff('bookings');
