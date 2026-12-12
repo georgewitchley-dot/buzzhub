@@ -753,7 +753,7 @@ func (a *App) registerOps(rt *router) {
 		c.Notify("shifts")
 		return c.OK()
 	})
-	opsWageSchema := valid.Object(map[string]valid.Schema{"hourlyCents": valid.Int().Min(0).Max(100_000)})
+	opsWageSchema := valid.Ordered("hourlyCents", valid.Int().Min(0).Max(100_000), "reason", valid.String().Trim().Max(120).Optional())
 	rt.staff("PUT /users/{id}/wage", "owner", func(c *C) error {
 		b, err := c.Body(opsWageSchema)
 		if err != nil {
@@ -763,8 +763,18 @@ func (a *App) registerOps(rt *router) {
 		if err != nil {
 			return err
 		}
+		before, err := c.One(`SELECT hourly_cents FROM users WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
 		if _, err := c.Run(`UPDATE users SET hourly_cents=? WHERE id=?`, b["hourlyCents"], id); err != nil {
 			return err
+		}
+		// wageHooks: the pay rate history (shiftrules)
+		if before != nil {
+			if err := c.shiftrulesWageHook(id, i64(before["hourly_cents"]), i64(b["hourlyCents"]), str(b["reason"])); err != nil {
+				return err
+			}
 		}
 		if err := c.Audit("user.wage", "#"+c.Param("id")); err != nil {
 			return err

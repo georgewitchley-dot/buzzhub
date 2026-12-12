@@ -24,7 +24,7 @@ def own(lab, sql):
     else: pg(sql)
 
 TS = re.compile(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')
-IDS = ('id', 'customerId', 'bookingId', 'code', 'poId', 'supplierId')
+IDS = ('id', 'customerId', 'bookingId', 'code', 'poId', 'supplierId', 'email')
 def strip(v):
     if isinstance(v, dict): return {k: strip(x) for k, x in v.items() if k not in IDS}
     if isinstance(v, list): return [strip(x) for x in v]

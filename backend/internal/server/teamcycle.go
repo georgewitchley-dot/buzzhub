@@ -302,6 +302,10 @@ func (a *App) registerTeamCycle(rt *router) {
 		if err := c.crewpathHireHook(ap, uid); err != nil {
 			return err
 		}
+		// pay rate history (shiftrules)
+		if err := c.shiftrulesHireHook(uid); err != nil {
+			return err
+		}
 		if err := c.Audit("user.add", fmt.Sprintf("%s (%s) hired from applicants", str(ap["name"]), role)); err != nil {
 			return err
 		}
