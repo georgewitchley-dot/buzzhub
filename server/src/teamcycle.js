@@ -1,5 +1,5 @@
-// Round 38 (teamcycle): the hiring pipeline (applicants to staff accounts), offboarding checklists, mystery shopper
-// scorecards, and staff shout-outs.
+// Round 38 (teamcycle): the hiring pipeline (applicants to staff accounts), mystery shopper scorecards, and staff
+// shout-outs. Offboarding lives in the existing Leaving checklist (teamdesk.js); hiring reads its rehire answer.
 import { z } from 'zod';
 import { db, audit, registerSchema, localToday } from './db.js';
 import { pushToUsers } from './notify.js';
@@ -13,8 +13,6 @@ registerSchema((db) => {
     at TEXT NOT NULL, updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS applicant_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, applicant_id INTEGER NOT NULL, body TEXT NOT NULL, user_id INTEGER, at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_applicant_notes ON applicant_notes(applicant_id, id);
-  CREATE TABLE IF NOT EXISTS offboards (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, last_day TEXT NOT NULL, reason TEXT NOT NULL, rehire TEXT NOT NULL DEFAULT 'maybe',
-    notes TEXT NOT NULL DEFAULT '', final_pay_done INTEGER NOT NULL DEFAULT 0, done_at TEXT, created_by INTEGER, at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS shop_visits (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, shopper TEXT NOT NULL DEFAULT '', daypart TEXT NOT NULL, server_id INTEGER, section TEXT NOT NULL DEFAULT '',
     scores TEXT NOT NULL, pct REAL NOT NULL, notes TEXT NOT NULL DEFAULT '', created_by INTEGER, at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS shoutouts (id INTEGER PRIMARY KEY AUTOINCREMENT, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, tag TEXT NOT NULL, body TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL);
@@ -34,8 +32,6 @@ const LOCAL_TS = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
 export const STAGES = ['new', 'interview', 'trial', 'offer', 'hired', 'rejected', 'withdrawn'];
 const SOURCES = ['walk_in', 'referral', 'online', 'job_board', 'other'];
-const REASONS = ['quit', 'let_go', 'seasonal', 'other'];
-const REHIRE = ['yes', 'no', 'maybe'];
 export const SHOP_CATS = ['greeting', 'wait', 'server', 'food', 'accuracy', 'clean', 'upsell', 'goodbye'];
 const DAYPARTS = ['breakfast', 'lunch', 'dinner', 'late', 'other'];
 const TAGS = ['teamwork', 'guests', 'hustle', 'clean', 'other'];
@@ -46,7 +42,7 @@ export function registerTeamCycle({ staff, io, h }) {
   const isMgr = (u) => u.role === 'manager' || u.role === 'owner';
 
   /* ================= hiring pipeline ================= */
-  const pastStaff = (name) => db.prepare(`SELECT o.rehire, o.last_day FROM offboards o JOIN users u ON u.id = o.user_id WHERE LOWER(u.name) = LOWER(?) ORDER BY o.id DESC LIMIT 1`).get(name) || null;
+  const pastStaff = (name) => db.prepare(`SELECT l.rehire, l.last_day FROM leavers l JOIN users u ON u.id = l.user_id WHERE LOWER(u.name) = LOWER(?) ORDER BY l.id DESC LIMIT 1`).get(name) || null;
   const appView = (a) => ({ ...a, referred_by_name: a.referred_by ? db.prepare('SELECT name FROM users WHERE id = ?').get(a.referred_by)?.name || null : null, pastStaff: pastStaff(a.name),
     notes: db.prepare('SELECT n.id, n.body, n.at, u.name FROM applicant_notes n LEFT JOIN users u ON u.id = n.user_id WHERE n.applicant_id = ? ORDER BY n.id').all(a.id) });
   staff.get('/applicants', mgr, (req, res) => {
@@ -120,69 +116,6 @@ export function registerTeamCycle({ staff, io, h }) {
     if (a.stage === 'hired') throw err('They were hired. Keep the record.', 409);
     db.transaction(() => { db.prepare('DELETE FROM applicant_notes WHERE applicant_id = ?').run(a.id); db.prepare('DELETE FROM applicants WHERE id = ?').run(a.id); })();
     audit(req.user, 'applicant.delete', a.name, clientIp(req)); notifyStaff('hiring'); res.json({ ok: true });
-  });
-
-  /* ================= offboarding ================= */
-  const offView = (o) => {
-    const u = db.prepare('SELECT id, name, role, active FROM users WHERE id = ?').get(o.user_id) || { name: '?', role: 'staff', active: 0 };
-    const gear = db.prepare('SELECT l.id, g.name, g.kind, l.out_at FROM gear_loans l JOIN gear g ON g.id = l.gear_id WHERE l.user_id = ? AND l.back_at IS NULL ORDER BY l.id').all(o.user_id);
-    const shifts = db.prepare('SELECT id, start_local, end_local FROM schedule WHERE user_id = ? AND SUBSTR(start_local,1,10) > ? ORDER BY start_local, id').all(o.user_id, o.last_day);
-    const clockedIn = Boolean(db.prepare('SELECT 1 FROM shifts WHERE user_id = ? AND clock_out IS NULL').get(o.user_id));
-    const steps = { gearBack: gear.length === 0, shiftsCleared: shifts.length === 0, loginOff: !u.active, finalPay: Boolean(o.final_pay_done), exitNotes: Boolean(o.notes) };
-    return { id: o.id, userId: o.user_id, name: u.name, role: u.role, lastDay: o.last_day, reason: o.reason, rehire: o.rehire, notes: o.notes, finalPayDone: Boolean(o.final_pay_done), doneAt: o.done_at, at: o.at,
-      gear, shifts, clockedIn, steps, ready: steps.gearBack && steps.loginOff && steps.finalPay };
-  };
-  const getOff = (req) => { const o = db.prepare('SELECT * FROM offboards WHERE id = ?').get(idParam(req)); if (!o) throw err('Not found', 404); return o; };
-  const canTouch = (req, uid) => {
-    const u = db.prepare('SELECT id, role FROM users WHERE id = ?').get(uid); if (!u) throw err('Pick a person');
-    if (u.id === req.user.id) throw err('You cannot offboard yourself', 403);
-    if (u.role === 'owner') throw err('Owners cannot be offboarded here', 403);
-    if (u.role === 'manager' && req.user.role !== 'owner') throw err('Only the owner can offboard a manager', 403);
-    return u;
-  };
-  staff.get('/offboards', mgr, (req, res) => {
-    const list = db.prepare('SELECT * FROM offboards WHERE done_at IS NULL OR done_at >= ? ORDER BY done_at IS NOT NULL, last_day, id').all(dayBounds(addDays(localToday(), -90)).start);
-    res.json(list.map(offView));
-  });
-  const offSchema = z.object({ userId: z.number().int(), lastDay: dayField('Pick their last day'), reason: z.enum(REASONS), rehire: z.enum(REHIRE).default('maybe'), notes: z.string().trim().max(1000).default('') });
-  staff.post('/offboards', mgr, (req, res) => {
-    const b = parse(offSchema, req.body); canTouch(req, b.userId);
-    if (db.prepare('SELECT 1 FROM offboards WHERE user_id = ? AND done_at IS NULL').get(b.userId)) throw err('They are already being offboarded', 409);
-    const id = db.prepare('INSERT INTO offboards (user_id, last_day, reason, rehire, notes, created_by, at) VALUES (?,?,?,?,?,?,?)').run(b.userId, b.lastDay, b.reason, b.rehire, b.notes, req.user.id, nowSql()).lastInsertRowid;
-    audit(req.user, 'offboard.start', `user ${b.userId} last day ${b.lastDay} (${b.reason})`, clientIp(req)); notifyStaff('hiring'); res.json({ id });
-  });
-  staff.put('/offboards/:id', mgr, (req, res) => {
-    const o = getOff(req); canTouch(req, o.user_id); if (o.done_at) throw err('Already finished', 409);
-    const b = parse(z.object({ lastDay: dayField('Pick their last day').optional(), reason: z.enum(REASONS).optional(), rehire: z.enum(REHIRE).optional(), notes: z.string().trim().max(1000).optional(),
-      finalPayDone: z.boolean().optional() }), req.body);
-    db.prepare('UPDATE offboards SET last_day = ?, reason = ?, rehire = ?, notes = ?, final_pay_done = ? WHERE id = ?').run(b.lastDay ?? o.last_day, b.reason ?? o.reason, b.rehire ?? o.rehire, b.notes ?? o.notes,
-      b.finalPayDone === undefined ? o.final_pay_done : b.finalPayDone ? 1 : 0, o.id);
-    notifyStaff('hiring'); res.json({ ok: true });
-  });
-  staff.post('/offboards/:id/remove-shifts', mgr, (req, res) => {
-    const o = getOff(req); canTouch(req, o.user_id); if (o.done_at) throw err('Already finished', 409);
-    const r = db.prepare('DELETE FROM schedule WHERE user_id = ? AND SUBSTR(start_local,1,10) > ?').run(o.user_id, o.last_day);
-    audit(req.user, 'offboard.shifts', `user ${o.user_id}: ${r.changes} shifts after ${o.last_day}`, clientIp(req)); notifyStaff('shifts'); notifyStaff('hiring'); res.json({ removed: r.changes });
-  });
-  staff.post('/offboards/:id/login-off', mgr, (req, res) => {
-    const o = getOff(req); canTouch(req, o.user_id); if (o.done_at) throw err('Already finished', 409);
-    if (db.prepare('SELECT 1 FROM shifts WHERE user_id = ? AND clock_out IS NULL').get(o.user_id)) throw err('They are still clocked in', 409);
-    db.prepare('UPDATE users SET active = 0, session_version = session_version + 1 WHERE id = ?').run(o.user_id);
-    io?.to(`user:${o.user_id}`).emit('force-lock');
-    audit(req.user, 'user.update', `user ${o.user_id} (disabled at offboarding)`, clientIp(req)); notifyStaff('hiring'); res.json({ ok: true });
-  });
-  staff.post('/offboards/:id/complete', mgr, (req, res) => {
-    const o = getOff(req); canTouch(req, o.user_id); if (o.done_at) throw err('Already finished', 409);
-    const v = offView(o);
-    if (!v.steps.gearBack) throw err(`Get back first: ${v.gear.map((g) => g.name).join(', ')}`, 409);
-    if (!v.steps.loginOff) throw err('Turn off their login first', 409);
-    if (!v.steps.finalPay) throw err('Mark the final pay done first', 409);
-    db.prepare('UPDATE offboards SET done_at = ? WHERE id = ?').run(nowSql(), o.id);
-    audit(req.user, 'offboard.done', `${v.name} (rehire: ${o.rehire})`, clientIp(req)); notifyStaff('hiring'); res.json({ ok: true });
-  });
-  staff.delete('/offboards/:id', mgr, (req, res) => {
-    const o = getOff(req); if (o.done_at) throw err('Already finished. Keep the record.', 409);
-    db.prepare('DELETE FROM offboards WHERE id = ?').run(o.id); audit(req.user, 'offboard.cancel', `user ${o.user_id}`, clientIp(req)); notifyStaff('hiring'); res.json({ ok: true });
   });
 
   /* ================= mystery shopper scorecards ================= */

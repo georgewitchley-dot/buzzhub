@@ -1,5 +1,5 @@
-"""teamcycle.js vs teamcycle.go (round 38): the hiring pipeline, offboarding checklists, mystery shopper scorecards
-and staff shout-outs."""
+"""teamcycle.js vs teamcycle.go (round 38): the hiring pipeline (with the Leaving checklist's rehire answer), mystery shopper
+scorecards and staff shout-outs."""
 import re, datetime
 from contractlib import *
 from tablekit import *
@@ -31,7 +31,7 @@ def strip(v):
     if isinstance(v, str) and TS.match(v): return 'TS'
     return v
 
-GETS = ['/api/staff/applicants', '/api/staff/offboards', '/api/staff/mystery-shops', '/api/staff/mystery-shops?days=5', '/api/staff/shoutouts', '/api/staff/shoutouts?days=400']
+GETS = ['/api/staff/applicants', '/api/staff/mystery-shops', '/api/staff/mystery-shops?days=5', '/api/staff/shoutouts', '/api/staff/shoutouts?days=400']
 for p in GETS: same_get(p, JN, JG)
 
 res = {}
@@ -79,43 +79,11 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(S('GET', '/applicants', j=nj)[0])
     r.append(S('GET', '/applicants'))
 
-    # ---- offboarding
-    r.append(S('POST', '/offboards', {'userId': pip, 'lastDay': D(3), 'reason': 'quit'}, j=nj)[0])
-    r.append(S('POST', '/offboards', {'userId': owner, 'lastDay': D(3), 'reason': 'quit'}))
-    r.append(S('POST', '/offboards', {'userId': ola, 'lastDay': D(3), 'reason': 'quit'}, j=oj))
-    r.append(S('POST', '/offboards', {'userId': quin, 'lastDay': D(3), 'reason': 'quit'}, j=oj))
-    r.append(S('POST', '/offboards', {'userId': pip, 'lastDay': 'soon', 'reason': 'quit'}))
-    r.append(S('POST', '/offboards', {'userId': pip, 'lastDay': D(3), 'reason': 'bored'}))
-    r.append(S('POST', '/offboards', {'userId': 99999999, 'lastDay': D(3), 'reason': 'quit'}))
-    ob = C('POST', '/offboards', {'userId': pip, 'lastDay': D(3), 'reason': 'quit', 'rehire': 'yes'}, oj)[1]['id']
-    r.append(S('POST', '/offboards', {'userId': pip, 'lastDay': D(4), 'reason': 'quit'}))
-    own(lab, "INSERT INTO gear (id, name, kind) VALUES (938301, 'Back door key', 'key')")
-    own(lab, f"INSERT INTO gear_loans (gear_id, user_id) VALUES (938301, {pip})")
-    own(lab, f"INSERT INTO schedule (user_id, start_local, end_local) VALUES ({pip}, '{D(2)} 10:00', '{D(2)} 16:00'), ({pip}, '{D(5)} 10:00', '{D(5)} 16:00'), ({pip}, '{D(9)} 17:00', '{D(9)} 23:00')")
-    own(lab, f"INSERT INTO shifts (user_id, clock_in) VALUES ({pip}, '{D(0)} 00:00:01')")
-    r.append(S('GET', '/offboards'))
-    r.append(S('POST', f'/offboards/{ob}/complete'))
-    r.append(S('POST', f'/offboards/{ob}/login-off'))
-    own(lab, f"UPDATE shifts SET clock_out = clock_in WHERE user_id = {pip}")
-    r.append(S('POST', f'/offboards/{ob}/remove-shifts'))
-    r.append(q(lab, f'SELECT COUNT(*) FROM schedule WHERE user_id = {pip}'))
-    r.append(S('POST', f'/offboards/{ob}/complete'))
-    own(lab, f"UPDATE gear_loans SET back_at = out_at WHERE user_id = {pip}")
-    r.append(S('POST', f'/offboards/{ob}/complete'))
-    r.append(S('POST', f'/offboards/{ob}/login-off'))
-    r.append(C('GET', '/me/schedule', j=pj)[0])
-    r.append(q(lab, f'SELECT active FROM users WHERE id = {pip}') in (0, False, 'f'))
-    r.append(S('POST', f'/offboards/{ob}/complete'))
-    r.append(S('PUT', f'/offboards/{ob}', {'reason': 'nope'}))
-    r.append(S('PUT', f'/offboards/{ob}', {'finalPayDone': True, 'rehire': 'no', 'notes': 'Moving out of state'}))
-    r.append(S('POST', f'/offboards/{ob}/complete'))
-    r.append(S('POST', f'/offboards/{ob}/complete'))
-    r.append(S('DELETE', f'/offboards/{ob}'))
-    r.append(S('GET', '/offboards'))
+    # ---- hiring sees the Leaving checklist's rehire answer for someone who worked here before
+    lv = C('POST', '/leavers', {'userId': pip, 'lastDay': D(3), 'reason': 'quit', 'rehire': 'yes'})[1]['id']
+    C('PUT', f'/leavers/{lv}', {'lastDay': D(3), 'reason': 'quit', 'rehire': 'no'})
     a4 = C('POST', '/applicants', {'name': 'pip teamcycle', 'position': 'Server'})[1]['id']
     r.append(strip(C('GET', f'/applicants/{a4}')[1]['pastStaff']))
-    ob2 = C('POST', '/offboards', {'userId': ned, 'lastDay': D(10), 'reason': 'seasonal'})[1]['id']
-    r.append(S('DELETE', f'/offboards/{ob2}'))
 
     # ---- mystery shopper
     full = {'greeting': 5, 'wait': 4, 'server': 5, 'food': 4, 'accuracy': 5, 'clean': 3, 'upsell': 2, 'goodbye': 5}
