@@ -404,6 +404,8 @@ var settingsFields = []field{
 	{"pto_cap_hours", valid.Coerce().Int().Min(0).Max(1000)},
 	{"pto_start", valid.String().RegexMsg(`^(\d{4}-\d{2}-\d{2})?$`, "Use a date like 2026-01-01")},
 	{"checkback_minutes", valid.Coerce().Int().Min(0).Max(30)},
+	{"comp_limit_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
+	{"driver_float_cents", valid.Coerce().Int().Min(0).Max(100000)},
 }
 
 var settingsSchema = func() *valid.ObjectS {
@@ -457,6 +459,9 @@ func (a *App) putSettings(c *C) error {
 	before := map[string]string{}
 	for k, v := range c.S() {
 		before[k] = v
+	}
+	if v, ok := kv["comp_limit_cents"]; ok && v != before["comp_limit_cents"] && c.U.Role != "owner" {
+		return forbidden("Only the owner can change the comp allowance")
 	}
 	if err := c.Tx.SetSettings(c.Ctx, kv); err != nil {
 		return err

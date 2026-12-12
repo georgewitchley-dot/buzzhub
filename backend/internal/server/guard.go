@@ -379,7 +379,8 @@ func (c *C) authGate(u store.Row, secondFactor string) (bool, error) {
 
 /* ---------- manager approval for risky actions ---------- */
 
-var approvalActions = map[string]string{"void": "Void an order", "discount": "Give a big discount", "refund": "Refund an order", "cash_close": "Close the cash drawer", "nosale": "Open the cash drawer without a sale"}
+var approvalActions = map[string]string{"void": "Void an order", "discount": "Give a big discount", "refund": "Refund an order", "cash_close": "Close the cash drawer", "nosale": "Open the cash drawer without a sale",
+	"comp_over": "Comp past the monthly allowance"}
 
 // hasApproval returns the approver for this action from the X-Approval header, or nil.
 func (c *C) hasApproval(action string) (*auth.User, error) {
@@ -672,7 +673,7 @@ func (a *App) registerGuard(rt *router) {
 		if wait := a.lockout.Blocked(ip); wait > 0 {
 			return fail(429, fmt.Sprintf("Locked for %ds", wait))
 		}
-		b, err := c.Body(valid.Object(map[string]valid.Schema{"pin": valid.String().Regex(`^\d{4,8}$`), "action": valid.Enum("void", "discount", "refund", "cash_close", "nosale"), "ref": valid.String().Max(40).Optional()}))
+		b, err := c.Body(valid.Object(map[string]valid.Schema{"pin": valid.String().Regex(`^\d{4,8}$`), "action": valid.Enum("void", "discount", "refund", "cash_close", "nosale", "comp_over"), "ref": valid.String().Max(40).Optional()}))
 		if err != nil {
 			return err
 		}
@@ -691,6 +692,9 @@ func (a *App) registerGuard(rt *router) {
 		}
 		if auth.RoleRank[approver.Role] < auth.RoleRank["manager"] {
 			return forbidden(approver.Name + " can't approve this. A manager or owner has to.")
+		}
+		if action == "comp_over" && approver.Role != "owner" {
+			return forbidden(approver.Name + " can't approve this. The owner has to.")
 		}
 		a.lockout.Clear(ip)
 		tok := a.signJWT(jwt.MapClaims{"typ": "approval", "loc": c.Slug(), "act": action, "by": approver.ID, "for": c.U.ID, "ref": orNil(b["ref"])}, 2*time.Minute)

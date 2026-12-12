@@ -53,6 +53,8 @@ import { Cooling, EightySix, GuestNeeds, Reviews } from './FloorLog';
 import { SectionHistory } from './SectionHistory';
 import { FoodCost, PriceSim, PurchaseBudget, PaidOuts, TimeOffBank, Recalls } from './Ledger';
 import { HouseAccounts, CheckBacks, BookingWishes } from './GuestDesk';
+import { PestLog, DriverCash, CompLimits, Blackouts, PremiumPay } from './Backroom';
+import { SpendPerGuest, AppPrices, PrixFixe, ThemeNights } from './MenuPlus';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -99,6 +101,8 @@ const NAV = [
   { g: 'sell', to: '/pad', icon: 'register', label: 'Server station', when: (s) => s?.business_type === 'restaurant' },
   { g: 'sell', to: '/cash', icon: 'cash', label: 'Cash drawer' },
   { g: 'sell', to: '/house-accounts', icon: 'cash', label: 'House accounts' },
+  { g: 'sell', to: '/set-menus', icon: 'menu', label: 'Set menus', when: (s) => s?.business_type !== 'service' },
+  { g: 'sell', to: '/driver-cash', icon: 'cash', label: 'Driver cash check-out', min: 'manager', when: (s) => s?.online_delivery === '1' },
   { g: 'sell', to: '/paid-outs', icon: 'cash', label: 'Paid-outs', min: 'manager' },
   { g: 'sell', to: '/safe', icon: 'lock', label: 'Safe', min: 'manager', when: (s) => s?.safe_log_enabled === '1' },
   { g: 'sell', to: '/giftcards', icon: 'gift', label: 'Gift cards', min: 'manager' },
@@ -108,6 +112,7 @@ const NAV = [
   { g: 'kitchen', to: '/allergens-chart', icon: 'list', label: 'Allergen chart' },
   { g: 'kitchen', to: '/waste', icon: 'box', label: 'Waste' },
   { g: 'kitchen', to: '/recalls', icon: 'shield', label: 'Product recalls', min: 'manager' },
+  { g: 'kitchen', to: '/pest-log', icon: 'shield', label: 'Pest control log' },
   { g: 'kitchen', to: '/use-first', icon: 'box', label: 'Use first' },
   { g: 'kitchen', to: '/labels', icon: 'print', label: 'Labels' },
   { g: 'kitchen', to: '/prep', icon: 'flame', label: 'Prep list', when: (s) => s?.business_type !== 'service' },
@@ -133,6 +138,7 @@ const NAV = [
   { g: 'stock', to: '/menu-engineering', icon: 'chart', label: 'Menu engineering', min: 'manager' },
   { g: 'stock', to: '/food-cost', icon: 'chart', label: 'Food cost: recipes vs counts', min: 'manager' },
   { g: 'stock', to: '/price-sim', icon: 'chart', label: 'Price simulator', min: 'manager' },
+  { g: 'stock', to: '/app-prices', icon: 'chart', label: 'Delivery app prices', min: 'manager' },
   { g: 'stock', to: '/purchase-budget', icon: 'chart', label: 'Purchase budget', min: 'owner' },
   { g: 'stock', to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
   { g: 'team', to: '/training', icon: 'star', label: 'Training' },
@@ -147,6 +153,8 @@ const NAV = [
   { g: 'team', to: '/sidework', icon: 'check', label: 'Sidework' },
   { g: 'team', to: '/timesheets', icon: 'check', label: 'Timesheet sign-off', min: 'manager' },
   { g: 'team', to: '/time-off-bank', icon: 'clock', label: 'Paid time off', min: 'manager' },
+  { g: 'team', to: '/blackouts', icon: 'calendar', label: 'Time-off blackouts', min: 'manager' },
+  { g: 'team', to: '/holiday-pay', icon: 'cash', label: 'Holiday pay', min: 'owner' },
   { g: 'team', to: '/leavers', icon: 'staff', label: 'Leaving checklist', min: 'manager' },
   { g: 'team', to: '/break-compliance', icon: 'clock', label: 'Break compliance', min: 'manager' },
   { g: 'team', to: '/rest-gaps', icon: 'clock', label: 'Rest between shifts', min: 'manager' },
@@ -168,10 +176,13 @@ const NAV = [
   { g: 'guests', to: '/memberships', icon: 'star', label: 'Memberships', min: 'manager' },
   { g: 'guests', to: '/catering', icon: 'calendar', label: 'Catering', min: 'manager' },
   { g: 'guests', to: '/local-events', icon: 'calendar', label: 'Local events', min: 'manager' },
+  { g: 'guests', to: '/theme-nights', icon: 'star', label: 'Theme nights' },
   { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
   { g: 'money', to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
   { g: 'money', to: '/deposits', icon: 'cash', label: 'Bank deposits', min: 'owner' },
   { g: 'money', to: '/delivery-apps', icon: 'pin', label: 'Delivery app payouts', min: 'manager' },
+  { g: 'money', to: '/spend-per-guest', icon: 'chart', label: 'Spend per guest', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
+  { g: 'money', to: '/comp-limits', icon: 'shield', label: 'Comp allowance', min: 'manager' },
   { g: 'money', to: '/report', icon: 'chart', label: 'Weekly report', min: 'owner' },
   { g: 'money', to: '/table-turns', icon: 'floor', label: 'Table turns', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'money', to: '/voids-comps', icon: 'chart', label: 'Voids and comps', min: 'manager' },
@@ -452,6 +463,15 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('owner') && <Route path="purchase-budget" element={<PurchaseBudget />} />}
                   {can('manager') && <Route path="recalls" element={<Recalls />} />}
                   {can('manager') && <Route path="time-off-bank" element={<TimeOffBank />} />}
+                  <Route path="pest-log" element={<PestLog />} />
+                  {can('manager') && <Route path="driver-cash" element={<DriverCash />} />}
+                  {can('manager') && <Route path="comp-limits" element={<CompLimits />} />}
+                  {can('manager') && <Route path="blackouts" element={<Blackouts />} />}
+                  {can('owner') && <Route path="holiday-pay" element={<PremiumPay />} />}
+                  {can('manager') && <Route path="spend-per-guest" element={<SpendPerGuest />} />}
+                  {can('manager') && <Route path="app-prices" element={<AppPrices />} />}
+                  <Route path="set-menus" element={<PrixFixe />} />
+                  <Route path="theme-nights" element={<ThemeNights />} />
                   <Route path="supplier-prices" element={<Prices />} />
                   <Route path="menu-engineering" element={<MenuEngineeringPage />} />
                   <Route path="mileage" element={<Mileage />} />

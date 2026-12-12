@@ -194,7 +194,7 @@ export function registerBackroom({ staff, h }) {
   /* ================= time-off blackout dates ================= */
   const blackSchema = z.object({ start: dayField('Pick a valid first day'), end: dayField('Pick a valid last day'), reason: z.string().trim().min(1, 'Give a reason staff will see').max(120),
     mode: z.enum(['block', 'flag']).default('block') }).refine((b) => b.end >= b.start, { message: 'The last day is before the first day', path: ['end'] })
-    .refine((b) => b.end <= addDays(b.start, 60), { message: 'A blackout can be at most 61 days long', path: ['end'] });
+    .refine((b) => !validDay(b.start) || !validDay(b.end) || b.end <= addDays(b.start, 60), { message: 'A blackout can be at most 61 days long', path: ['end'] });
   h.upcomingBlackouts = () => db.prepare('SELECT id, start_date, end_date, reason, mode FROM timeoff_blackouts WHERE end_date >= ? ORDER BY start_date, id LIMIT 20').all(localToday());
   /** Blackouts overlapping a time-off request, worst first. people.js asks this before saving a request. */
   h.blackoutFor = (start, end) => db.prepare("SELECT * FROM timeoff_blackouts WHERE start_date <= ? AND end_date >= ? ORDER BY CASE mode WHEN 'block' THEN 0 ELSE 1 END, start_date, id").all(end, start);

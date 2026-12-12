@@ -5,6 +5,7 @@ import SplitText from '../bits/SplitText';
 import ShinyText from '../bits/ShinyText';
 import { api, setLoc, money } from '../lib';
 import { LockPto } from './Ledger';
+import { BlackoutNote } from './Backroom';
 import { Puck } from '../ui';
 import { LockSidework } from './Sidework';
 import { LockSurvey } from './TeamCare';
@@ -202,6 +203,7 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
           {!x.timeOff?.length && panel !== 'off' && <p className="muted">Nothing booked.</p>}
           {panel === 'off' && (
             <div className="stack" style={{ gap: 8, marginTop: 6 }}>
+              <BlackoutNote list={x.blackouts} />
               <div className="row" style={{ gap: 8 }}>
                 <label className="field grow"><span>From</span><input className="input" type="date" value={off.start} onChange={(e) => setOff({ ...off, start: e.target.value, end: off.end && off.end >= e.target.value ? off.end : e.target.value })} /></label>
                 <label className="field grow"><span>To</span><input className="input" type="date" value={off.end} min={off.start} onChange={(e) => setOff({ ...off, end: e.target.value })} /></label>

@@ -3,6 +3,7 @@ import { api, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { MyTimeCard } from './Clock';
+import { MyBlackouts } from './Backroom';
 
 const nice = (sl) => { const [d, t] = sl.split(' '); return `${new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
 const tm = (t) => new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -61,6 +62,7 @@ export function MyShifts() {
       )}
       {off && (
         <Modal title="Ask for time off" onClose={() => setOff(null)} width={420}>
+          <MyBlackouts />
           <div className="row"><label className="field grow"><span>First day</span><input className="input" type="date" value={off.start} onChange={(e) => setOff({ ...off, start: e.target.value, end: off.end || e.target.value })} /></label><label className="field grow"><span>Last day</span><input className="input" type="date" value={off.end} onChange={(e) => setOff({ ...off, end: e.target.value })} /></label></div>
           <label className="field"><span>Reason (optional)</span><input className="input" value={off.reason} onChange={(e) => setOff({ ...off, reason: e.target.value })} maxLength={120} /></label>
           <button className="btn primary lg block" disabled={!off.start || !off.end} onClick={() => { act('/staff/me/time-off', { start: off.start, end: off.end, reason: off.reason || undefined }, 'Request sent to your manager'); setOff(null); }}>Send request</button>

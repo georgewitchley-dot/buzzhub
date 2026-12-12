@@ -1399,7 +1399,7 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {
   const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status === 500 ? 'Server error' : err.message, ...(err.needsManager ? { needsManager: true } : {}), ...(err.overtime ? { overtime: err.overtime } : {}), ...(err.needsAllergyCheck ? { needsAllergyCheck: true } : {}), ...(err.needsCorrective ? { needsCorrective: true } : {}), ...(err.needsPhoto ? { needsPhoto: true } : {}), ...(err.needsSignature ? { needsSignature: true } : {}) });
+  res.status(status).json({ error: status === 500 ? 'Server error' : err.message, ...(err.needsManager ? { needsManager: true } : {}), ...(err.needsApproval ? { needsApproval: err.needsApproval } : {}), ...(err.overtime ? { overtime: err.overtime } : {}), ...(err.needsAllergyCheck ? { needsAllergyCheck: true } : {}), ...(err.needsCorrective ? { needsCorrective: true } : {}), ...(err.needsPhoto ? { needsPhoto: true } : {}), ...(err.needsSignature ? { needsSignature: true } : {}) });
 });
 
 /* ---------- realtime ---------- */
