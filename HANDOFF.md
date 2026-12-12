@@ -442,6 +442,14 @@ Two modules, both registered after `registerBooks`: `server/src/teamdesk.js` (`r
 - **High chairs and access:** `guest_needs (kind booking|guest, ref_id, high_chairs, boosters, wheelchair, note)`, kept off `bookings` and `guests`. `GET /needs?date=` lists that day's bookings (and, for today, the waitlist and seated parties) and works out the peak number of high chairs and boosters in use at once (a booking holds them for `booking_duration_minutes`), compared with settings `high_chairs` and `boosters` (0 = no warning).
 - **86 history:** `eightysix_log (item_id, name, price_cents, out_at, back_at)`. `h.sync86` runs every minute and on `GET /eighty-six`: any menu item with `stock <= 0` opens a row and a row closes when the item comes back, so it catches the KDS 86 button, the menu page and running out through sales alike, to within a minute. Lost sales are the item's average quantity sold in the same window on the same weekday over the four previous weeks (window capped at 24 hours) times its price.
 
+### 3zh. Round 34: server section history
+
+`server/src/sectionlog.js` (`registerSectionLog`, after `registerFloorLog`), ported in `backend/internal/server/sectionlog.go` (migration `0014_round34.sql`). Client: `client/src/pages/SectionHistory.tsx` (`/section-history`, managers, restaurants). Contract test: `tests/contract_sectionlog.py`.
+
+- `section_log (section_id, section_name, user_id, start_at, end_at)`. Nothing in huddle.js writes to it: `h.syncSections` (every minute and at the start of `GET /section-history`) compares each section's tables' `server_id` with the open rows, closes the ones that no longer hold and opens new ones. A section with tables split between servers gets one row per server. This catches the one-tap section assign, the per-table floor assign and anything else that sets a server, to within a minute.
+- `GET /section-history?from&to` (default 28 days, at most 92, `to` no later than today). Closed stints under 10 minutes are dropped as mis-taps. Paid orders on a table in a section are credited to the stint that covered their `created_at`: the one belonging to `created_by` if there is one, otherwise the earliest. The table-to-section mapping used is the current one, so orders on a table that has since moved section count for its new section, and a deleted section keeps its stints (under its logged name, `removed: true`) but no longer gets orders.
+- `sections` are sorted by sales per hour. `servers[].topShare` is the percentage of each person's stints spent in the best section. `suggest` hands the sections, best first, to the people on the clock now, each going to whoever has worked it least in the period. The page's "Hand out sections" calls the existing assign route for each.
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server
