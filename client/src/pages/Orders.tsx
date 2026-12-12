@@ -9,6 +9,7 @@ import { HereChip } from './Pace';
 import { OrderMakeGood, TabsPanel } from './Run';
 import { CompModal, VoidModal } from './Books';
 import { EmployeeDiscountModal, WalkoutModal } from './Frontline';
+import { ByoModal, PairingHint } from './CheckAdds';
 
 const LABEL = { held: 'Waiting',  open: 'Open', sent: 'In progress', ready: 'Ready', paid: 'Paid', void: 'Voided' };
 
@@ -42,6 +43,8 @@ export default function Orders() {
   const [comping, setComping] = useState<any>(null);
   const [empDisc, setEmpDisc] = useState<any>(null);
   const [walking, setWalking] = useState<any>(null);
+  const [byo, setByo] = useState<any>(null);
+  const byoOn = Number(settings?.corkage_cents || 0) > 0 || Number(settings?.cake_fee_cents || 0) > 0;
   useTick(30000);
 
   const act = async (path, msg) => { try { const r = await api(path, { method: 'POST' }); toast(r.buzz ? `${msg}. Customer buzzed.` : msg, 'ok'); } catch (e) { toast(e.message, 'err'); } };
@@ -75,6 +78,7 @@ export default function Orders() {
               {o.prepaid ? <span className="chip teal">Paid {o.payment_method}</span> : null}
               <span className="dim" style={{ fontSize: 13 }}>{scope === 'open' ? `${minutesSince(o.created_at)} min ago` : timeOf(o.paid_at || o.created_at)}{o.staff_name ? `, by ${o.staff_name}` : ''}</span>
             </div>
+            {scope === 'open' && !o.paid_at && <PairingHint order={o} />}
             {o.delivery_address && <div className="muted" style={{ fontSize: 13 }}>{o.delivery_address}{o.contact_phone ? `, ${o.contact_phone}` : ''}</div>}
             <ul>{o.items.map((i) => { const mods = JSON.parse(i.mods || '[]'); return <li key={i.id} className="row"><b className="num" style={{ width: 24 }}>{i.qty}</b><span className="grow">{i.name}{(mods.length > 0 || i.note) && <span className="dim"> ({[...mods.map((m) => m.name), i.note].filter(Boolean).join(', ')})</span>}</span></li>; })}</ul>
             <div className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
@@ -88,14 +92,15 @@ export default function Orders() {
             {scope === 'open' && (
               <div className="row wrap">
                 {o.status === 'held' && <button className="btn sm primary grow" onClick={() => act(`/staff/orders/${o.id}/fire`, `Pre-order #${o.number} started`)}>Start now</button>}
-                {o.status !== 'ready' && o.status !== 'held' && <button className="btn sm primary grow" onClick={() => act(`/staff/orders/${o.id}/ready`, `Order #${o.number} ready`)}><Icon name="bell" size={16} />Ready</button>}
-                {!o.prepaid && <button className="btn sm grow" onClick={() => setPaying(o)}>Take payment</button>}
+                {o.status !== 'ready' && o.status !== 'held' && <button className="btn sm primary grow" style={{ minWidth: 110 }} onClick={() => act(`/staff/orders/${o.id}/ready`, `Order #${o.number} ready`)}><Icon name="bell" size={16} />Ready</button>}
+                {!o.prepaid && <button className="btn sm grow" style={{ minWidth: 120 }} onClick={() => setPaying(o)}>Take payment</button>}
                 {!o.paid_at && <button className="btn sm ghost" onClick={() => setComping(o)}>Comp</button>}
                 <button className="btn sm ghost danger" onClick={() => setVoiding(o)}>Void</button>
               </div>
             )}
-            {scope === 'open' && !o.paid_at && ((settings?.employee_discount_pct && settings.employee_discount_pct !== '0') || can('manager')) && (
-              <div className="row" style={{ justifyContent: 'center', gap: 4 }}>
+            {scope === 'open' && !o.paid_at && ((settings?.employee_discount_pct && settings.employee_discount_pct !== '0') || can('manager') || byoOn) && (
+              <div className="row wrap" style={{ justifyContent: 'center', gap: 4 }}>
+                {byoOn && <button className="btn sm ghost" title="Corkage for wine brought in, or cake cutting" onClick={() => setByo(o)}>Corkage or cake</button>}
                 {settings?.employee_discount_pct && settings.employee_discount_pct !== '0' && <button className="btn sm ghost" onClick={() => setEmpDisc(o)}>Employee discount</button>}
                 {can('manager') && <button className="btn sm ghost danger" title="The guest left without paying" onClick={() => setWalking(o)}>Walkout</button>}
               </div>
@@ -108,6 +113,7 @@ export default function Orders() {
       {comping && <CompModal order={comping} currency={cur} onClose={() => setComping(null)} />}
       {empDisc && <EmployeeDiscountModal order={empDisc} onClose={() => setEmpDisc(null)} />}
       {walking && <WalkoutModal order={walking} onClose={() => setWalking(null)} />}
+      {byo && <ByoModal order={byo} onClose={() => setByo(null)} />}
       {refunding && <RefundModal order={refunding} currency={cur} onClose={() => setRefunding(null)} />}
       {paying && <PayModal order={paying} currency={cur} onClose={() => setPaying(null)} onPaid={() => setPaying(null)} />}
     </>

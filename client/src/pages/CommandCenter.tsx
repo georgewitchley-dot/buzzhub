@@ -57,6 +57,8 @@ import { PestLog, DriverCash, CompLimits, Blackouts, PremiumPay } from './Backro
 import { SpendPerGuest, AppPrices, PrixFixe, ThemeNights } from './MenuPlus';
 import { Walkouts, ServerCashout, OvertimeRequests, EmployeeDiscounts, CaterGear } from './Frontline';
 import { MenuSeasons, DishLaunches, Inspections, DormantGiftCards, AttachRate } from './MenuLife';
+import { CheckFees, Pairings, LostSales, CashDrops } from './CheckAdds';
+import { Hiring, MysteryShops, Shoutouts } from './TeamCycle';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -109,6 +111,8 @@ const NAV = [
   { g: 'sell', to: '/safe', icon: 'lock', label: 'Safe', min: 'manager', when: (s) => s?.safe_log_enabled === '1' },
   { g: 'sell', to: '/giftcards', icon: 'gift', label: 'Gift cards', min: 'manager' },
   { g: 'sell', to: '/server-cashout', icon: 'cash', label: 'Server cash-out', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
+  { g: 'sell', to: '/cash-drops', icon: 'cash', label: 'Cash drops', min: 'manager' },
+  { g: 'sell', to: '/lost-sales', icon: 'list', label: 'Lost sales' },
   { g: 'sell', to: '/walkouts', icon: 'shield', label: 'Walkouts', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'sell', to: '/employee-discount', icon: 'gift', label: 'Employee discount', min: 'manager' },
   { g: 'sell', to: '/counter', icon: 'register', label: 'Counter tools' },
@@ -128,6 +132,8 @@ const NAV = [
   { g: 'kitchen', to: '/fryer-oil', icon: 'flame', label: 'Fryer oil', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'stock', to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
+  { g: 'stock', to: '/pairings', icon: 'star', label: 'Pairings', min: 'manager' },
+  { g: 'stock', to: '/check-fees', icon: 'cash', label: 'Check fees', min: 'manager' },
   { g: 'stock', to: '/deals', icon: 'gift', label: 'Deals', min: 'manager' },
   { g: 'stock', to: '/inventory', icon: 'box', label: 'Inventory', min: 'manager' },
   { g: 'stock', to: '/count', icon: 'qr', label: 'Stock count', min: 'manager' },
@@ -164,6 +170,8 @@ const NAV = [
   { g: 'team', to: '/time-off-bank', icon: 'clock', label: 'Paid time off', min: 'manager' },
   { g: 'team', to: '/blackouts', icon: 'calendar', label: 'Time-off blackouts', min: 'manager' },
   { g: 'team', to: '/holiday-pay', icon: 'cash', label: 'Holiday pay', min: 'owner' },
+  { g: 'team', to: '/hiring', icon: 'staff', label: 'Hiring', min: 'manager' },
+  { g: 'team', to: '/shoutouts', icon: 'star', label: 'Shout-outs' },
   { g: 'team', to: '/leavers', icon: 'staff', label: 'Leaving checklist', min: 'manager' },
   { g: 'team', to: '/break-compliance', icon: 'clock', label: 'Break compliance', min: 'manager' },
   { g: 'team', to: '/rest-gaps', icon: 'clock', label: 'Rest between shifts', min: 'manager' },
@@ -179,6 +187,7 @@ const NAV = [
   { g: 'team', to: '/coaching', icon: 'star', label: 'Server coaching', min: 'manager' },
   { g: 'team', to: '/staff', icon: 'staff', label: 'Staff', min: 'manager' },
   { g: 'guests', to: '/feedback', icon: 'star', label: 'Feedback', min: 'manager', when: (s) => s?.feedback_enabled === '1' },
+  { g: 'guests', to: '/mystery-shopper', icon: 'star', label: 'Mystery shopper', min: 'manager' },
   { g: 'guests', to: '/reviews', icon: 'star', label: 'Online reviews', min: 'manager' },
   { g: 'guests', to: '/goals', icon: 'chart', label: 'Goals and contests', min: 'manager' },
   { g: 'guests', to: '/marketing', icon: 'bell', label: 'Marketing', min: 'manager' },
@@ -485,6 +494,13 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="set-menus" element={<PrixFixe />} />
                   <Route path="theme-nights" element={<ThemeNights />} />
                   {can('manager') && <Route path="walkouts" element={<Walkouts />} />}
+                  {can('manager') && <Route path="cash-drops" element={<CashDrops />} />}
+                  <Route path="lost-sales" element={<LostSales />} />
+                  {can('manager') && <Route path="pairings" element={<Pairings />} />}
+                  {can('manager') && <Route path="check-fees" element={<CheckFees />} />}
+                  {can('manager') && <Route path="hiring" element={<Hiring />} />}
+                  {can('manager') && <Route path="mystery-shopper" element={<MysteryShops />} />}
+                  <Route path="shoutouts" element={<Shoutouts />} />
                   {can('manager') && <Route path="server-cashout" element={<ServerCashout />} />}
                   {can('manager') && <Route path="overtime-requests" element={<OvertimeRequests />} />}
                   {can('manager') && <Route path="employee-discount" element={<EmployeeDiscounts />} />}

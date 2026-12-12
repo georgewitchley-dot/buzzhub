@@ -101,6 +101,14 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Health inspections**: scores, grades and violations from each visit, fixes, repeat violations and the re-inspection date.
 - **Dormant gift cards**: balances nobody has used in a year or more, grouped by how long.
 - **Attach rate**: the share of each server's checks with a dessert, drink or side.
+- **Corkage and cake cutting**: charge per bottle brought in (with free bottles) and per guest for a cake, and waive it with a reason.
+- **Container deposits and bag fees**: a deposit per can or bottle and a bag fee on takeout, added by themselves when a check is rung.
+- **Pairings**: what goes with each dish, suggested on open orders, and how often it actually sells together.
+- **Lost sales**: log what guests asked for that we could not sell, and see what the 86s and missing items cost.
+- **Cash drop alerts**: a push to managers when the drawer goes over a set amount, and how long drops take.
+- **Hiring**: applicants from first hello to hired, with notes, ratings, sources and their staff login made in one step.
+- **Mystery shopper**: scorecards from each visit, the weakest area to coach and scores by server.
+- **Shout-outs**: thank a teammate, they get a notification, and the month's most thanked are at the top.
 
 ## Sidework, safety and the bar
 
