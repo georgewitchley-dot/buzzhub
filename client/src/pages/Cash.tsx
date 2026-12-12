@@ -12,7 +12,8 @@ function CountModal({ expected, currency, onClose, onDone }: { expected?: any; c
   const [counts, setCounts] = useState<any>({});
   const [notes, setNotes] = useState('');
   const total = DENOMS.reduce((a, [c]) => a + c * (Number(counts[c]) || 0), 0);
-  const diff = total - expected;
+  const blind = expected === null || expected === undefined;
+  const diff = blind ? 0 : total - expected;
   const close = async () => {
     try { const r = await api('/staff/cash/close', { method: 'POST', body: { countedCents: total, notes: notes || undefined } }); toast(r.varianceCents === 0 ? 'Drawer balanced' : `Drawer ${r.varianceCents > 0 ? 'over' : 'short'} by ${money(Math.abs(r.varianceCents), currency)}`, r.varianceCents === 0 ? 'ok' : 'err'); onDone(); }
     catch (e) { toast(e.message, 'err'); }
@@ -24,8 +25,10 @@ function CountModal({ expected, currency, onClose, onDone }: { expected?: any; c
       ))}</div>
       <div className="totals">
         <div><span>Counted</span><span>{money(total, currency)}</span></div>
-        <div><span>Expected</span><span>{money(expected, currency)}</span></div>
-        <div className="grand" style={{ color: diff === 0 ? 'var(--seated)' : 'var(--dirty)' }}><span>{diff === 0 ? 'Balanced' : diff > 0 ? 'Over' : 'Short'}</span><span>{money(Math.abs(diff), currency)}</span></div>
+        {blind ? <div className="dim" style={{ fontSize: 13 }}>Blind count: count what is there. You see over or short once you close.</div> : <>
+          <div><span>Expected</span><span>{money(expected, currency)}</span></div>
+          <div className="grand" style={{ color: diff === 0 ? 'var(--seated)' : 'var(--dirty)' }}><span>{diff === 0 ? 'Balanced' : diff > 0 ? 'Over' : 'Short'}</span><span>{money(Math.abs(diff), currency)}</span></div>
+        </>}
       </div>
       <input className="input" placeholder="Note (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} />
       <button className="btn primary lg block" onClick={close}>Close drawer at {money(total, currency)}</button>
@@ -61,10 +64,10 @@ export default function Cash() {
           <section className="panel"><div className="panel-h"><h3>Right now</h3></div><div className="panel-b">
             <div className="totals">
               <div><span>Starting cash</span><span>{money(c.opening_cents, cur)}</span></div>
-              <div><span>Cash sales (with tips)</span><span>{money(c.cashSalesCents, cur)}</span></div>
+              {!c.blind && <div><span>Cash sales (with tips)</span><span>{money(c.cashSalesCents, cur)}</span></div>}
               <div><span>Paid in</span><span>{money(c.paidInCents, cur)}</span></div>
               <div><span>Paid out</span><span>−{money(c.paidOutCents, cur)}</span></div>
-              <div className="grand"><span>Should be in drawer</span><span>{money(c.expectedCents, cur)}</span></div>
+              {c.blind ? <div className="grand"><span>Blind count</span><span className="dim" style={{ fontSize: 13 }}>Count first, the total shows after</span></div> : <div className="grand"><span>Should be in drawer</span><span>{money(c.expectedCents, cur)}</span></div>}
             </div>
             {c.moves.length > 0 && <table className="list"><tbody>{c.moves.map((m) => <tr key={m.id}><td className="muted num">{timeOf(m.at)}</td><td>{m.kind === 'in' ? 'In' : 'Out'}: {m.reason}</td><td className="muted">{m.user_name}</td><td className="num">{money(m.amount_cents, cur)}</td></tr>)}</tbody></table>}
           </div></section>

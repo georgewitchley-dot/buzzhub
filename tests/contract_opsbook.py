@@ -59,10 +59,10 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     C('PUT', '/settings', {'blind_count': '0'})
 
     # ---- card tip adjustments
-    def order(oid, method, tip, hours_ago=1, prepaid=0, by=None):
-        own(lab, f"INSERT INTO orders (id, number, status, subtotal_cents, tax_cents, tip_cents, total_cents, payment_method, created_by, created_at, paid_at, prepaid) VALUES "
-                 f"({oid}, {oid - 840000}, 'paid', 4000, 0, {tip}, {4000 + tip}, '{method}', {by or ria}, '{now(hours_ago)}', '{now(hours_ago)}', {prepaid})")
-    order(939101, 'card', 500); order(939102, 'cash', 0); order(939103, 'card', 0, prepaid=1); order(939104, 'card', 200, hours_ago=30)
+    def order(oid, method, tip, hours_ago=1, prepaid=0, by=None, source='staff'):
+        own(lab, f"INSERT INTO orders (id, number, status, subtotal_cents, tax_cents, tip_cents, total_cents, payment_method, created_by, created_at, paid_at, prepaid, source) VALUES "
+                 f"({oid}, {oid - 840000}, 'paid', 4000, 0, {tip}, {4000 + tip}, '{method}', {by or ria}, '{now(hours_ago)}', '{now(hours_ago)}', {prepaid}, '{source}')")
+    order(939101, 'card', 500); order(939102, 'cash', 0); order(939103, 'card', 0, prepaid=1, source='online'); order(939105, 'card', 300, prepaid=1); order(939104, 'card', 200, hours_ago=30)
     r.append(S('GET', '/orders/939101/tip-adjust', j=rj))
     r.append(S('GET', '/orders/939101/tip-adjust', j=tj))
     r.append(S('GET', '/orders/99999999/tip-adjust')[0])
@@ -76,6 +76,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(S('POST', '/orders/939101/tip-adjust', {'tipCents': 2500, 'reason': 'guest_request', 'note': 'Guest called'}, j=sj))
     r.append(S('POST', '/orders/939102/tip-adjust', {'tipCents': 100, 'reason': 'slip'}))
     r.append(S('POST', '/orders/939103/tip-adjust', {'tipCents': 100, 'reason': 'slip'}))
+    r.append(S('POST', '/orders/939105/tip-adjust', {'tipCents': 400, 'reason': 'slip'}))
     r.append(S('POST', '/orders/939104/tip-adjust', {'tipCents': 100, 'reason': 'slip'}))
     C('PUT', '/settings', {'tip_adjust_hours': 48})
     r.append(S('POST', '/orders/939104/tip-adjust', {'tipCents': 0, 'reason': 'typo'}))
@@ -112,6 +113,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append((any(o['id'] == merch_only for o in kds['orders']), [i['name'] for o in kds['orders'] if o['id'] == mixed for i in o['items']] == [q(lab, f'SELECT name FROM menu_items WHERE id = {food}')]))
     r.append(q(lab, f'SELECT stock FROM menu_items WHERE id = {s_item}'))
     for o in (merch_only, mixed): C('POST', f'/orders/{o}/pay', {'method': 'card'})
+    r.append([q(lab, f'SELECT status || \':\' || prepaid FROM orders WHERE id = {o}') for o in (merch_only, mixed)])
     r.append(S('POST', f'/merch/variants/{sm}/stock', {'mode': 'add', 'qty': 0}))
     r.append(S('POST', f'/merch/variants/{sm}/stock', {'mode': 'add', 'qty': 10, 'note': 'Box from printer'}))
     r.append(S('POST', f'/merch/variants/{sm}/stock', {'mode': 'set', 'qty': 12}))

@@ -85,7 +85,8 @@ export function registerOpsBook({ staff, h }) {
     if (!hours) return 'Tip adjustments are off. Turn them on in Settings.';
     if (o.status === 'void' || !o.paid_at) return 'Only paid checks can have their tip changed';
     if (o.payment_method !== 'card') return 'Only card tips can be changed here';
-    if (o.prepaid) return 'This was paid online. Change the tip with the card processor.';
+    // guests paying online or from the table pay through the card processor; fix those tips there
+    if (o.source && o.source !== 'staff') return 'This was paid online. Change the tip with the card processor.';
     if (hoursSince(o.paid_at) > hours) return `Tips can only be changed for ${hours} hours after payment`;
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: currentTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(`${o.paid_at.replace(' ', 'T')}Z`));
     if (db.prepare('SELECT 1 FROM tip_payouts WHERE period_from <= ? AND period_to >= ?').get(day, day)) return 'Tips for that day were already paid out';

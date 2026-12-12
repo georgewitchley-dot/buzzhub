@@ -10,6 +10,7 @@ import { OrderMakeGood, TabsPanel } from './Run';
 import { CompModal, VoidModal } from './Books';
 import { EmployeeDiscountModal, WalkoutModal } from './Frontline';
 import { ByoModal, PairingHint } from './CheckAdds';
+import { TipAdjustModal } from './OpsBook';
 
 const LABEL = { held: 'Waiting',  open: 'Open', sent: 'In progress', ready: 'Ready', paid: 'Paid', void: 'Voided' };
 
@@ -44,6 +45,8 @@ export default function Orders() {
   const [empDisc, setEmpDisc] = useState<any>(null);
   const [walking, setWalking] = useState<any>(null);
   const [byo, setByo] = useState<any>(null);
+  const [tipFix, setTipFix] = useState<any>(null);
+  const tipFixOn = Number(settings?.tip_adjust_hours ?? 24) > 0;
   const byoOn = Number(settings?.corkage_cents || 0) > 0 || Number(settings?.cake_fee_cents || 0) > 0;
   useTick(30000);
 
@@ -89,6 +92,7 @@ export default function Orders() {
             {o.status !== 'void' && <button className="btn sm ghost" title="Print this order's kitchen tickets again" onClick={() => api(`/staff/orders/${o.id}/print-tickets`, { method: 'POST' }).then((r) => toast(r.queued ? `Ticket${r.queued === 1 ? '' : 's'} sent to the kitchen printer${r.queued === 1 ? '' : 's'}` : 'No kitchen printer is set up for these dishes (Devices)', r.queued ? 'ok' : 'err')).catch((e) => toast(e.message, 'err'))}>Reprint</button>}
             {o.fulfillment && o.fulfillment !== 'dine_in' && !o.table_id && <button className="btn sm ghost" onClick={() => api(`/staff/orders/${o.id}/print-sticker`, { method: 'POST' }).then((r) => toast(r.queued ? 'Bag sticker printing' : 'No printer takes bag stickers yet (Devices)', r.queued ? 'ok' : 'err')).catch((e) => toast(e.message, 'err'))}>Sticker</button>}
             {scope !== 'open' && o.status === 'paid' && <button className="btn sm ghost" onClick={() => setRefunding(o)}>Refund</button>}
+            {o.paid_at && o.status !== 'void' && tipFixOn && o.payment_method === 'card' && (o.source || 'staff') === 'staff' && <button className="btn sm ghost" title="Fix a card tip, for example when the signed slip says something else" onClick={() => setTipFix(o)}>Adjust tip</button>}
             {scope === 'open' && (
               <div className="row wrap">
                 {o.status === 'held' && <button className="btn sm primary grow" onClick={() => act(`/staff/orders/${o.id}/fire`, `Pre-order #${o.number} started`)}>Start now</button>}
@@ -114,6 +118,7 @@ export default function Orders() {
       {empDisc && <EmployeeDiscountModal order={empDisc} onClose={() => setEmpDisc(null)} />}
       {walking && <WalkoutModal order={walking} onClose={() => setWalking(null)} />}
       {byo && <ByoModal order={byo} onClose={() => setByo(null)} />}
+      {tipFix && <TipAdjustModal order={tipFix} onClose={() => setTipFix(null)} />}
       {refunding && <RefundModal order={refunding} currency={cur} onClose={() => setRefunding(null)} />}
       {paying && <PayModal order={paying} currency={cur} onClose={() => setPaying(null)} onPaid={() => setPaying(null)} />}
     </>

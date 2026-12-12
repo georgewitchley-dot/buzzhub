@@ -4,6 +4,8 @@ import { CheckbackPanel } from './GuestDesk';
 import { CompLimitPanel, DriverFloatPanel } from './Backroom';
 import { EmployeeDiscountPanel } from './Frontline';
 import { CheckAddsPanel } from './CheckAdds';
+import { OpsBookPanel } from './OpsBook';
+import { CrewPathPanel } from './CrewPath';
 import { api, imageToPng, logoUrl, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PrintSign } from './PrintSign';
@@ -353,6 +355,8 @@ const SECTIONS: SettingsSection[] = [
   { id: 'pto', group: 'team', title: 'Paid time off', words: 'pto sick leave vacation accrual hours earned cap balance', render: ({ f, setF }) => <PtoPanel f={f} setF={setF} /> },
   { id: 'complimit', group: 'payments', title: 'Comp allowance', words: 'comp limit monthly manager owner approve allowance free food', render: ({ f, setF }) => <CompLimitPanel f={f} setF={setF} /> },
   { id: 'checkadds', group: 'payments', title: 'Check fees and cash drops', words: 'corkage byo wine bottle cake cutting bag fee takeout deposit cash drop drawer limit safe', render: ({ f, setF }) => <CheckAddsPanel f={f} setF={setF} /> },
+  { id: 'opsbook', group: 'payments', title: 'Drawer counts, tips and draft lines', words: 'blind count drawer expected cash tip adjust fix slip card hours beer draft line cleaning keg tap days', render: ({ f, setF }) => <OpsBookPanel f={f} setF={setF} /> },
+  { id: 'crewpath', group: 'team', title: 'Pay advances and referral bonuses', words: 'advance loan payday draw deduction referral bonus hire refer friend recruit', render: ({ f, setF }) => <CrewPathPanel f={f} setF={setF} /> },
   { id: 'empdiscount', group: 'payments', title: 'Employee discount', words: 'employee staff discount off duty monthly limit cap family', render: ({ f, setF }) => <EmployeeDiscountPanel f={f} setF={setF} /> },
   { id: 'driverfloat', group: 'ordering', title: 'Driver cash', words: 'delivery driver float change cash check out bank', render: ({ f, setF }) => <DriverFloatPanel f={f} setF={setF} /> },
   { id: 'checkback', group: 'guests', title: 'Check-backs', words: 'check back table two minutes two bites server nudge', render: ({ f, setF }) => <CheckbackPanel f={f} setF={setF} /> },

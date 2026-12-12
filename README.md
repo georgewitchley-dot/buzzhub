@@ -109,6 +109,15 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Hiring**: applicants from first hello to hired, with notes, ratings, sources and their staff login made in one step.
 - **Mystery shopper**: scorecards from each visit, the weakest area to coach and scores by server.
 - **Shout-outs**: thank a teammate, they get a notification, and the month's most thanked are at the top.
+- **Blind drawer counts**: staff count the drawer before they see what should be there, and a count history shows who is over or short.
+- **Tip adjustments**: fix a card tip when the signed slip says something else, with the reason kept and odd changes flagged.
+- **Merchandise**: shirts in sizes, hats and bottled sauce, each size with its own stock, kept off the kitchen screen.
+- **Recipe history**: every recipe card change, who made it, and what it did to the plate cost.
+- **Line cleaning**: log draft line cleanings and get a reminder when a line on tap is overdue.
+- **Pay advances**: lend part of a paycheck early and take it back over the next paychecks.
+- **Referral bonuses**: staff who refer a hire earn a bonus once the new person stays long enough.
+- **Shadow shifts**: new hires work their first shifts beside a trainer, who rates them and signs off their training.
+- **Interview scorecards**: the same questions for every applicant, scored 1 to 5, and compared side by side.
 
 ## Sidework, safety and the bar
 

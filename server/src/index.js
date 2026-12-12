@@ -1036,7 +1036,9 @@ staff.post('/orders/:id/pay', (req, res) => {
   const owed = dueOf(o) + tip;
   if (b.method === 'cash' && b.tenderedCents !== undefined && b.tenderedCents < owed) return res.status(400).json({ error: 'Not enough cash tendered' });
   // still being made → stays on the kitchen screen as paid; closes when served or picked up
-  const stillCooking = ['sent', 'open', 'held'].includes(o.status);
+  // merchandise never goes to the kitchen, so a check with only merchandise closes when it is paid
+  const merchOnly = db.prepare('SELECT EXISTS (SELECT 1 FROM order_items WHERE order_id = ?) AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = ? AND (item_id IS NULL OR item_id NOT IN (SELECT item_id FROM merch_variants))) m').get(id, id).m;
+  const stillCooking = ['sent', 'open', 'held'].includes(o.status) && !merchOnly;
   db.prepare(`UPDATE orders SET status=?, prepaid=?, tip_cents=?, total_cents=?, payment_method=?, paid_at=?, sent_at=COALESCE(sent_at, ?) WHERE id=?`)
     .run(stillCooking ? (o.status === 'held' ? 'sent' : o.status) : 'paid', stillCooking ? 1 : 0, tip, total, o.gift_cents ? `${b.method}+gift` : b.method, now(), now(), id);
   if (o.guest_id && o.source !== 'guest') { db.prepare("UPDATE guests SET status='done', closed_at=? WHERE id=? AND kind='order' AND status IN ('waiting','buzzed','acknowledged')").run(now(), o.guest_id); pushGuest(o.guest_id); }

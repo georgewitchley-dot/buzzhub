@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api } from '../lib';
 import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { Scorecards } from './CrewPath';
 
 const run = (toast: any, p: Promise<any>, ok?: string) => p.then((r) => { if (ok) toast(ok, 'ok'); return r ?? true; }).catch((e) => { toast(e.message, 'err'); return null; });
 const Empty = ({ title, children }: { title: string; children?: any }) => <div className="panel empty"><b>{title}</b><span>{children}</span></div>;
@@ -111,6 +112,7 @@ function ApplicantModal({ id, isOwner, onClose }: { id: number; isOwner: boolean
           </div>
         </>
       )}
+      <Scorecards applicantId={id} />
       <div className="stack" style={{ gap: 6 }}>
         <b style={{ fontSize: 13 }}>Notes</b>
         {a.notes.map((n: any) => <div key={n.id} style={{ fontSize: 13.5 }}>{n.body} <span className="dim">· {n.name}, {when(n.at)}</span></div>)}
