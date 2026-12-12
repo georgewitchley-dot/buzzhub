@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS labor_alerts (
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
+/** Called after a recipe save with (itemId, beforeLines, afterLines, user): the recipe change history (opsbook.js). */
+export const recipeHooks = [];
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 /* ---------- ingredient stock follows sales ---------- */
@@ -181,11 +183,14 @@ export function registerBack({ app, staff, h }) {
   staff.put('/recipes/:itemId', mgr, (req, res) => {
     const itemId = Number(req.params.itemId); if (!Number.isInteger(itemId)) throw err('Bad item');
     const { lines } = parse(z.object({ lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().positive().max(10000) })).max(40) }), req.body);
+    let before = [];
     db.transaction(() => {
+      before = db.prepare('SELECT ingredient_id, qty FROM item_recipes WHERE item_id = ?').all(itemId);
       db.prepare('DELETE FROM item_recipes WHERE item_id = ?').run(itemId);
       const ins = db.prepare('INSERT OR REPLACE INTO item_recipes (item_id, ingredient_id, qty) VALUES (?, ?, ?)');
       for (const l of lines) ins.run(itemId, l.ingredientId, l.qty);
     })();
+    for (const fn of recipeHooks) fn(itemId, before, lines, req.user);
     audit(req.user, 'recipe.save', `item ${itemId}: ${lines.length} ingredients`, clientIp(req)); notifyStaff('menu'); res.json({ ok: true });
   });
 

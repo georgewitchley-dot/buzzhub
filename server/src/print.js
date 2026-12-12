@@ -174,7 +174,8 @@ export function registerPrint({ app, staff, io, h }) {
   h.ticketLines = (orderId, area, reprint, course) => {
     const o = db.prepare('SELECT o.*, t.label table_label FROM orders o LEFT JOIN tables t ON t.id = o.table_id WHERE o.id = ?').get(orderId); if (!o) return null;
     const list = stationList(); const map = pj(getSettings().station_map, {});
-    const items = db.prepare('SELECT oi.*, m.category, m.station FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.item_id WHERE oi.order_id = ? ORDER BY oi.seat, oi.id').all(o.id)
+    // merchandise (opsbook.js) never prints on kitchen tickets
+    const items = db.prepare('SELECT oi.*, m.category, m.station FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.item_id WHERE oi.order_id = ? AND (oi.item_id IS NULL OR oi.item_id NOT IN (SELECT item_id FROM merch_variants)) ORDER BY oi.seat, oi.id').all(o.id)
       .filter((i) => (course ? (i.course || 1) === course : (i.course || 1) <= 1 || i.fired_at)).filter((i) => !area || area === 'All areas' || stationFor(i, list, map) === area);
     if (!items.length) return null;
     const unit = getSettings().unit_label;

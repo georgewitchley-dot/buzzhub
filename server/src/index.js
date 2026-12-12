@@ -69,6 +69,8 @@ import { registerFrontline } from './frontline.js';
 import { registerMenuLife } from './menulife.js';
 import { registerCheckAdds } from './checkadds.js';
 import { registerTeamCycle } from './teamcycle.js';
+import { registerOpsBook } from './opsbook.js';
+import { registerCrewPath } from './crewpath.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -708,6 +710,12 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     cake_fee_cents: z.coerce.number().int().min(0).max(10_000),
     bag_fee_cents: z.coerce.number().int().min(0).max(1_000),
     cash_drop_limit_cents: z.coerce.number().int().min(0).max(10_000_000),
+    blind_count: z.enum(['0', '1']),
+    tip_adjust_hours: z.coerce.number().int().min(0).max(168),
+    pay_advance_max_cents: z.coerce.number().int().min(0).max(1_000_000),
+    staff_referral_bonus_cents: z.coerce.number().int().min(0).max(1_000_000),
+    staff_referral_days: z.coerce.number().int().min(1).max(365),
+    line_clean_days: z.coerce.number().int().min(0).max(90),
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
@@ -1393,6 +1401,8 @@ registerFrontline({ app, staff, io, h: G });
 registerMenuLife({ app, staff, io, h: G });
 registerCheckAdds({ app, staff, io, h: G });
 registerTeamCycle({ app, staff, io, h: G });
+registerOpsBook({ app, staff, io, h: G });
+registerCrewPath({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
