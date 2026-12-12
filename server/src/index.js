@@ -63,6 +63,8 @@ import { registerFloorLog } from './floorlog.js';
 import { registerSectionLog } from './sectionlog.js';
 import { registerLedger } from './ledger.js';
 import { registerGuestDesk } from './guestdesk.js';
+import { registerBackroom } from './backroom.js';
+import { registerMenuPlus } from './menuplus.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -693,8 +695,11 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     pto_cap_hours: z.coerce.number().int().min(0).max(1000),
     pto_start: z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/, 'Use a date like 2026-01-01'),
     checkback_minutes: z.coerce.number().int().min(0).max(30),
+    comp_limit_cents: z.coerce.number().int().min(0).max(10_000_000),
+    driver_float_cents: z.coerce.number().int().min(0).max(100000),
   }).partial(), req.body);
   const before = getSettings();
+  if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
   audit(req.user, 'settings.update', Object.keys(body).join(', '), clientIp(req));
@@ -1371,6 +1376,8 @@ registerFloorLog({ app, staff, io, h: G });
 registerSectionLog({ app, staff, io, h: G });
 registerLedger({ app, staff, io, h: G });
 registerGuestDesk({ app, staff, io, h: G });
+registerBackroom({ app, staff, io, h: G });
+registerMenuPlus({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

@@ -116,12 +116,12 @@ export function registerCrew({ app, staff, h }) {
     const split = (n) => { const parts = n.trim().split(/\s+/); return [parts[0], parts.slice(1).join(' ')]; };
     const money = (c) => (c / 100).toFixed(2);
     if (format === 'gusto') {
-      return csv([['first_name', 'last_name', 'employee_id', 'regular_hours', 'overtime_hours', 'paycheck_tips', 'cash_tips'],
-        ...p.people.map((x) => { const [f, l] = split(x.name); return [f, l, ids[x.userId], x.regular, x.overtime, money(x.tipsCents), money(x.declaredTipsCents || 0)]; })]);
+      return csv([['first_name', 'last_name', 'employee_id', 'regular_hours', 'overtime_hours', 'paycheck_tips', 'cash_tips', 'holiday_pay'],
+        ...p.people.map((x) => { const [f, l] = split(x.name); return [f, l, ids[x.userId], x.regular, x.overtime, money(x.tipsCents), money(x.declaredTipsCents || 0), money(x.premiumPayCents || 0)]; })]);
     }
     const co = getSettings().adp_company_code || ''; const batch = `BH${p.to.replace(/-/g, '')}`;
-    return csv([['Co Code', 'Batch ID', 'File #', 'Employee Name', 'Reg Hours', 'O/T Hours', 'Earnings 3 Code', 'Earnings 3 Amount', 'Earnings 4 Code', 'Earnings 4 Amount'],
-      ...p.people.map((x) => [co, batch, ids[x.userId], x.name, x.regular, x.overtime, x.tipsCents ? 'T' : '', x.tipsCents ? money(x.tipsCents) : '', x.declaredTipsCents ? 'CT' : '', x.declaredTipsCents ? money(x.declaredTipsCents) : ''])]);
+    return csv([['Co Code', 'Batch ID', 'File #', 'Employee Name', 'Reg Hours', 'O/T Hours', 'Earnings 3 Code', 'Earnings 3 Amount', 'Earnings 4 Code', 'Earnings 4 Amount', 'Earnings 5 Code', 'Earnings 5 Amount'],
+      ...p.people.map((x) => [co, batch, ids[x.userId], x.name, x.regular, x.overtime, x.tipsCents ? 'T' : '', x.tipsCents ? money(x.tipsCents) : '', x.declaredTipsCents ? 'CT' : '', x.declaredTipsCents ? money(x.declaredTipsCents) : '', x.premiumPayCents ? 'HOL' : '', x.premiumPayCents ? money(x.premiumPayCents) : ''])]);
   };
   staff.get('/payroll-ids', owner, (req, res) => res.json(db.prepare('SELECT id, name, payroll_id FROM users WHERE active = 1 ORDER BY name').all()));
 
