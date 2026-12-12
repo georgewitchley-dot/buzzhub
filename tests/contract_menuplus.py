@@ -7,8 +7,8 @@ from tablekit import *
 JN, JG, SN, SG = '/tmp/j36m_n', '/tmp/j36m_g', '/tmp/j36m_sn', '/tmp/j36m_sg'
 login(N, '8642', JN); login(G, '8642', JG)
 for base, jar in [(N, JN), (G, JG)]:
-    call(base, 'POST', '/api/staff/users', {'name': 'Rae Menuplus', 'role': 'staff', 'pin': '5791'}, jar=jar)
-login(N, '5791', SN); login(G, '5791', SG)
+    call(base, 'POST', '/api/staff/users', {'name': 'Rae Menuplus', 'role': 'staff', 'pin': '5796'}, jar=jar)
+login(N, '5796', SN); login(G, '5796', SG)
 
 def q(lab, sql):
     if lab == 'node':
