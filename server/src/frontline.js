@@ -55,22 +55,24 @@ export function registerFrontline({ staff, h }) {
     tableLabel: z.string().trim().max(20).default(''), description: z.string().trim().max(300).default(''), cameraRef: z.string().trim().max(80).default(''), policeRef: z.string().trim().max(40).default('') });
   staff.post('/walkouts', mgr, (req, res) => {
     const b = parse(woSchema, req.body);
-    let amount = b.amountCents; let table = b.tableLabel; let zone = ''; let server = b.serverId; let when = nowSql();
+    let amount = b.amountCents; let table = b.tableLabel; let zone = ''; let server = b.serverId; let when = nowSql(); let orderTotal = null;
     if (b.orderId) {
       const o = db.prepare('SELECT o.*, t.label, t.zone FROM orders o LEFT JOIN tables t ON t.id = o.table_id WHERE o.id = ?').get(b.orderId);
       if (!o) throw err('Order not found', 404);
       if (o.paid_at || o.status === 'paid') throw err('That order is paid', 409);
       if (o.status === 'void') throw err('That order is void', 409);
       if (db.prepare('SELECT 1 FROM walkouts WHERE order_id = ?').get(o.id)) throw err('That walkout is already logged', 409);
+      orderTotal = o.total_cents;
       amount = o.subtotal_cents - o.discount_cents + o.tax_cents + (o.fee_cents || 0) - (o.gift_cents || 0);
       table = o.label || table; zone = o.zone || ''; server = o.created_by ?? server;
-      db.transaction(() => {
-        db.prepare("UPDATE orders SET status = 'void' WHERE id = ?").run(o.id);
-        db.prepare('INSERT INTO void_log (kind, order_id, amount_cents, reason, note, user_id, approved_by, at) VALUES (?,?,?,?,?,?,?,?)').run('void', o.id, o.total_cents, 'other', 'Walkout', req.user.id, null, when);
-      })();
     } else if (!amount) throw err('Pick the order, or enter the amount');
     else if (table) zone = db.prepare('SELECT zone FROM tables WHERE label = ? ORDER BY id LIMIT 1').get(table)?.zone || '';
     if (server && !db.prepare('SELECT 1 FROM users WHERE id = ?').get(server)) throw err('Pick a server');
+    // void the order only once every check has passed, so a refused walkout leaves the order open
+    if (b.orderId) db.transaction(() => {
+      db.prepare("UPDATE orders SET status = 'void' WHERE id = ?").run(b.orderId);
+      db.prepare('INSERT INTO void_log (kind, order_id, amount_cents, reason, note, user_id, approved_by, at) VALUES (?,?,?,?,?,?,?,?)').run('void', b.orderId, orderTotal, 'other', 'Walkout', req.user.id, null, when);
+    })();
     const id = db.prepare('INSERT INTO walkouts (order_id, amount_cents, table_label, zone, server_id, happened_at, description, camera_ref, police_ref, created_by, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
       .run(b.orderId, amount, table, zone, server, when, b.description, b.cameraRef, b.policeRef, req.user.id, nowSql()).lastInsertRowid;
     audit(req.user, 'walkout.log', `${table || 'no table'} ${money(amount)}`, clientIp(req));
@@ -99,18 +101,16 @@ export function registerFrontline({ staff, h }) {
   });
 
   /* ================= server cash-out ================= */
+  // The numbers come from the server checkout (station.js h.serverCheckout), so this page and the Server checkouts panel
+  // always agree; this adds the count, the over / short and the sign-off.
   const serverDay = (day) => {
     const { start, end } = dayBounds(day);
-    const rows = db.prepare(`SELECT o.created_by uid, u.name, COUNT(*) checks,
-        COALESCE(SUM(CASE WHEN o.payment_method LIKE 'cash%' THEN o.total_cents - COALESCE(o.gift_cents,0) ELSE 0 END),0) cash,
-        COALESCE(SUM(CASE WHEN o.payment_method LIKE 'cash%' THEN o.tip_cents ELSE 0 END),0) cash_tips,
-        COALESCE(SUM(CASE WHEN o.payment_method LIKE 'card%' THEN o.tip_cents ELSE 0 END),0) card_tips
-      FROM orders o JOIN users u ON u.id = o.created_by
-      WHERE o.paid_at >= ? AND o.paid_at < ? AND o.status <> 'void' AND o.driver_id IS NULL AND o.payment_method IS NOT NULL GROUP BY o.created_by, u.name`).all(start, end);
+    const rows = db.prepare(`SELECT DISTINCT o.created_by uid, u.name FROM orders o JOIN users u ON u.id = o.created_by
+      WHERE o.paid_at >= ? AND o.paid_at < ? AND o.status <> 'void' AND o.driver_id IS NULL`).all(start, end);
     const settles = Object.fromEntries(db.prepare('SELECT s.*, u.name settled_by_name FROM server_settles s LEFT JOIN users u ON u.id = s.settled_by WHERE s.day = ?').all(day).map((s) => [s.user_id, s]));
     return rows.sort((a, b) => cmp(a.name, b.name) || a.uid - b.uid).map((r) => {
-      const s = settles[r.uid]; const expected = r.cash - r.cash_tips - r.card_tips;
-      return { userId: r.uid, name: r.name, checks: r.checks, cashCents: r.cash, cashTipsCents: r.cash_tips, cardTipsCents: r.card_tips, expectedCents: expected,
+      const c = h.serverCheckout(r.uid, day); const s = settles[r.uid];
+      return { userId: r.uid, name: r.name, checks: c.checks, cashCents: c.cashCollectedCents, cashTipsCents: c.cashTipsCents, cardTipsCents: c.cardTipsCents, expectedCents: c.dueToHouseCents,
         settled: s ? { id: s.id, countedCents: s.counted_cents, expectedCents: s.expected_cents, overShortCents: s.over_short_cents, note: s.note, by: s.settled_by_name, at: s.at } : null };
     });
   };

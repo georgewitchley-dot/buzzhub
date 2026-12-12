@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BudgetPanel, PtoPanel } from './Ledger';
 import { CheckbackPanel } from './GuestDesk';
 import { CompLimitPanel, DriverFloatPanel } from './Backroom';
+import { EmployeeDiscountPanel } from './Frontline';
 import { api, imageToPng, logoUrl, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PrintSign } from './PrintSign';
@@ -350,6 +351,7 @@ const SECTIONS: SettingsSection[] = [
   { id: 'survey', group: 'team', title: 'Staff survey', words: 'pulse anonymous feedback morale engagement questions monthly', render: ({ f, setF }) => <SurveyPanel f={f} setF={setF} /> },
   { id: 'pto', group: 'team', title: 'Paid time off', words: 'pto sick leave vacation accrual hours earned cap balance', render: ({ f, setF }) => <PtoPanel f={f} setF={setF} /> },
   { id: 'complimit', group: 'payments', title: 'Comp allowance', words: 'comp limit monthly manager owner approve allowance free food', render: ({ f, setF }) => <CompLimitPanel f={f} setF={setF} /> },
+  { id: 'empdiscount', group: 'payments', title: 'Employee discount', words: 'employee staff discount off duty monthly limit cap family', render: ({ f, setF }) => <EmployeeDiscountPanel f={f} setF={setF} /> },
   { id: 'driverfloat', group: 'ordering', title: 'Driver cash', words: 'delivery driver float change cash check out bank', render: ({ f, setF }) => <DriverFloatPanel f={f} setF={setF} /> },
   { id: 'checkback', group: 'guests', title: 'Check-backs', words: 'check back table two minutes two bites server nudge', render: ({ f, setF }) => <CheckbackPanel f={f} setF={setF} /> },
   { id: 'budget', group: 'business', title: 'Purchase budget', words: 'food cost drinks supplies spend percent sales budget bills alert', render: ({ f, setF }) => <BudgetPanel f={f} setF={setF} /> },
