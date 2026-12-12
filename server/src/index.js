@@ -61,6 +61,8 @@ import { registerBooks } from './books.js';
 import { registerTeamDesk } from './teamdesk.js';
 import { registerFloorLog } from './floorlog.js';
 import { registerSectionLog } from './sectionlog.js';
+import { registerLedger } from './ledger.js';
+import { registerGuestDesk } from './guestdesk.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -94,7 +96,7 @@ app.use(helmet({
   },
   crossOriginEmbedderPolicy: false,
 }));
-const smallJson = express.json({ limit: '64kb' });
+const smallJson = express.json({ limit: '2mb' }); // same as the Go backend; photo and receipt uploads are up to ~1.4 MB of base64
 const logoJson = express.json({ limit: '900kb' });
 const stripeRaw = express.raw({ type: 'application/json', limit: '1mb' });
 app.use((req, res, next) => (req.path === '/api/stripe/webhook' || req.path === '/api/square/webhook' ? stripeRaw : req.path === '/api/staff/logo' ? logoJson : smallJson)(req, res, next));
@@ -684,6 +686,13 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     timesheet_signoff: z.enum(['0', '1']),
     high_chairs: z.coerce.number().int().min(0).max(50),
     boosters: z.coerce.number().int().min(0).max(50),
+    budget_food_pct: z.coerce.number().min(0).max(100),
+    budget_drinks_pct: z.coerce.number().min(0).max(100),
+    budget_supplies_pct: z.coerce.number().min(0).max(100),
+    pto_hours_per_30: z.coerce.number().min(0).max(10),
+    pto_cap_hours: z.coerce.number().int().min(0).max(1000),
+    pto_start: z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/, 'Use a date like 2026-01-01'),
+    checkback_minutes: z.coerce.number().int().min(0).max(30),
   }).partial(), req.body);
   const before = getSettings();
   setSettings(body);
@@ -1339,6 +1348,8 @@ registerPass({ app, staff, io, h: G });
 registerRun({ app, staff, io, h: G });
 registerTable({ app, staff, io, h: G });
 G.requireCustomer = requireCustomer;
+G.slotsFor = slotsFor;
+G.pushGuest = pushGuest;
 registerStation({ app, staff, io, h: G });
 registerFlow({ app, staff, io, h: G });
 registerSeat({ app, staff, io, h: G });
@@ -1358,6 +1369,8 @@ registerBooks({ app, staff, io, h: G });
 registerTeamDesk({ app, staff, io, h: G });
 registerFloorLog({ app, staff, io, h: G });
 registerSectionLog({ app, staff, io, h: G });
+registerLedger({ app, staff, io, h: G });
+registerGuestDesk({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

@@ -134,7 +134,7 @@ export function registerTimeClock({ app, staff, h }) {
     const swaps = h.peopleAct ? h.peopleAct.openSwapsFor(user.id).map((w) => ({ id: w.id, day: w.start_local.slice(0, 10), start: w.start_local.slice(11), end: w.end_local.slice(11), position: w.role_note || '', from: w.from_name.split(' ')[0], note: w.note || '' })) : [];
     return { upcoming, timeOff, gear: h.gearHeldBy?.(user.id) || [], quizzes, hourlyCents: u?.hourly_cents || 0, openSwaps: swaps,
       availability: h.peopleAct ? h.peopleAct.availabilityOf(user.id) : [], lineup: h.lineupFor?.(today) || null, sidework: h.sideworkFor?.(user.id) || [], survey: h.surveyFor?.(user.id) || null,
-      timesheet: h.timesheetFor?.(user.id) || null, openShifts: h.openShiftsFor?.(user.id) || [], policies: h.policiesFor?.(user.id) || [] };
+      timesheet: h.timesheetFor?.(user.id) || null, openShifts: h.openShiftsFor?.(user.id) || [], policies: h.policiesFor?.(user.id) || [], pto: h.ptoFor?.(user.id) || null };
   };
   app.post('/api/auth/timecard', wrap(async (req, res) => {
     const ip = clientIp(req); const wait = loginBlocked(ip);
