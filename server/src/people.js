@@ -77,9 +77,11 @@ export function registerPeople({ app, staff, io, h }) {
     timeOff(user, b, ip) {
       if (b.end < b.start) throw err('The last day is before the first day');
       if (b.start < localToday()) throw err('Pick days from today on');
+      const bl = h.blackoutFor?.(b.start, b.end) || [];
+      if (bl[0]?.mode === 'block') throw err(`Time off isn't available ${bl[0].start_date === bl[0].end_date ? `on ${bl[0].start_date}` : `${bl[0].start_date} to ${bl[0].end_date}`}: ${bl[0].reason}`, 409);
       db.prepare('INSERT INTO time_off (user_id, start_date, end_date, reason) VALUES (?,?,?,?)').run(user.id, b.start, b.end, b.reason || null);
       const clash = db.prepare('SELECT COUNT(*) n FROM schedule WHERE user_id = ? AND substr(start_local,1,10) BETWEEN ? AND ?').get(user.id, b.start, b.end).n;
-      tellManagers(`${getSettings().business_name}: time off request`, `${user.name} asked for ${b.start}${b.end !== b.start ? ` to ${b.end}` : ''} off${clash ? ` (they're scheduled for ${clash} shift${clash === 1 ? '' : 's'})` : ''}.`);
+      tellManagers(`${getSettings().business_name}: time off request`, `${user.name} asked for ${b.start}${b.end !== b.start ? ` to ${b.end}` : ''} off${clash ? ` (they're scheduled for ${clash} shift${clash === 1 ? '' : 's'})` : ''}${bl.length ? `. Note: this is during a blackout (${bl[0].reason})` : ''}.`);
       audit(user, 'timeoff.request', `${b.start}..${b.end}`, ip); notifyStaff('shifts');
     },
     cancelTimeOff(user, id) { db.prepare("UPDATE time_off SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status IN ('pending','approved')").run(id, user.id); notifyStaff('shifts'); },

@@ -253,6 +253,7 @@ export function registerBooks({ staff, h }) {
     const room = sub - Math.min(o.discount_cents, sub);
     if (room <= 0) throw err('Nothing left to comp', 409);
     const want = b.amountCents ?? Math.round((sub * b.percent) / 100); const amount = Math.min(want, room);
+    const overOk = h.compCheck?.(req, amount);
     const disc = Math.min(o.discount_cents, sub) + amount;
     const tax = o.tax_exempt ? 0 : Math.round(((sub - disc) * Number(getSettings().tax_rate)) / 100);
     db.transaction(() => {
@@ -260,6 +261,7 @@ export function registerBooks({ staff, h }) {
       db.prepare('INSERT INTO void_log (kind, order_id, amount_cents, reason, note, user_id, approved_by, at) VALUES (?,?,?,?,?,?,?,?)').run('comp', o.id, amount, b.reason, b.note, req.user.id, req.approvedBy?.id || null, nowSql());
     })();
     audit(req.user, 'order.comp', `#${o.number} ${(amount / 100).toFixed(2)} ${b.reason}${req.approvedBy ? ` (approved by ${req.approvedBy.name})` : ''}`, clientIp(req));
+    if (overOk) audit(req.user, 'comp.over_ok', `#${o.number} ${(amount / 100).toFixed(2)} over the monthly allowance, approved by ${overOk.name}`, clientIp(req));
     notifyStaff('orders');
     res.json({ ok: true, compCents: amount, totalCents: sub - disc + tax + (o.fee_cents || 0) });
   });

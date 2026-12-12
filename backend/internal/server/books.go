@@ -1067,6 +1067,10 @@ func (a *App) registerBooks(rt *router) {
 		if room < amount {
 			amount = room
 		}
+		overOk, err := c.backroomCompCheck(by, amount)
+		if err != nil {
+			return err
+		}
 		disc := disc0 + amount
 		var tax int64
 		if !truthy(o["tax_exempt"]) {
@@ -1090,6 +1094,11 @@ func (a *App) registerBooks(rt *router) {
 		}
 		if err := c.Audit("order.comp", fmt.Sprintf("#%v %s %s%s", o["number"], dollars(amount), str(b["reason"]), approvedNote(by, " (approved by %s)"))); err != nil {
 			return err
+		}
+		if overOk != nil {
+			if err := c.Audit("comp.over_ok", fmt.Sprintf("#%v %s over the monthly allowance, approved by %s", o["number"], dollars(amount), overOk.Name)); err != nil {
+				return err
+			}
 		}
 		c.Notify("orders")
 		return c.JSON(M{"ok": true, "compCents": amount, "totalCents": total})

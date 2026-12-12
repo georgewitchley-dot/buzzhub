@@ -186,6 +186,18 @@ func (c *C) peopleActTimeOff(u *auth.User, b valid.M, ip string) error {
 	if start < c.teamToday() {
 		return bad("Pick days from today on")
 	}
+	bl, err := c.backroomBlackoutFor(start, end)
+	if err != nil {
+		return err
+	}
+	if len(bl) > 0 && str(bl[0]["mode"]) == "block" {
+		b0 := bl[0]
+		when := "on " + str(b0["start_date"])
+		if str(b0["start_date"]) != str(b0["end_date"]) {
+			when = str(b0["start_date"]) + " to " + str(b0["end_date"])
+		}
+		return conflict(fmt.Sprintf("Time off isn't available %s: %s", when, str(b0["reason"])))
+	}
 	if _, err := c.Run(`INSERT INTO time_off (user_id, start_date, end_date, reason) VALUES (?,?,?,?)`, u.ID, start, end, orNil(b["reason"])); err != nil {
 		return err
 	}
@@ -200,6 +212,9 @@ func (c *C) peopleActTimeOff(u *auth.User, b valid.M, ip string) error {
 	msg += " off"
 	if clash > 0 {
 		msg += fmt.Sprintf(" (they're scheduled for %d shift%s)", clash, peoplePlural(clash, "", "s"))
+	}
+	if len(bl) > 0 {
+		msg += ". Note: this is during a blackout (" + str(bl[0]["reason"]) + ")"
 	}
 	c.peopleTellManagers(c.S()["business_name"]+": time off request", msg+".")
 	if err := c.AuditAs(u, "timeoff.request", start+".."+end, ip); err != nil {

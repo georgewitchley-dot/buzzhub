@@ -698,20 +698,20 @@ func (a *App) registerCrew(rt *router) {
 		money := func(v any) string { return dollars(roundJS(f64(v))) }
 		people := crewList(p["people"])
 		if format == "gusto" {
-			rows := [][]any{{"first_name", "last_name", "employee_id", "regular_hours", "overtime_hours", "paycheck_tips", "cash_tips"}}
+			rows := [][]any{{"first_name", "last_name", "employee_id", "regular_hours", "overtime_hours", "paycheck_tips", "cash_tips", "holiday_pay"}}
 			for _, x := range people {
 				parts := strings.Fields(str(x["name"]))
 				f, l := "", ""
 				if len(parts) > 0 {
 					f, l = parts[0], strings.Join(parts[1:], " ")
 				}
-				rows = append(rows, []any{f, l, idOf(x), x["regular"], x["overtime"], money(x["tipsCents"]), money(x["declaredTipsCents"])})
+				rows = append(rows, []any{f, l, idOf(x), x["regular"], x["overtime"], money(x["tipsCents"]), money(x["declaredTipsCents"]), money(x["premiumPayCents"])})
 			}
 			return crewCSV(rows), nil
 		}
 		co := c.S()["adp_company_code"]
 		batch := "BH" + strings.ReplaceAll(str(p["to"]), "-", "")
-		rows := [][]any{{"Co Code", "Batch ID", "File #", "Employee Name", "Reg Hours", "O/T Hours", "Earnings 3 Code", "Earnings 3 Amount", "Earnings 4 Code", "Earnings 4 Amount"}}
+		rows := [][]any{{"Co Code", "Batch ID", "File #", "Employee Name", "Reg Hours", "O/T Hours", "Earnings 3 Code", "Earnings 3 Amount", "Earnings 4 Code", "Earnings 4 Amount", "Earnings 5 Code", "Earnings 5 Amount"}}
 		for _, x := range people {
 			t3, a3, t4, a4 := "", "", "", ""
 			if truthy(x["tipsCents"]) {
@@ -720,7 +720,11 @@ func (a *App) registerCrew(rt *router) {
 			if truthy(x["declaredTipsCents"]) {
 				t4, a4 = "CT", money(x["declaredTipsCents"])
 			}
-			rows = append(rows, []any{co, batch, idOf(x), x["name"], x["regular"], x["overtime"], t3, a3, t4, a4})
+			t5, a5 := "", ""
+			if truthy(x["premiumPayCents"]) {
+				t5, a5 = "HOL", money(x["premiumPayCents"])
+			}
+			rows = append(rows, []any{co, batch, idOf(x), x["name"], x["regular"], x["overtime"], t3, a3, t4, a4, t5, a5})
 		}
 		return crewCSV(rows), nil
 	}

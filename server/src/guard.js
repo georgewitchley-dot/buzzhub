@@ -252,7 +252,7 @@ export function registerGuard({ app, staff, io, h }) {
   });
 
   /* ---------- manager approval for risky actions ---------- */
-  const ACTIONS = { void: 'Void an order', discount: 'Give a big discount', refund: 'Refund an order', cash_close: 'Close the cash drawer', nosale: 'Open the cash drawer without a sale' };
+  const ACTIONS = { void: 'Void an order', discount: 'Give a big discount', refund: 'Refund an order', cash_close: 'Close the cash drawer', nosale: 'Open the cash drawer without a sale', comp_over: 'Comp past the monthly allowance' };
   staff.post('/approve', authLimiter, wrap(async (req, res) => {
     const ip = clientIp(req);
     const wait = loginBlocked(ip); if (wait) return res.status(429).json({ error: `Locked for ${wait}s` });
@@ -260,6 +260,7 @@ export function registerGuard({ app, staff, io, h }) {
     const approver = await findUserByPin(pin);
     if (!approver) { recordLoginFail(ip); h.onBadPin(ip); audit(req.user, 'approve.fail', ACTIONS[action], ip); return res.status(401).json({ error: 'Wrong PIN' }); }
     if (ROLE_RANK[approver.role] < ROLE_RANK.manager) return res.status(403).json({ error: `${approver.name} can't approve this. A manager or owner has to.` });
+    if (action === 'comp_over' && approver.role !== 'owner') return res.status(403).json({ error: `${approver.name} can't approve this. The owner has to.` });
     clearLoginFails(ip);
     const token = jwt.sign({ typ: 'approval', loc: currentSlug(), act: action, by: approver.id, for: req.user.id, ref: ref || null }, SECRET, { expiresIn: '2m' });
     audit(req.user, 'approve.ok', `${ACTIONS[action]} approved by ${approver.name}`, ip);

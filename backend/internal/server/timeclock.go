@@ -351,8 +351,12 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	blackouts, err := c.backroomUpcomingBlackouts()
+	if err != nil {
+		return nil, err
+	}
 	return M{"upcoming": upcoming, "timeOff": timeOff, "gear": gear, "quizzes": quizzes, "hourlyCents": hourly, "openSwaps": openSwaps, "availability": avail, "lineup": lineup, "sidework": sidework,
-		"survey": survey, "timesheet": timesheet, "openShifts": openShifts, "policies": policies, "pto": pto}, nil
+		"survey": survey, "timesheet": timesheet, "openShifts": openShifts, "policies": policies, "pto": pto, "blackouts": blackouts}, nil
 }
 
 func (a *App) registerTimeClock(rt *router) {

@@ -82,6 +82,15 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Watch list today**: today's waitlist and bookings checked against the guest watch list, shown at the host stand.
 - **Check-backs**: a phone nudge to the server a couple of minutes after their table's food is ready, and each server's check-back rate.
 - **Booking waitlist**: on a full day, guests ask to be told when a time opens, and get a push and email the moment someone cancels.
+- **Pest control log**: staff report sightings by area, managers log the pest company's visits, treatments and next due date, and print the record for an inspector.
+- **Driver cash check-out**: each driver's cash from deliveries, less the cash tips they keep, plus their float, counted and settled at the end of the shift.
+- **Comp allowance**: a monthly comp limit for each manager; past it the owner approves with their PIN.
+- **Time-off blackouts**: block or flag time-off requests on holidays and big days, with a reason staff see when they ask.
+- **Holiday pay**: days that pay time-and-a-half or a flat bonus, added to payroll and the Gusto and ADP files on their own.
+- **Spend per guest**: average check per guest by time of day, weekday, server and week.
+- **Delivery app prices**: a markup per app, single-item prices, what you keep after the app's cut and food cost, and a price list to download.
+- **Set menus**: prix fixe and tasting menus with a choice per course and one price per guest, rung in by seat and fired by course.
+- **Theme nights**: weekly nights like trivia on a shared calendar, with sales compared to a normal night.
 
 ## Sidework, safety and the bar
 

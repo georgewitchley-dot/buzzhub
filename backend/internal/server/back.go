@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -149,6 +150,8 @@ type backPerson struct {
 	Regular, Overtime         float64
 	Shifts, NoBreak, Declared int64
 	OpenShift                 bool
+	Premium                   float64
+	PremDays                  []string
 }
 
 func (c *C) backPayroll(from, to string) (M, error) {
@@ -167,6 +170,10 @@ func (c *C) backPayroll(from, to string) (M, error) {
 	order := []int64{}
 	weekHours := map[string]float64{}
 	breakAfter := backNum(s["break_after_hours"], 6)
+	prem, err := c.backroomPremiumDaysIn(from, to)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
 		d := backLocalDate(str(r["clock_in"]), tz)
 		wk := backWeekStartOf(d, startDow)
@@ -192,6 +199,19 @@ func (c *C) backPayroll(from, to string) (M, error) {
 		if r["clock_out"] == nil {
 			p.OpenShift = true
 		}
+		if pd := prem[d]; pd != nil {
+			seen := slices.Contains(p.PremDays, d)
+			if str(pd["kind"]) == "bonus" {
+				if !seen {
+					p.Premium += f64(pd["bonus_cents"])
+				}
+			} else {
+				p.Premium += hrs * float64(p.Rate) * (f64(pd["multiplier"]) - 1)
+			}
+			if !seen {
+				p.PremDays = append(p.PremDays, d)
+			}
+		}
 		if hrs > breakAfter && !truthy(r["break_minutes"]) {
 			p.NoBreak++
 		}
@@ -216,10 +236,11 @@ func (c *C) backPayroll(from, to string) (M, error) {
 		regPay := roundJS(reg * float64(p.Rate))
 		otPay := roundJS(ot * float64(p.Rate) * 1.5)
 		tip := tipMap[p.UserID]
-		gross := regPay + otPay + tip
+		premPay := roundJS(p.Premium)
+		gross := regPay + otPay + premPay + tip
 		out = append(out, M{"userId": p.UserID, "name": p.Name, "role": p.Role, "rateCents": p.Rate, "regular": reg, "overtime": ot, "shifts": p.Shifts,
 			"openShift": p.OpenShift, "noBreak": p.NoBreak, "declared": p.Declared, "declaredTipsCents": p.Declared, "regularPayCents": regPay,
-			"overtimePayCents": otPay, "tipsCents": tip, "grossCents": gross})
+			"overtimePayCents": otPay, "premiumPayCents": premPay, "premiumDays": len(p.PremDays), "tipsCents": tip, "grossCents": gross})
 		tHours = backRound(tHours+reg+ot, 2)
 		tOT = backRound(tOT+ot, 2)
 		tGross += gross
@@ -903,11 +924,11 @@ func (a *App) registerBack(rt *router) {
 		}
 		if format == "csv" {
 			rows := []string{}
-			head := []any{"Name", "Role", "Shifts", "Regular hours", "Overtime hours", "Hourly rate", "Regular pay", "Overtime pay", "Tips paid", "Cash tips declared", "Gross"}
+			head := []any{"Name", "Role", "Shifts", "Regular hours", "Overtime hours", "Hourly rate", "Regular pay", "Overtime pay", "Tips paid", "Cash tips declared", "Holiday pay", "Gross"}
 			all := [][]any{head}
 			for _, x := range p["people"].([]M) {
 				all = append(all, []any{x["name"], x["role"], x["shifts"], x["regular"], x["overtime"], dollars(i64(x["rateCents"])), dollars(i64(x["regularPayCents"])),
-					dollars(i64(x["overtimePayCents"])), dollars(i64(x["tipsCents"])), dollars(i64(x["declaredTipsCents"])), dollars(i64(x["grossCents"]))})
+					dollars(i64(x["overtimePayCents"])), dollars(i64(x["tipsCents"])), dollars(i64(x["declaredTipsCents"])), dollars(i64(x["premiumPayCents"])), dollars(i64(x["grossCents"]))})
 			}
 			for _, r := range all {
 				cells := []string{}

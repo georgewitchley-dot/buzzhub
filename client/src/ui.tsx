@@ -93,7 +93,7 @@ export function ToastProvider({ children }: { children?: React.ReactNode }) {
 }
 
 /* ---------- manager approval (PIN) for risky actions ---------- */
-const ACTION_TEXT = { void: 'void this order', discount: 'give this discount', refund: 'refund this order', cash_close: 'close the cash drawer' };
+const ACTION_TEXT = { void: 'void this order', discount: 'give this discount', refund: 'refund this order', cash_close: 'close the cash drawer', comp_over: 'comp past the monthly allowance' };
 export function ApprovalHost() {
   const [req, setReq] = useState(null); // { action, resolve }
   const [pin, setPin] = useState('');
@@ -113,8 +113,8 @@ export function ApprovalHost() {
     done(d.token);
   };
   return (
-    <Modal title="Manager approval" onClose={() => done(null)}>
-      <p className="muted" style={{ margin: 0 }}>A manager or owner needs to enter their PIN to {ACTION_TEXT[req.action] || 'do this'}. It's recorded in the security log.</p>
+    <Modal title={req.action === 'comp_over' ? 'Owner approval' : 'Manager approval'} onClose={() => done(null)}>
+      <p className="muted" style={{ margin: 0 }}>{req.action === 'comp_over' ? 'The owner needs' : 'A manager or owner needs'} to enter their PIN to {ACTION_TEXT[req.action] || 'do this'}. It's recorded in the security log.</p>
       <form className="stack" onSubmit={submit}>
         <input className="input" type="password" inputMode="numeric" autoComplete="off" pattern="\d{4,8}" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="Manager PIN" aria-label="Manager PIN" style={{ fontSize: 22, letterSpacing: 6, textAlign: 'center', height: 54 }} />
         {err && <div className="lock-msg">{err}</div>}
