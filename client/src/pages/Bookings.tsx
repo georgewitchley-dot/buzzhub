@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, fmtSlot } from '../lib';
 import { useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { WatchToday } from './GuestDesk';
 import { Timeline } from './More';
 import { useCustomerModal } from './Field';
 
@@ -35,6 +36,7 @@ export default function Bookings() {
           </div>
         )}
       </PageHead>
+      <WatchToday />
 
       {tab === 'timeline' ? <Timeline /> : tab === 'customers' ? (
         <section className="panel"><table className="list">

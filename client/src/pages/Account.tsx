@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Aurora from '../bits/Aurora';
 import { api, applyAccent, enablePush, fmtSlot, isIOS, isStandalone, money, pushIsOn, registerSW, setManifest, useLenis, withLoc } from '../lib';
+import { MyWishes, WishForm } from './GuestDesk';
 import { Puck } from '../ui';
 import { AccountClub } from './Club';
 import { ReferralCard } from './House';
@@ -49,6 +50,7 @@ function Booker({ info, onBooked }: { info?: any; onBooked?: any; }) {
   const [notes, setNotes] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [wishTick, setWishTick] = useState(0);
 
   const loadSlots = useCallback(() => { if (date) { setSlots(null); setTime(''); api(`/c/slots?date=${date}`).then((r) => setSlots(r.slots)); } }, [date]);
   useEffect(() => { loadSlots(); }, [loadSlots]);
@@ -66,6 +68,7 @@ function Booker({ info, onBooked }: { info?: any; onBooked?: any; }) {
   const open = (slots || []).filter((s) => s.left > 0);
   return (
     <div className="stack">
+      <MyWishes tick={wishTick} />
       {info.services.length > 0 && (
         <label className="field"><span>What would you like?</span>
           <select className="input" value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
@@ -82,7 +85,7 @@ function Booker({ info, onBooked }: { info?: any; onBooked?: any; }) {
         </div>
       </div>
       <div className="field"><span>Time</span>
-        {slots === null ? <span className="muted">Checking openings…</span> : open.length === 0 ? <span className="muted">No openings this day. Try another.</span> : (
+        {slots === null ? <span className="muted">Checking openings…</span> : open.length === 0 ? (slots.length ? <><span className="muted">This day is full.</span><WishForm key={date} date={date} onDone={() => setWishTick((n) => n + 1)} /></> : <span className="muted">No openings this day. Try another.</span>) : (
           <div className="slot-grid">{open.map((s) => <button key={s.time} type="button" className={`btn sm ${time === s.time ? 'primary' : ''}`} onClick={() => setTime(s.time)}>{fmtSlot(`${date} ${s.time}`).time}</button>)}</div>
         )}
       </div>

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { BudgetPanel, PtoPanel } from './Ledger';
+import { CheckbackPanel } from './GuestDesk';
 import { api, imageToPng, logoUrl, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PrintSign } from './PrintSign';
@@ -345,6 +347,9 @@ const SECTIONS: SettingsSection[] = [
   { id: 'mileage', group: 'team', title: 'Driver mileage', words: 'delivery driver miles reimbursement rate gas car round trip', render: ({ f, setF }) => <MileagePanel f={f} setF={setF} /> },
   { id: 'minors', group: 'team', title: 'Staff under 18', words: 'minor teen child labor hours school curfew age 16 17', render: ({ f, setF }) => <MinorsPanel f={f} setF={setF} /> },
   { id: 'survey', group: 'team', title: 'Staff survey', words: 'pulse anonymous feedback morale engagement questions monthly', render: ({ f, setF }) => <SurveyPanel f={f} setF={setF} /> },
+  { id: 'pto', group: 'team', title: 'Paid time off', words: 'pto sick leave vacation accrual hours earned cap balance', render: ({ f, setF }) => <PtoPanel f={f} setF={setF} /> },
+  { id: 'checkback', group: 'guests', title: 'Check-backs', words: 'check back table two minutes two bites server nudge', render: ({ f, setF }) => <CheckbackPanel f={f} setF={setF} /> },
+  { id: 'budget', group: 'business', title: 'Purchase budget', words: 'food cost drinks supplies spend percent sales budget bills alert', render: ({ f, setF }) => <BudgetPanel f={f} setF={setF} /> },
   { id: 'timesheet', group: 'team', title: 'Timesheet sign-off', words: 'hours confirm dispute payroll timecard sign', render: ({ f, setF }) => <TimesheetPanel f={f} setF={setF} /> },
   { id: 'needs', group: 'guests', title: 'High chairs and boosters', words: 'kids children accessibility wheelchair booster high chair', render: ({ f, setF }) => <NeedsPanel f={f} setF={setF} /> },
   { id: 'rest', group: 'team', title: 'Rest between shifts', words: 'clopen close open rest hours schedule predictive scheduling', render: ({ f, setF }) => <RestPanel f={f} setF={setF} /> },

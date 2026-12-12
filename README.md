@@ -72,6 +72,16 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **High chairs and access**: note high chairs, boosters, wheelchair access and other needs on bookings and waiting parties, and get a warning when you'd need more than you own at once.
 - **86 history**: everything that sold out, when, for how long and how often, with an estimate of the sales it cost.
 - **Section history**: who worked which floor section and when, with orders, sales, tips and sales per hour for each section, each server's share of the best section, and a one-tap suggested rotation for the people on the clock.
+- **Food cost: recipes vs counts**: what recipes say you used for what you sold, next to what stock counts found, with the unexplained cost per ingredient.
+- **Price simulator**: try new menu prices and see estimated sales, revenue, food cost and profit, using how guests reacted to your own past price changes.
+- **Purchase budget**: weekly food, drinks and supplies bills as a share of sales, with an owner alert when a week goes over.
+- **Paid-outs**: sort drawer paid-outs by category, note who was paid and attach the receipt photo.
+- **Paid time off**: hours earned per hours worked with a cap, time taken and adjustments, and the balance on the clock-in screen.
+- **Product recalls**: log a recall, see if you have it in stock, record what was pulled, thrown out or sent back, and keep the record for inspectors.
+- **House accounts**: charge orders to a business's tab with a credit limit, record payments and print or email a monthly statement.
+- **Watch list today**: today's waitlist and bookings checked against the guest watch list, shown at the host stand.
+- **Check-backs**: a phone nudge to the server a couple of minutes after their table's food is ready, and each server's check-back rate.
+- **Booking waitlist**: on a full day, guests ask to be told when a time opens, and get a push and email the moment someone cancels.
 
 ## Sidework, safety and the bar
 

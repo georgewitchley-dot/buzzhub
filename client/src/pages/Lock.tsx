@@ -4,6 +4,7 @@ import Aurora from '../bits/Aurora';
 import SplitText from '../bits/SplitText';
 import ShinyText from '../bits/ShinyText';
 import { api, setLoc, money } from '../lib';
+import { LockPto } from './Ledger';
 import { Puck } from '../ui';
 import { LockSidework } from './Sidework';
 import { LockSurvey } from './TeamCare';
@@ -181,6 +182,7 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
           </section>
         )}
         {x.timesheet && <section className="tc-box"><LockTimesheet sheet={x.timesheet} onSend={(body) => ask('timesheet', body, body.ok ? 'Thanks. Your hours are confirmed.' : 'Sent. A manager will look at it before payroll.')} /></section>}
+        {x.pto && <section className="tc-box"><LockPto pto={x.pto} /></section>}
         {x.policies?.length > 0 && <section className="tc-box"><LockPolicies list={x.policies} busy={busy} onSign={(id) => ask('policy_sign', { id }, 'Signed. Thank you.')} /></section>}
         {x.openShifts?.some((o: any) => !o.clash) && <section className="tc-box"><LockOpenShifts list={x.openShifts} busy={busy} onClaim={(id) => ask('open_claim', { id }, "It's yours. It's on your schedule now.")} /></section>}
         {x.survey && <section className="tc-box"><LockSurvey survey={x.survey} onSend={(body) => ask('survey', body, body.skip ? 'Skipped until next month' : 'Thanks. Your answers are anonymous.')} /></section>}
