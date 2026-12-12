@@ -89,6 +89,8 @@
  "display_idle": "1",
  "display_version": "1",
  "driver_float_cents": "0",
+ "employee_discount_cap_cents": "0",
+ "employee_discount_pct": "0",
  "eod_print": "0",
  "eod_print_hour": "23",
  "fee_rates": "{\"card\":[2.6,15],\"online\":[2.9,30],\"venmo\":[1.9,10],\"cashapp\":[2.75,0],\"paypal\":[3.49,49],\"paypalme\":[3.49,49],\"zelle\":[0,0],\"cash\":[0,0],\"gift\":[0,0],\"other\":[0,0]}",

@@ -406,6 +406,8 @@ var settingsFields = []field{
 	{"checkback_minutes", valid.Coerce().Int().Min(0).Max(30)},
 	{"comp_limit_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
 	{"driver_float_cents", valid.Coerce().Int().Min(0).Max(100000)},
+	{"employee_discount_pct", valid.Coerce().Int().Min(0).Max(100)},
+	{"employee_discount_cap_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
 }
 
 var settingsSchema = func() *valid.ObjectS {
