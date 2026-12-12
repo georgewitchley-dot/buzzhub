@@ -135,10 +135,10 @@ export function registerShiftRules({ staff, h }) {
     const months = Number(getSettings().pay_review_months) || 0; const today = localToday();
     const people = db.prepare("SELECT id, name, role, hourly_cents, created_at FROM users WHERE active = 1 AND role <> 'owner' ORDER BY name, id").all().map((u) => {
       const last = db.prepare('SELECT * FROM pay_rates WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(u.id);
-      const lastRaise = db.prepare("SELECT * FROM pay_rates WHERE user_id = ? AND kind = 'change' AND new_cents > COALESCE(old_cents, 0) ORDER BY id DESC LIMIT 1").get(u.id);
+      const lastRaise = db.prepare("SELECT * FROM pay_rates WHERE user_id = ? AND kind = 'change' AND COALESCE(old_cents, 0) > 0 AND new_cents > old_cents ORDER BY id DESC LIMIT 1").get(u.id);
       const since = (last?.at || u.created_at).slice(0, 10);
       const dueOn = months ? addDays(since, Math.round(months * 30.4)) : null;
-      return { userId: u.id, name: u.name, role: u.role, hourlyCents: u.hourly_cents, lastRaiseAt: lastRaise?.at || null, lastRaiseCents: lastRaise ? lastRaise.new_cents - (lastRaise.old_cents || 0) : null,
+      return { userId: u.id, name: u.name, role: u.role, hourlyCents: u.hourly_cents, lastRaiseAt: lastRaise?.at || null, lastRaiseCents: lastRaise ? lastRaise.new_cents - lastRaise.old_cents : null,
         lastReviewOn: since, reviewDueOn: dueOn, reviewDue: Boolean(dueOn && dueOn <= today), changes: db.prepare("SELECT COUNT(*) c FROM pay_rates WHERE user_id = ? AND kind = 'change'").get(u.id).c };
     });
     const history = db.prepare('SELECT r.*, u.name FROM pay_rates r LEFT JOIN users u ON u.id = r.user_id ORDER BY r.id DESC LIMIT 100').all().map((r) => ({ ...rateView(r), userId: r.user_id, name: r.name || '?' }));
