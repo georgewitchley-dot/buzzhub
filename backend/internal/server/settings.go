@@ -419,6 +419,12 @@ var settingsFields = []field{
 	{"staff_referral_bonus_cents", valid.Coerce().Int().Min(0).Max(1_000_000)},
 	{"staff_referral_days", valid.Coerce().Int().Min(1).Max(365)},
 	{"line_clean_days", valid.Coerce().Int().Min(0).Max(90)},
+	{"fair_notice_days", valid.Coerce().Int().Min(0).Max(30)},
+	{"fair_premium_cents", valid.Coerce().Int().Min(0).Max(100_000)},
+	{"pay_review_months", valid.Coerce().Int().Min(0).Max(36)},
+	{"noshow_flag_count", valid.Coerce().Int().Min(0).Max(10)},
+	{"noshow_block", valid.Enum("0", "1")},
+	{"donation_budget_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
 }
 
 var settingsSchema = func() *valid.ObjectS {

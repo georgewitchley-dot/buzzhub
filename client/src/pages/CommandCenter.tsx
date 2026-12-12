@@ -61,6 +61,8 @@ import { CheckFees, Pairings, LostSales, CashDrops } from './CheckAdds';
 import { Hiring, MysteryShops, Shoutouts } from './TeamCycle';
 import { DrawerCounts, LineCleaning, Merchandise, RecipeHistory, TipAdjustments } from './OpsBook';
 import { InterviewKits, PayAdvances, ReferralBonuses, ShadowShifts } from './CrewPath';
+import { FairSchedule, HoursWanted, PayRates, ServiceLog } from './ShiftRules';
+import { Donations, Meters, NoShows, Substitutions, SupplierContracts } from './BackLine';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -93,6 +95,7 @@ const NAV = [
   { g: 'front', to: '/chats', icon: 'bell', label: 'Messages', chat: true, when: (s) => s?.chat_enabled === '1' },
   { g: 'front', to: '/bookings', icon: 'calendar', label: 'Bookings', when: (s) => s?.booking_enabled === '1' },
   { g: 'front', to: '/booking-waitlist', icon: 'list', label: 'Waiting for a booking', min: 'manager', when: (s) => s?.booking_enabled === '1' },
+  { g: 'front', to: '/no-shows', icon: 'calendar', label: 'No-shows', min: 'manager', when: (s) => s?.booking_enabled === '1' },
   { g: 'front', to: '/floor', icon: 'floor', label: 'Floor', when: (s) => s?.business_type !== 'service' },
   { g: 'front', to: '/sections', icon: 'floor', label: 'Floor sections', when: (s) => s?.business_type === 'restaurant' },
   { g: 'front', to: '/section-history', icon: 'chart', label: 'Section history', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
@@ -118,11 +121,13 @@ const NAV = [
   { g: 'sell', to: '/tip-adjustments', icon: 'cash', label: 'Tip adjustments', min: 'manager' },
   { g: 'sell', to: '/lost-sales', icon: 'list', label: 'Lost sales' },
   { g: 'sell', to: '/walkouts', icon: 'shield', label: 'Walkouts', min: 'manager', when: (s) => s?.business_type !== 'service' },
+  { g: 'sell', to: '/service-log', icon: 'glass', label: 'Alcohol service log' },
   { g: 'sell', to: '/employee-discount', icon: 'gift', label: 'Employee discount', min: 'manager' },
   { g: 'sell', to: '/counter', icon: 'register', label: 'Counter tools' },
   { g: 'kitchen', to: '/kitchen', icon: 'flame', label: 'Kitchen', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/cooling', icon: 'flame', label: 'Cooling log', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/allergens-chart', icon: 'list', label: 'Allergen chart' },
+  { g: 'kitchen', to: '/substitutions', icon: 'list', label: 'Ingredient swaps' },
   { g: 'kitchen', to: '/waste', icon: 'box', label: 'Waste' },
   { g: 'kitchen', to: '/recalls', icon: 'shield', label: 'Product recalls', min: 'manager' },
   { g: 'kitchen', to: '/pest-log', icon: 'shield', label: 'Pest control log' },
@@ -146,6 +151,7 @@ const NAV = [
   { g: 'stock', to: '/storage-map', icon: 'box', label: 'Storage map', min: 'manager' },
   { g: 'stock', to: '/purchasing', icon: 'bag', label: 'Purchasing', min: 'manager' },
   { g: 'stock', to: '/supplier-prices', icon: 'bag', label: 'Supplier prices', min: 'manager' },
+  { g: 'stock', to: '/supplier-contracts', icon: 'bag', label: 'Supplier contracts', min: 'manager' },
   { g: 'stock', to: '/standing-orders', icon: 'bag', label: 'Standing orders', min: 'manager' },
   { g: 'stock', to: '/delivery-problems', icon: 'bag', label: 'Delivery problems', min: 'manager' },
   { g: 'stock', to: '/breakage', icon: 'glass', label: 'Breakage' },
@@ -167,7 +173,9 @@ const NAV = [
   { g: 'team', to: '/certificates', icon: 'check', label: 'Certificates' },
   { g: 'team', to: '/overtime-requests', icon: 'clock', label: 'Overtime requests', min: 'manager' },
   { g: 'team', to: '/shifts', icon: 'clock', label: 'Shifts' },
+  { g: 'team', to: '/fair-schedule', icon: 'calendar', label: 'Fair schedule', min: 'manager' },
   { g: 'team', to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
+  { g: 'team', to: '/hours-wanted', icon: 'clock', label: 'Hours wanted' },
   { g: 'team', to: '/open-shifts', icon: 'calendar', label: 'Open shifts' },
   { g: 'team', to: '/handbook', icon: 'list', label: 'Staff handbook' },
   { g: 'team', to: '/lineup', icon: 'list', label: 'Pre-shift lineup' },
@@ -193,6 +201,7 @@ const NAV = [
   { g: 'team', to: '/tipouts', icon: 'cash', label: 'Tip-outs', min: 'manager' },
   { g: 'team', to: '/tip-credit', icon: 'cash', label: 'Tip credit check', min: 'owner' },
   { g: 'team', to: '/payroll', icon: 'clock', label: 'Payroll', min: 'owner' },
+  { g: 'team', to: '/pay-rates', icon: 'cash', label: 'Pay rates', min: 'owner' },
   { g: 'team', to: '/pay-advances', icon: 'cash', label: 'Pay advances', min: 'owner' },
   { g: 'team', to: '/labor-areas', icon: 'chart', label: 'Labor by area', min: 'owner', when: (s) => s?.business_type !== 'service' },
   { g: 'team', to: '/coaching', icon: 'star', label: 'Server coaching', min: 'manager' },
@@ -206,6 +215,7 @@ const NAV = [
   { g: 'guests', to: '/catering', icon: 'calendar', label: 'Catering', min: 'manager' },
   { g: 'guests', to: '/catering-gear', icon: 'box', label: 'Catering equipment', min: 'manager' },
   { g: 'guests', to: '/local-events', icon: 'calendar', label: 'Local events', min: 'manager' },
+  { g: 'guests', to: '/donations', icon: 'gift', label: 'Donations', min: 'manager' },
   { g: 'guests', to: '/theme-nights', icon: 'star', label: 'Theme nights' },
   { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
   { g: 'money', to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
@@ -230,6 +240,7 @@ const NAV = [
   { g: 'upkeep', to: '/chemicals', icon: 'shield', label: 'Chemical safety' },
   { g: 'upkeep', to: '/incidents', icon: 'shield', label: 'Incident reports' },
   { g: 'upkeep', to: '/office', icon: 'box', label: 'Back office' },
+  { g: 'upkeep', to: '/meters', icon: 'chart', label: 'Utility meters', min: 'manager' },
   { g: 'admin', to: '/security', icon: 'shield', label: 'Security', min: 'manager' },
   { g: 'admin', to: '/devices', icon: 'print', label: 'Devices', min: 'manager' },
   { g: 'admin', to: '/settings', icon: 'gear', label: 'Settings', min: 'manager' },
@@ -510,6 +521,15 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="pairings" element={<Pairings />} />}
                   {can('manager') && <Route path="check-fees" element={<CheckFees />} />}
                   {can('manager') && <Route path="drawer-counts" element={<DrawerCounts />} />}
+                  {can('manager') && <Route path="fair-schedule" element={<FairSchedule />} />}
+                  {can('owner') && <Route path="pay-rates" element={<PayRates />} />}
+                  <Route path="hours-wanted" element={<HoursWanted />} />
+                  <Route path="service-log" element={<ServiceLog />} />
+                  {can('manager') && <Route path="no-shows" element={<NoShows />} />}
+                  {can('manager') && <Route path="donations" element={<Donations />} />}
+                  <Route path="substitutions" element={<Substitutions />} />
+                  {can('manager') && <Route path="meters" element={<Meters />} />}
+                  {can('manager') && <Route path="supplier-contracts" element={<SupplierContracts />} />}
                   {can('manager') && <Route path="tip-adjustments" element={<TipAdjustments />} />}
                   {can('manager') && <Route path="merchandise" element={<Merchandise />} />}
                   {can('manager') && <Route path="recipe-history" element={<RecipeHistory />} />}

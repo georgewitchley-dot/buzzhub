@@ -118,6 +118,15 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Referral bonuses**: staff who refer a hire earn a bonus once the new person stays long enough.
 - **Shadow shifts**: new hires work their first shifts beside a trainer, who rates them and signs off their training.
 - **Interview scorecards**: the same questions for every applicant, scored 1 to 5, and compared side by side.
+- **Fair schedule**: post the week ahead; later changes are logged with any predictability pay owed.
+- **Pay rates**: every raise with the reason, and who is due a pay review.
+- **Hours wanted**: staff set how many hours they want; managers get a warning when the schedule is outside it.
+- **Alcohol service log**: cut-offs, refused sales, fake IDs and rides, signed by a manager.
+- **No-shows**: repeat no-shows are flagged on Bookings and can be asked to call instead of booking online.
+- **Donations**: track every request, approve or decline, and see whether donated gift cards come back.
+- **Ingredient swaps**: when something runs out, everyone is told which dishes gain an allergen.
+- **Utility meters**: weekly readings, use per day and per check, and spikes flagged.
+- **Supplier contracts**: agreed prices, deliveries billed over them, and a warning before a contract ends.
 
 ## Sidework, safety and the bar
 

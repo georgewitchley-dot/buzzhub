@@ -4,6 +4,7 @@ import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { Forecast } from './Team';
 import { TeamRequests } from './People';
+import { HoursWarnings } from './ShiftRules';
 import { AutoSchedule } from './Smart';
 import { WhosOn } from './Clock';
 import { HandoffNotes, PunchPhotos } from './Crew';
@@ -75,6 +76,7 @@ export default function Shifts() {
           <button className="btn sm" onClick={() => setFrom(addDays(data.from, 7))}>Later</button>
         </div>
       </PageHead>
+      {mgr && <HoursWarnings weekStart={data.from} />}
       <WhosOn />
       <BreakPlanner />
       <PulsePanel />

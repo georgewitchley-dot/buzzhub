@@ -1857,6 +1857,12 @@ func (a *App) registerCore(rt *router) {
 		if c.S()["booking_enabled"] != "1" {
 			return forbidden("Online booking is turned off.")
 		}
+		// repeat no-shows (backline)
+		if blocked, err := c.backlineNoShowBlock(cu.ID); err != nil {
+			return err
+		} else if blocked != "" {
+			return forbidden(blocked)
+		}
 		b, err := c.Body(valid.Object(map[string]valid.Schema{
 			"date": valid.String().Regex(`^\d{4}-\d{2}-\d{2}$`), "time": valid.String().Regex(`^\d{2}:\d{2}$`),
 			"serviceId": valid.Int().Optional(), "partySize": valid.Int().Min(1).Max(20).Optional(), "notes": valid.String().Trim().Max(200).Optional(),
