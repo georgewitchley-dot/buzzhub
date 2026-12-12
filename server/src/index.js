@@ -67,6 +67,8 @@ import { registerBackroom } from './backroom.js';
 import { registerMenuPlus } from './menuplus.js';
 import { registerFrontline } from './frontline.js';
 import { registerMenuLife } from './menulife.js';
+import { registerCheckAdds } from './checkadds.js';
+import { registerTeamCycle } from './teamcycle.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -701,6 +703,11 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     driver_float_cents: z.coerce.number().int().min(0).max(100000),
     employee_discount_pct: z.coerce.number().int().min(0).max(100),
     employee_discount_cap_cents: z.coerce.number().int().min(0).max(10_000_000),
+    corkage_cents: z.coerce.number().int().min(0).max(100_000),
+    corkage_free_bottles: z.coerce.number().int().min(0).max(10),
+    cake_fee_cents: z.coerce.number().int().min(0).max(10_000),
+    bag_fee_cents: z.coerce.number().int().min(0).max(1_000),
+    cash_drop_limit_cents: z.coerce.number().int().min(0).max(10_000_000),
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
@@ -1384,9 +1391,11 @@ registerBackroom({ app, staff, io, h: G });
 registerMenuPlus({ app, staff, io, h: G });
 registerFrontline({ app, staff, io, h: G });
 registerMenuLife({ app, staff, io, h: G });
+registerCheckAdds({ app, staff, io, h: G });
+registerTeamCycle({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
-registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
+registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
 
 app.use('/api/staff', staff);
 
