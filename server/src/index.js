@@ -65,6 +65,8 @@ import { registerLedger } from './ledger.js';
 import { registerGuestDesk } from './guestdesk.js';
 import { registerBackroom } from './backroom.js';
 import { registerMenuPlus } from './menuplus.js';
+import { registerFrontline } from './frontline.js';
+import { registerMenuLife } from './menulife.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -697,6 +699,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     checkback_minutes: z.coerce.number().int().min(0).max(30),
     comp_limit_cents: z.coerce.number().int().min(0).max(10_000_000),
     driver_float_cents: z.coerce.number().int().min(0).max(100000),
+    employee_discount_pct: z.coerce.number().int().min(0).max(100),
+    employee_discount_cap_cents: z.coerce.number().int().min(0).max(10_000_000),
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
@@ -1378,6 +1382,8 @@ registerLedger({ app, staff, io, h: G });
 registerGuestDesk({ app, staff, io, h: G });
 registerBackroom({ app, staff, io, h: G });
 registerMenuPlus({ app, staff, io, h: G });
+registerFrontline({ app, staff, io, h: G });
+registerMenuLife({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

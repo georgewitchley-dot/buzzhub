@@ -8,6 +8,7 @@ import { PayModal } from './Register';
 import { HereChip } from './Pace';
 import { OrderMakeGood, TabsPanel } from './Run';
 import { CompModal, VoidModal } from './Books';
+import { EmployeeDiscountModal, WalkoutModal } from './Frontline';
 
 const LABEL = { held: 'Waiting',  open: 'Open', sent: 'In progress', ready: 'Ready', paid: 'Paid', void: 'Voided' };
 
@@ -39,6 +40,8 @@ export default function Orders() {
   const [receipt, setReceipt] = useState(null);
   const [voiding, setVoiding] = useState<any>(null);
   const [comping, setComping] = useState<any>(null);
+  const [empDisc, setEmpDisc] = useState<any>(null);
+  const [walking, setWalking] = useState<any>(null);
   useTick(30000);
 
   const act = async (path, msg) => { try { const r = await api(path, { method: 'POST' }); toast(r.buzz ? `${msg}. Customer buzzed.` : msg, 'ok'); } catch (e) { toast(e.message, 'err'); } };
@@ -91,12 +94,20 @@ export default function Orders() {
                 <button className="btn sm ghost danger" onClick={() => setVoiding(o)}>Void</button>
               </div>
             )}
+            {scope === 'open' && !o.paid_at && ((settings?.employee_discount_pct && settings.employee_discount_pct !== '0') || can('manager')) && (
+              <div className="row" style={{ justifyContent: 'center', gap: 4 }}>
+                {settings?.employee_discount_pct && settings.employee_discount_pct !== '0' && <button className="btn sm ghost" onClick={() => setEmpDisc(o)}>Employee discount</button>}
+                {can('manager') && <button className="btn sm ghost danger" title="The guest left without paying" onClick={() => setWalking(o)}>Walkout</button>}
+              </div>
+            )}
           </article>
         ))}
       </div>
       {receipt && <ReceiptModal order={receipt} onClose={() => setReceipt(null)} />}
       {voiding && <VoidModal order={voiding} onClose={() => setVoiding(null)} />}
       {comping && <CompModal order={comping} currency={cur} onClose={() => setComping(null)} />}
+      {empDisc && <EmployeeDiscountModal order={empDisc} onClose={() => setEmpDisc(null)} />}
+      {walking && <WalkoutModal order={walking} onClose={() => setWalking(null)} />}
       {refunding && <RefundModal order={refunding} currency={cur} onClose={() => setRefunding(null)} />}
       {paying && <PayModal order={paying} currency={cur} onClose={() => setPaying(null)} onPaid={() => setPaying(null)} />}
     </>

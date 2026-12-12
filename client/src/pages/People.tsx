@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { MyOvertime } from './Frontline';
 import { MyTimeCard } from './Clock';
 import { MyBlackouts } from './Backroom';
 
@@ -79,6 +80,7 @@ export function MyShifts() {
           <button className="btn primary lg block" onClick={async () => { try { await api('/staff/me/availability', { method: 'PUT', body: { days: avail.map((a) => ({ dow: a.dow, available: a.available, start: a.available ? a.start : '', end: a.available ? a.end : '' })) } }); toast('Saved', 'ok'); setAvail(null); reload(); } catch (e) { toast(e.message, 'err'); } }}>Save</button>
         </Modal>
       )}
+      <MyOvertime />
     </>
   );
 }

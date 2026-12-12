@@ -55,6 +55,8 @@ import { FoodCost, PriceSim, PurchaseBudget, PaidOuts, TimeOffBank, Recalls } fr
 import { HouseAccounts, CheckBacks, BookingWishes } from './GuestDesk';
 import { PestLog, DriverCash, CompLimits, Blackouts, PremiumPay } from './Backroom';
 import { SpendPerGuest, AppPrices, PrixFixe, ThemeNights } from './MenuPlus';
+import { Walkouts, ServerCashout, OvertimeRequests, EmployeeDiscounts, CaterGear } from './Frontline';
+import { MenuSeasons, DishLaunches, Inspections, DormantGiftCards, AttachRate } from './MenuLife';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -106,6 +108,9 @@ const NAV = [
   { g: 'sell', to: '/paid-outs', icon: 'cash', label: 'Paid-outs', min: 'manager' },
   { g: 'sell', to: '/safe', icon: 'lock', label: 'Safe', min: 'manager', when: (s) => s?.safe_log_enabled === '1' },
   { g: 'sell', to: '/giftcards', icon: 'gift', label: 'Gift cards', min: 'manager' },
+  { g: 'sell', to: '/server-cashout', icon: 'cash', label: 'Server cash-out', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
+  { g: 'sell', to: '/walkouts', icon: 'shield', label: 'Walkouts', min: 'manager', when: (s) => s?.business_type !== 'service' },
+  { g: 'sell', to: '/employee-discount', icon: 'gift', label: 'Employee discount', min: 'manager' },
   { g: 'sell', to: '/counter', icon: 'register', label: 'Counter tools' },
   { g: 'kitchen', to: '/kitchen', icon: 'flame', label: 'Kitchen', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/cooling', icon: 'flame', label: 'Cooling log', when: (s) => s?.business_type !== 'service' },
@@ -118,6 +123,8 @@ const NAV = [
   { g: 'kitchen', to: '/prep', icon: 'flame', label: 'Prep list', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/recipes', icon: 'list', label: 'Recipe cards' },
   { g: 'kitchen', to: '/tastings', icon: 'star', label: 'Tastings' },
+  { g: 'kitchen', to: '/new-dishes', icon: 'star', label: 'New dishes', min: 'manager' },
+  { g: 'kitchen', to: '/health-inspections', icon: 'shield', label: 'Health inspections', min: 'manager' },
   { g: 'kitchen', to: '/fryer-oil', icon: 'flame', label: 'Fryer oil', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'stock', to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
@@ -136,6 +143,7 @@ const NAV = [
   { g: 'stock', to: '/linens', icon: 'box', label: 'Linen service', min: 'manager' },
   { g: 'stock', to: '/eighty-six', icon: 'chart', label: '86 history', min: 'manager' },
   { g: 'stock', to: '/menu-engineering', icon: 'chart', label: 'Menu engineering', min: 'manager' },
+  { g: 'stock', to: '/seasonal-menu', icon: 'menu', label: 'Seasonal menu', min: 'manager' },
   { g: 'stock', to: '/food-cost', icon: 'chart', label: 'Food cost: recipes vs counts', min: 'manager' },
   { g: 'stock', to: '/price-sim', icon: 'chart', label: 'Price simulator', min: 'manager' },
   { g: 'stock', to: '/app-prices', icon: 'chart', label: 'Delivery app prices', min: 'manager' },
@@ -143,6 +151,7 @@ const NAV = [
   { g: 'stock', to: '/supplier-bills', icon: 'bag', label: 'Supplier bills', min: 'owner' },
   { g: 'team', to: '/training', icon: 'star', label: 'Training' },
   { g: 'team', to: '/certificates', icon: 'check', label: 'Certificates' },
+  { g: 'team', to: '/overtime-requests', icon: 'clock', label: 'Overtime requests', min: 'manager' },
   { g: 'team', to: '/shifts', icon: 'clock', label: 'Shifts' },
   { g: 'team', to: '/my-shifts', icon: 'calendar', label: 'My shifts' },
   { g: 'team', to: '/open-shifts', icon: 'calendar', label: 'Open shifts' },
@@ -175,6 +184,7 @@ const NAV = [
   { g: 'guests', to: '/marketing', icon: 'bell', label: 'Marketing', min: 'manager' },
   { g: 'guests', to: '/memberships', icon: 'star', label: 'Memberships', min: 'manager' },
   { g: 'guests', to: '/catering', icon: 'calendar', label: 'Catering', min: 'manager' },
+  { g: 'guests', to: '/catering-gear', icon: 'box', label: 'Catering equipment', min: 'manager' },
   { g: 'guests', to: '/local-events', icon: 'calendar', label: 'Local events', min: 'manager' },
   { g: 'guests', to: '/theme-nights', icon: 'star', label: 'Theme nights' },
   { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
@@ -186,6 +196,8 @@ const NAV = [
   { g: 'money', to: '/report', icon: 'chart', label: 'Weekly report', min: 'owner' },
   { g: 'money', to: '/table-turns', icon: 'floor', label: 'Table turns', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'money', to: '/voids-comps', icon: 'chart', label: 'Voids and comps', min: 'manager' },
+  { g: 'money', to: '/attach-rate', icon: 'chart', label: 'Attach rate', min: 'manager' },
+  { g: 'money', to: '/dormant-gift-cards', icon: 'gift', label: 'Dormant gift cards', min: 'manager' },
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
   { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'owner' },
@@ -472,6 +484,16 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="app-prices" element={<AppPrices />} />}
                   <Route path="set-menus" element={<PrixFixe />} />
                   <Route path="theme-nights" element={<ThemeNights />} />
+                  {can('manager') && <Route path="walkouts" element={<Walkouts />} />}
+                  {can('manager') && <Route path="server-cashout" element={<ServerCashout />} />}
+                  {can('manager') && <Route path="overtime-requests" element={<OvertimeRequests />} />}
+                  {can('manager') && <Route path="employee-discount" element={<EmployeeDiscounts />} />}
+                  {can('manager') && <Route path="catering-gear" element={<CaterGear />} />}
+                  {can('manager') && <Route path="seasonal-menu" element={<MenuSeasons />} />}
+                  {can('manager') && <Route path="new-dishes" element={<DishLaunches />} />}
+                  {can('manager') && <Route path="health-inspections" element={<Inspections />} />}
+                  {can('manager') && <Route path="dormant-gift-cards" element={<DormantGiftCards />} />}
+                  {can('manager') && <Route path="attach-rate" element={<AttachRate />} />}
                   <Route path="supplier-prices" element={<Prices />} />
                   <Route path="menu-engineering" element={<MenuEngineeringPage />} />
                   <Route path="mileage" element={<Mileage />} />

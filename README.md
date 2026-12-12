@@ -91,6 +91,16 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Delivery app prices**: a markup per app, single-item prices, what you keep after the app's cut and food cost, and a price list to download.
 - **Set menus**: prix fixe and tasting menus with a choice per course and one price per guest, rung in by seat and fired by course.
 - **Theme nights**: weekly nights like trivia on a shared calendar, with sales compared to a normal night.
+- **Walkouts**: log a guest who left without paying from the open order, with camera and police notes, and see the section, server and hour where it happens.
+- **Server cash-out**: count each server's cash at the end of the shift against the checkout numbers and record any over or short.
+- **Overtime pre-approval**: staff ask ahead for extra hours; once a manager approves, they clock in that day without a manager PIN.
+- **Employee discount**: an off-duty staff discount rung with the employee's own PIN, with a monthly dollar limit.
+- **Catering equipment**: lend chafing dishes and dispensers to catering customers with a deposit and a return date.
+- **Seasonal menu**: give a dish its season and it turns itself on and off every year.
+- **New dishes**: a dish's first 30 days against the rest of its category, with remakes and food cost.
+- **Health inspections**: scores, grades and violations from each visit, fixes, repeat violations and the re-inspection date.
+- **Dormant gift cards**: balances nobody has used in a year or more, grouped by how long.
+- **Attach rate**: the share of each server's checks with a dessert, drink or side.
 
 ## Sidework, safety and the bar
 
