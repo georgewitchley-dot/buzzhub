@@ -510,6 +510,9 @@ func (a *App) registerHuddle(rt *router) {
 		if _, err := c.Run(`DELETE FROM floor_sections WHERE id = ?`, r["id"]); err != nil {
 			return err
 		}
+		if err := c.sectionSync(); err != nil {
+			return err
+		}
 		if err := c.Audit("section.delete", str(r["name"])); err != nil {
 			return err
 		}
@@ -547,6 +550,9 @@ func (a *App) registerHuddle(rt *router) {
 		if err != nil {
 			return err
 		}
+		if err := c.sectionSync(); err != nil {
+			return err
+		}
 		if err := c.Audit("section.assign", fmt.Sprintf("%s: %s", str(r["name"]), label)); err != nil {
 			return err
 		}
@@ -556,6 +562,9 @@ func (a *App) registerHuddle(rt *router) {
 	rt.staff("POST /huddle/sections/clear", "manager", func(c *C) error {
 		res, err := c.Run(`UPDATE tables SET server_id = NULL WHERE id IN (SELECT table_id FROM floor_section_tables)`)
 		if err != nil {
+			return err
+		}
+		if err := c.sectionSync(); err != nil {
 			return err
 		}
 		if err := c.Audit("section.clear", fmt.Sprintf("%d tables", res.Changes)); err != nil {
