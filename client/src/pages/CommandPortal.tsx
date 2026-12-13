@@ -103,11 +103,11 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
   const [msg, setMsg] = useState('');
   const isOwner = user.role === 'owner';
   const load = async () => {
-    const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours] = await Promise.all([
+    const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, pace] = await Promise.all([
       safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')), safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')),
-      safe(api('/staff/meters')), safe(api('/staff/donations')), isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
+      safe(api('/staff/meters')), safe(api('/staff/donations')), isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')), safe(api('/staff/watch-alerts/pace')),
     ]);
-    setD({ ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours }); setAt(new Date());
+    setD({ ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, pace }); setAt(new Date());
   };
   useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, []);
   const act = async (key: string, fn: () => Promise<any>, done: string) => {
@@ -185,6 +185,7 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
             <section className="panel stat"><span>Average check, 30 days</span><b>{m(S.avgCheckCents)}</b><small className="dim">{S.month.checks} checks paid</small></section>
           </div>
         )}
+        {d.pace?.behind && <a href="/watch-alerts" className="cmd-need"><span className="chip rose">{d.pace.ratio}%</span><span className="grow">Sales are running at {d.pace.ratio}% of a normal {d.pace.weekday} so far</span><Icon name="chevron" size={16} /></a>}
         <div className="cmd-grid">
           {ov && (
             <section className="panel">

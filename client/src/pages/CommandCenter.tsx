@@ -64,6 +64,7 @@ import { InterviewKits, PayAdvances, ReferralBonuses, ShadowShifts } from './Cre
 import { FairSchedule, HoursWanted, PayRates, ServiceLog } from './ShiftRules';
 import { Donations, Meters, NoShows, Substitutions, SupplierContracts } from './BackLine';
 import WatchReports from './WatchReports';
+import { WatchAlerts } from './WatchAlerts';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -233,6 +234,7 @@ const NAV = [
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
   { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'owner' },
+  { g: 'money', to: '/watch-alerts', icon: 'bell', label: 'Watch alerts', min: 'manager' },
   { g: 'upkeep', to: '/checklists', icon: 'list', label: 'Checklists' },
   { g: 'upkeep', to: '/logbook', icon: 'list', label: 'Log book' },
   { g: 'upkeep', to: '/equipment', icon: 'gear', label: 'Equipment' },
@@ -532,6 +534,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="substitutions" element={<Substitutions />} />
                   {can('manager') && <Route path="meters" element={<Meters />} />}
                   {can('manager') && <Route path="supplier-contracts" element={<SupplierContracts />} />}
+                  {can('manager') && <Route path="watch-alerts" element={<WatchAlerts />} />}
                   {can('manager') && <Route path="tip-adjustments" element={<TipAdjustments />} />}
                   {can('manager') && <Route path="merchandise" element={<Merchandise />} />}
                   {can('manager') && <Route path="recipe-history" element={<RecipeHistory />} />}

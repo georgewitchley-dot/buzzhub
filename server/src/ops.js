@@ -170,6 +170,7 @@ export function registerOps({ app, staff, io, h }) {
     db.prepare('UPDATE cash_sessions SET closed_by=?, closed_at=?, counted_cents=?, expected_cents=?, notes=? WHERE id=?').run(req.user.id, now(), b.countedCents, expected, b.notes || null, cs.id);
     const variance = b.countedCents - expected;
     audit(req.user, 'cash.close', `counted ${(b.countedCents / 100).toFixed(2)}, expected ${(expected / 100).toFixed(2)}, ${variance === 0 ? 'balanced' : `${variance > 0 ? 'over' : 'short'} ${(Math.abs(variance) / 100).toFixed(2)}`}`, clientIp(req));
+    if (variance) h.expose?.bigTicket?.('drawer', Math.abs(variance), `Drawer ${variance > 0 ? 'over' : 'short'}: counted $${(b.countedCents / 100).toFixed(2)}, expected $${(expected / 100).toFixed(2)}`);
     if (Math.abs(variance) >= 500) io.to('owners').emit('security', { type: 'cash_variance', detail: `Drawer ${variance > 0 ? 'over' : 'short'} by $${(Math.abs(variance) / 100).toFixed(2)}`, at: Date.now() });
     notifyStaff('cash'); res.json({ ok: true, expectedCents: expected, varianceCents: variance });
   });

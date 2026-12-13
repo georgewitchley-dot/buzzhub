@@ -564,6 +564,9 @@ func (a *App) registerGuestDesk(rt *router) {
 		if err := c.Audit("order.pay", fmt.Sprintf("#%s account %s %.2f", str(o["number"]), str(a["name"]), float64(total)/100)); err != nil {
 			return err
 		}
+		if err := c.watchBigTicket("order", total, fmt.Sprintf("Order #%v", o["number"])); err != nil {
+			return err
+		}
 		c.Notify("orders")
 		c.Notify("guests")
 		c.Notify("accounts")
