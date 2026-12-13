@@ -128,6 +128,9 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Utility meters**: weekly readings, use per day and per check, and spikes flagged.
 - **Supplier contracts**: agreed prices, deliveries billed over them, and a warning before a contract ends.
 - **Command Center from anywhere** (`/command`): owners and managers sign in with their own email and password on a phone or computer, see sales against last week and last month, which products are on, off, sold out or low (and switch them), turn online ordering on, off or pause it, and see what needs them. It installs to the home screen like the other apps' Command Center.
+  - Also shows last night's close (closing checklists, cash drawer over/short, temperatures), switches happy hour and other price rules on or off, and lists every location with a one-tap switch.
+  - **Watchkeel link:** in Security, make a read-only key and paste it into the BuzzHub card on your Watchkeel Command Center. Watchkeel then shows BuzzHub's sales, open orders, sold-out products and online ordering.
+- **Staff and guest watch** (`/watch-reports`): discounts, comps, voids and refunds per person, flagged when someone's rate is well above the team's; and how many first-time guests come back within 30, 60 and 90 days.
 
 ## Sidework, safety and the bar
 
