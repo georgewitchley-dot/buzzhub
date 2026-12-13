@@ -1,0 +1,13 @@
+{
+  "name": "buzzhub-command-native",
+  "private": true,
+  "description": "Native iOS/Android shell for BuzzHub's phone Command Center. Loads the live /command page.",
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/cli": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/ios": "^8.6.2",
+    "@capacitor/status-bar": "^8.0.4"
+  }
+}

@@ -8,7 +8,10 @@
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "command:sync": "cd native-command && npm install && npx cap sync",
+    "command:android": "npm run command:sync && cd native-command && npx cap open android",
+    "command:ios": "npm run command:sync && cd native-command && npx cap open ios"
   },
   "keywords": [],
   "author": "",
