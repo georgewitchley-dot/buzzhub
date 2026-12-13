@@ -1,0 +1,111 @@
+// Staff and guest watch: discounts, comps, voids and refunds by employee (with flags for anyone well above the team),
+// and how many new guests come back within 30, 60 and 90 days.
+import { useState } from 'react';
+import { api, money } from '../lib';
+import { PageHead, useCC, useLive } from './CommandCenter';
+
+const METRICS: [string, string][] = [['discount', 'Discounts'], ['comp', 'Comps'], ['void', 'Voids'], ['refund', 'Refunds']];
+const WINDOWS = [30, 60, 90];
+const pctText = (p: number | null) => (p === null || p === undefined ? '-' : `${p}%`);
+const monthName = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const scroll = { overflowX: 'auto' as const, WebkitOverflowScrolling: 'touch' as const };
+const flagCell = { background: 'rgba(242, 102, 122, .16)', color: 'var(--dirty)' };
+
+export default function WatchReports() {
+  const { settings } = useCC(); const cur = settings?.currency;
+  const [days, setDays] = useState(30);
+  const [months, setMonths] = useState(6);
+  const [s] = useLive(['orders'], () => api(`/staff/watch-reports/staff?days=${days}`), [days]);
+  const [g] = useLive(['orders', 'bookings'], () => api(`/staff/watch-reports/returns?months=${months}`), [months]);
+  const flagged = s ? s.people.filter((p: any) => p.flags > 0) : [];
+  return (
+    <>
+      <PageHead title="Staff and guest watch" sub="Who gives away the most, and how many new guests come back." />
+
+      <section className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <h3>Discounts, comps, voids and refunds by person</h3>
+          <select className="input" style={{ width: 'auto' }} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {[7, 14, 30, 60, 90].map((n) => <option key={n} value={n}>Last {n} days</option>)}
+          </select>
+        </div>
+        <div className="panel-b dim" style={{ fontSize: 13 }}>
+          Each amount is shown as a share of the sales that person rang. A cell is highlighted when someone's share is at least twice the team's
+          and it happened {s?.minEvents ?? 3} or more times. A highlight is a reason to ask, not proof of a problem: a manager who handles
+          complaints will comp more, for example.
+        </div>
+        {!s ? null : !s.people.length ? <div className="panel-b muted">No sales, discounts, comps, voids or refunds in this period.</div> : (
+          <>
+            {flagged.length > 0 && (
+              <div className="panel-b" style={{ fontSize: 13.5 }}>
+                <b>Worth a look:</b> {flagged.map((p: any) => `${p.name} (${METRICS.filter(([k]) => p[k].flag).map(([, l]) => l.toLowerCase()).join(', ')})`).join('; ')}.
+              </div>
+            )}
+            <div style={scroll}>
+              <table className="list" style={{ minWidth: 720 }}>
+                <thead><tr><th>Who</th><th className="num">Sales</th>{METRICS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
+                <tbody>
+                  {s.people.map((p: any) => (
+                    <tr key={p.userId}>
+                      <td><b>{p.name}</b><div className="dim" style={{ fontSize: 12 }}>{p.checks} {p.checks === 1 ? 'check' : 'checks'}</div></td>
+                      <td className="num">{money(p.salesCents, cur)}</td>
+                      {METRICS.map(([k]) => (
+                        <td key={k} className="num" style={p[k].flag ? flagCell : undefined} title={p[k].flag ? 'At least twice the team share' : undefined}>
+                          {p[k].count ? <><b>{pctText(p[k].pct)}</b><div style={{ fontSize: 12 }} className={p[k].flag ? '' : 'dim'}>{p[k].count} · {money(p[k].cents, cur)}</div></> : <span className="dim">-</span>}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                  <tr>
+                    <td><b>Team</b><div className="dim" style={{ fontSize: 12 }}>{s.team.checks} checks</div></td>
+                    <td className="num"><b>{money(s.team.salesCents, cur)}</b></td>
+                    {METRICS.map(([k]) => <td key={k} className="num"><b>{pctText(s.team[k].pct)}</b><div className="dim" style={{ fontSize: 12 }}>{s.team[k].count} · {money(s.team[k].cents, cur)}</div></td>)}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="panel-b dim" style={{ fontSize: 12.5 }}>
+              Sales are before discounts, from checks that were not voided, credited to the person who rang them. Discounts are on their checks;
+              comps, voids and refunds are credited to the person who did them.
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <h3>Do new guests come back?</h3>
+          <select className="input" style={{ width: 'auto' }} value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+            {[3, 6, 9, 12].map((n) => <option key={n} value={n}>Last {n} months</option>)}
+          </select>
+        </div>
+        <div className="panel-b dim" style={{ fontSize: 13 }}>
+          Guests are grouped by the month of their first visit, then we count how many came back within 30, 60 and 90 days.
+          Only guests we know are counted: orders with a customer on them, and bookings they showed up for.
+          A dash means that time has not fully passed yet.
+        </div>
+        {!g ? null : (
+          <div style={scroll}>
+            <table className="list" style={{ minWidth: 520 }}>
+              <thead><tr><th>First visit</th><th className="num">New guests</th>{WINDOWS.map((n) => <th key={n} className="num">Back in {n} days</th>)}</tr></thead>
+              <tbody>
+                {g.cohorts.map((c: any) => (
+                  <tr key={c.month}>
+                    <td>{monthName(c.month)}</td>
+                    <td className="num">{c.newGuests}</td>
+                    {WINDOWS.map((n) => <td key={n} className="num">{c[`back${n}`] === null ? <span className="dim">-</span> : <><b>{pctText(c[`pct${n}`])}</b><div className="dim" style={{ fontSize: 12 }}>{c[`back${n}`]} of {c.newGuests}</div></>}</td>)}
+                  </tr>
+                ))}
+                <tr>
+                  <td><b>All</b></td>
+                  <td className="num"><b>{g.overall.newGuests}</b></td>
+                  {WINDOWS.map((n) => <td key={n} className="num">{g.overall[`back${n}`] === null ? <span className="dim">-</span> : <><b>{pctText(g.overall[`pct${n}`])}</b><div className="dim" style={{ fontSize: 12 }}>{g.overall[`back${n}`]} of {g.overall[`base${n}`]}</div></>}</td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
