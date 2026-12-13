@@ -1,9 +1,11 @@
 // Command Center sign-in: owners and managers can sign in from anywhere at /command with their own email and
 // password, like the owner Command Center in the other apps. The PIN lock screen stays the way in at the store.
 // Two-step codes and device approval (guard.js) apply the same way as after a PIN.
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { db, getSettings, setSettings, audit, registerSchema } from './db.js';
+import { db, getSettings, setSettings, audit, registerSchema, runIn, allSlugs } from './db.js';
+import { activeRules } from './plus.js';
 import { ROLE_RANK } from './security.js';
 
 registerSchema((db) => {
@@ -12,6 +14,8 @@ registerSchema((db) => {
   if (!cols.includes('pw_hash')) db.exec('ALTER TABLE users ADD COLUMN pw_hash TEXT');
   if (!cols.includes('pw_set_at')) db.exec('ALTER TABLE users ADD COLUMN pw_set_at TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_login_email ON users(login_email) WHERE login_email IS NOT NULL');
+  // A read-only key that lets the owner's Watchkeel Command Center show this BuzzHub's numbers (kept in the main location).
+  db.exec('CREATE TABLE IF NOT EXISTS command_links (id INTEGER PRIMARY KEY CHECK (id = 1), key_hash TEXT NOT NULL, hint TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL, last_used_at TEXT)');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -87,7 +91,7 @@ export function registerCommand({ app, staff, h }) {
   /* The Command Center overview: sales against the period before, what is on the menu and what is off or
      sold out, online ordering, best sellers and customers, in one call for the phone. */
   const shift = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-  staff.get('/command/overview', mgr, (req, res) => {
+  const overviewData = () => {
     const today = db.prepare('SELECT localtoday() d').get().d;
     const paid = "paid_at IS NOT NULL AND status <> 'void'";
     const span = (from, to) => {
@@ -107,13 +111,83 @@ export function registerCommand({ app, staff, h }) {
     const soldOut = on.filter((x) => x.stock !== null && x.stock <= 0); const low = on.filter((x) => x.stock !== null && x.stock > 0 && x.stock <= x.low_stock);
     const rush = h.rushState ? h.rushState() : { level: 'normal' };
     const cust = db.prepare("SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN localdate(created_at) >= ? THEN 1 ELSE 0 END),0) new30 FROM customers").get(shift(today, -29));
-    res.json({
+    return {
       today, sales: { today: t, yesterday: y, week: w, weekBefore: wp, month: m, monthBefore: mp, avgCheckCents: m.checks ? Math.round(m.cents / m.checks) : 0 },
       days, channels, top,
       products: { total: items.length, active: on.length, off: off.length, soldOut: soldOut.length, low: low.length, offItems: off.map(pick), soldOutItems: soldOut.map(pick), lowItems: low.map(pick) },
       online: { level: rush.level || 'normal', manual: Boolean(rush.manual), until: rush.until || null, reason: rush.reason || '', enabled: getSettings().online_enabled === '1' },
       customers: { total: cust.total, new30: cust.new30 },
       openOrders: db.prepare("SELECT COUNT(*) c FROM orders WHERE status IN ('open','sent','ready')").get().c,
-    });
+      close: lastClose(), priceRules: priceRulesNow(),
+    };
+  };
+  staff.get('/command/overview', mgr, (req, res) => res.json(overviewData()));
+
+  /* Last night's close: the closing checklists of the latest day that has any, the last drawer closed, and
+     temperatures out of range in the last 24 hours. Read from the existing checklists, cash drawer and temp logs. */
+  const lastClose = () => {
+    const last = db.prepare("SELECT r.day FROM checklist_runs r JOIN checklist_templates t ON t.id = r.template_id WHERE t.kind = 'close' ORDER BY r.day DESC LIMIT 1").get();
+    let checklists = [];
+    if (last) {
+      checklists = db.prepare("SELECT t.name, t.items, r.done, r.completed_at, u.name by_name FROM checklist_runs r JOIN checklist_templates t ON t.id = r.template_id LEFT JOIN users u ON u.id = r.completed_by WHERE t.kind = 'close' AND r.day = ? ORDER BY t.sort, t.id").all(last.day)
+        .map((r) => { let items = []; let done = {}; try { items = JSON.parse(r.items); } catch { /* bad row */ } try { done = JSON.parse(r.done); } catch { /* bad row */ } return { name: r.name, done: items.filter((_, i) => done[i]).length, total: items.length, completedAt: r.completed_at || null, by: r.by_name || null }; });
+    }
+    const cs = db.prepare('SELECT c.closed_at, c.counted_cents, c.expected_cents, u.name by_name FROM cash_sessions c LEFT JOIN users u ON u.id = c.closed_by WHERE c.closed_at IS NOT NULL ORDER BY c.closed_at DESC, c.id DESC LIMIT 1').get();
+    const temps = db.prepare("SELECT COUNT(*) c FROM temp_logs WHERE ok = 0 AND at >= datetime('now', '-24 hours')").get().c;
+    return {
+      day: last ? last.day : null, checklists,
+      drawer: cs ? { closedAt: cs.closed_at, by: cs.by_name || null, countedCents: cs.counted_cents ?? 0, expectedCents: cs.expected_cents ?? 0, diffCents: (cs.counted_cents ?? 0) - (cs.expected_cents ?? 0) } : null,
+      tempsOut24h: temps,
+    };
+  };
+  /* Price rules (happy hour and the like, from plus.js): which are switched on, and which are running right now. */
+  const priceRulesNow = () => {
+    const live = new Set(activeRules().map((r) => r.id));
+    return db.prepare('SELECT id, name, start_time, end_time, kind, value, active FROM price_rules ORDER BY active DESC, start_time, id').all()
+      .map((r) => ({ id: r.id, name: r.name, start: r.start_time, end: r.end_time, kind: r.kind, value: r.value, on: Boolean(r.active), live: live.has(r.id) }));
+  };
+  staff.post('/command/price-rules/:id/active', mgr, (req, res) => {
+    const { on } = parse(z.object({ on: z.boolean() }), req.body);
+    const r = db.prepare('SELECT id, name FROM price_rules WHERE id = ?').get(idParam(req)); if (!r) throw err('Not found', 404);
+    db.prepare('UPDATE price_rules SET active = ? WHERE id = ?').run(on ? 1 : 0, r.id);
+    audit(req.user, 'pricing.rule', `${r.name} ${on ? 'on' : 'off'}`, clientIp(req)); notifyStaff('menu'); res.json({ ok: true });
+  });
+
+  /* ===== Watchkeel link: a read-only key for the owner's Watchkeel Command Center ===== */
+  const hashKey = (k) => crypto.createHash('sha256').update(k).digest('hex');
+  const linkRow = () => runIn('main', () => db.prepare('SELECT * FROM command_links WHERE id = 1').get());
+  staff.get('/command-link', owner, (req, res) => {
+    const r = linkRow();
+    res.json(r ? { set: true, hint: r.hint, createdAt: r.created_at, lastUsedAt: r.last_used_at || null } : { set: false, hint: null, createdAt: null, lastUsedAt: null });
+  });
+  staff.post('/command-link', owner, (req, res) => {
+    const key = `bhk_${crypto.randomBytes(24).toString('base64url')}`;
+    runIn('main', () => db.prepare('INSERT INTO command_links (id, key_hash, hint, created_by, created_at, last_used_at) VALUES (1, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO UPDATE SET key_hash = excluded.key_hash, hint = excluded.hint, created_by = excluded.created_by, created_at = excluded.created_at, last_used_at = NULL')
+      .run(hashKey(key), key.slice(-4), req.user.id, nowSql()));
+    audit(req.user, 'security.command_link', 'new key', clientIp(req));
+    h.alertOwners?.('A new Watchkeel link key was made', `${req.user.name} made a new key. The old one, if any, stops working.`);
+    notifyStaff('security'); res.json({ key });
+  });
+  staff.delete('/command-link', owner, (req, res) => {
+    runIn('main', () => db.prepare('DELETE FROM command_links WHERE id = 1').run());
+    audit(req.user, 'security.command_link', 'removed', clientIp(req)); notifyStaff('security'); res.json({ ok: true });
+  });
+  // GET /api/link/overview with "Authorization: Bearer bhk_..." — the numbers for each location, read-only.
+  app.get('/api/link/overview', authLimiter, (req, res) => {
+    const m = /^Bearer\s+(bhk_[A-Za-z0-9_-]{20,80})$/.exec(req.get('authorization') || '');
+    const r = linkRow();
+    const ok = Boolean(m && r) && crypto.timingSafeEqual(Buffer.from(hashKey(m[1]), 'hex'), Buffer.from(r.key_hash, 'hex'));
+    if (!ok) return res.status(401).json({ error: 'That key is not right, or it was removed in BuzzHub' });
+    runIn('main', () => db.prepare('UPDATE command_links SET last_used_at = ? WHERE id = 1').run(nowSql()));
+    const locations = allSlugs().map((slug) => runIn(slug, () => {
+      const o = overviewData(); const s = getSettings();
+      return { slug, name: s.business_name, currency: s.currency || 'USD', sales: o.sales, openOrders: o.openOrders,
+        products: { active: o.products.active, off: o.products.off, soldOut: o.products.soldOut, low: o.products.low },
+        online: { enabled: o.online.enabled, level: o.online.level }, customers: o.customers };
+    }));
+    const sum = (k) => locations.reduce((a, l) => ({ cents: a.cents + l.sales[k].cents, checks: a.checks + l.sales[k].checks }), { cents: 0, checks: 0 });
+    res.json({ business: locations[0]?.name || 'BuzzHub', today: runIn('main', () => db.prepare('SELECT localtoday() d').get().d), locations,
+      totals: { today: sum('today'), yesterday: sum('yesterday'), week: sum('week'), weekBefore: sum('weekBefore'), month: sum('month'), monthBefore: sum('monthBefore'),
+        openOrders: locations.reduce((a, l) => a + l.openOrders, 0), soldOut: locations.reduce((a, l) => a + l.products.soldOut, 0) } });
   });
 }

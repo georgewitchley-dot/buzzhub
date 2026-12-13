@@ -553,6 +553,29 @@ Like the owner Command Center in the other apps (`/command/`, own email and pass
 - `GET /command/overview` (managers): sales today/7/30 days each against the period before, average check, 14 days of sales, sales by channel (orders.source), 8 best sellers, products (on, turned off, sold out = active with stock <= 0, running low = stock <= low_stock, with the lists), online ordering (`online_enabled` plus the rush state) and customers. The page's switches use the existing routes: `PUT /settings {online_enabled}`, `POST /rush/pause {minutes}` and `PUT /menu/:id {active}`. It installs to the home screen with its own `command.webmanifest`.
 - The page: today's tiles (from `/dashboard` and `/shifts`), a "Needs you" list built from the round 39–40 pages (unsigned service log entries, predictability pay owed, contracts ending or overbilled, meter spikes, donation requests, pay reviews due, bookings from repeat no-shows, swaps that add allergens, hours outside what people want), and shortcuts into the back office. Refreshes every minute. The same session cookie opens the full back office; its idle lock still applies.
 
+### 3zp. Round 41: Command Center extras, Watchkeel link, staff and guest watch, phone app
+
+- **Command Center additions** (`command.js` / `command.go`):
+  - `/command/overview` gained `close`: the latest day with a 'close' checklist run, with each close checklist's done/total and who finished it, the last cash drawer closed (counted − expected), and temperatures out of range in the last 24 hours. It reads the existing checklists, cash sessions and temp logs.
+  - It also gained `priceRules`: each price rule with `live` from plus.js `activeRules()`. `POST /command/price-rules/:id/active {on}` (managers) switches one on or off.
+  - The page lists "Your locations" from the existing `GET /locations` when there is more than one, and its Show button calls `/locations/switch`.
+- **Watchkeel link** (migration `0025_command_link.sql`):
+  - Owners make a read-only key on Security (`GET`, `POST`, `DELETE /command-link`). Only its sha256 and last 4 characters are stored, in the main location.
+  - `GET /api/link/overview` with `Authorization: Bearer bhk_...` returns sales, open orders, product counts, online ordering and customers for every location, plus totals. It is behind the auth limiter and answers 401 on a bad key.
+  - The Watchkeel Command Center's "Command centers" tab (watchkeel-site `buzzhub_card.go`) reads it for its BuzzHub card.
+- **Staff and guest watch** (`watchreports.js` / `watchreports.go`, page `/watch-reports`, test `contract_watchreports.py`), read-only:
+  - `GET /watch-reports/staff?days=` (7–90): sales, discounts, comps, voids and refunds per person, with %s. A flag means at least 2× the team % and at least 3 events.
+  - `GET /watch-reports/returns?months=` (3–12): first-visit cohorts, back within 30/60/90 days, null until the window has passed.
+  - Sources are documented in the module. The older `/voids-comps` in books.js is unchanged.
+- **Watch alerts** (`watchalerts.js` / `watchalerts.go`, migration `0022`, page `/watch-alerts`, test `contract_watchalerts.py`):
+  - Sales pace: today's sales against the average of the same weekday over the last 4 weeks, up to the same time of day (needs 2+ weeks with sales). Settings `pace_alert`, `pace_alert_pct`, `pace_alert_hour`. A 10-minute sweep sends at most one push a day, kept in `pace_alerts`. `GET /watch-alerts/pace`; `POST /watch-alerts/pace/check` runs the check now.
+  - Big-ticket alerts: `bigticket_order_cents`, `bigticket_refund_cents` and `bigticket_drawer_cents` (0 = off; only owners change them). `h.bigTicket(kind, cents, detail)` is called where orders are paid (till, split bill, gift card, delivery, house account), on refunds and on drawer close. It pushes to owners and logs to `bigticket_alerts`. `GET` / `PUT /watch-alerts/big`.
+  - The phone Command Center shows a line when sales are behind pace.
+- **Prices and reviews** (`pricedesk.js` / `pricedesk.go`, migration `0024`, page `/price-desk`, test `contract_pricedesk.py`):
+  - Price planner: `POST /price-plan/preview` (managers) works by %, by amount or by category, with rounding. It shows 30-day units, projected sales and food cost % from recipe costs. `apply` (owners) writes batches into the existing office.js `price_changes` table, which gains `batch`, `user_id` and `undone_at`. `GET /price-plan/history`; `POST /price-plan/undo/:batch` restores only the dishes still at the batch price.
+  - Google reviews desk: `google_place_id` (a setting) and the Places API key (owner only, kept in `pricedesk_secrets`, never returned). `GET /reviews-desk` fetches Place Details reviews server-side, cached 30 minutes. Reply drafts are chosen by star rating. Replies can't be posted to Google without Business Profile access, so the page copies the reply and opens business.google.com/reviews, and "I replied" records it. The manual reviews in floorlog.js are unchanged. Happy hour pricing already existed in plus.js and was not rebuilt.
+- **Phone app:** `client/native-command` is a Capacitor shell (Android and iOS projects) that loads the live `/command`. See README "Command Center phone app".
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

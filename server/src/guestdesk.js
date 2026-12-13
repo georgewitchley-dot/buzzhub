@@ -129,6 +129,7 @@ export function registerGuestDesk({ app, staff, h }) {
     })();
     if (o.guest_id && o.source !== 'guest') { db.prepare("UPDATE guests SET status='done', closed_at=? WHERE id=? AND kind='order' AND status IN ('waiting','buzzed','acknowledged')").run(at, o.guest_id); h.pushGuest?.(o.guest_id); }
     audit(req.user, 'order.pay', `#${o.number} account ${a.name} ${(total / 100).toFixed(2)}`, clientIp(req));
+    h.bigTicket?.('order', total, `Order #${o.number}`);
     notifyStaff('orders'); notifyStaff('guests'); notifyStaff('accounts');
     res.json({ ok: true, totalCents: owed, account: accountView(account(a.id)) });
   });

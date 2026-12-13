@@ -74,6 +74,9 @@ import { registerCrewPath } from './crewpath.js';
 import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
+import { registerWatchReports } from './watchreports.js';
+import { registerWatchAlerts } from './watchalerts.js';
+import { registerPriceDesk } from './pricedesk.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -723,11 +726,19 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     fair_premium_cents: z.coerce.number().int().min(0).max(100_000),
     pay_review_months: z.coerce.number().int().min(0).max(36),
     noshow_flag_count: z.coerce.number().int().min(0).max(10),
+    google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
     noshow_block: z.enum(['0', '1']),
     donation_budget_cents: z.coerce.number().int().min(0).max(100_000_000),
+    pace_alert: z.enum(['0', '1']),
+    pace_alert_pct: z.coerce.number().int().min(1).max(100),
+    pace_alert_hour: z.coerce.number().int().min(0).max(23),
+    bigticket_order_cents: z.coerce.number().int().min(0).max(100_000_000),
+    bigticket_refund_cents: z.coerce.number().int().min(0).max(100_000_000),
+    bigticket_drawer_cents: z.coerce.number().int().min(0).max(100_000_000),
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
+  if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
   audit(req.user, 'settings.update', Object.keys(body).join(', '), clientIp(req));
@@ -1052,6 +1063,7 @@ staff.post('/orders/:id/pay', (req, res) => {
     .run(stillCooking ? (o.status === 'held' ? 'sent' : o.status) : 'paid', stillCooking ? 1 : 0, tip, total, o.gift_cents ? `${b.method}+gift` : b.method, now(), now(), id);
   if (o.guest_id && o.source !== 'guest') { db.prepare("UPDATE guests SET status='done', closed_at=? WHERE id=? AND kind='order' AND status IN ('waiting','buzzed','acknowledged')").run(now(), o.guest_id); pushGuest(o.guest_id); }
   audit(req.user, 'order.pay', `#${o.number} ${b.method} ${(total / 100).toFixed(2)}`, clientIp(req));
+  G.bigTicket?.('order', total, `Order #${o.number}`);
   notifyStaff('orders'); notifyStaff('guests');
   res.json({ ok: true, totalCents: owed, cashDiscountCents: cashOff, surchargeCents: surcharge, changeCents: b.tenderedCents !== undefined ? b.tenderedCents - owed : 0 });
 });
@@ -1419,6 +1431,9 @@ registerCrewPath({ app, staff, io, h: G });
 registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
+registerWatchReports({ app, staff, io, h: G });
+registerWatchAlerts({ app, staff, io, h: G });
+registerPriceDesk({ app, staff, io, h: G });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });

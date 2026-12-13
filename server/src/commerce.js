@@ -280,7 +280,7 @@ export function registerCommerce({ app, staff, io, h }) {
       return { used: use, balance: c.balance_cents - use };
     })();
     const after = db.prepare('SELECT * FROM orders WHERE id = ?').get(o.id);
-    if (dueOf(after) <= 0) db.prepare("UPDATE orders SET status='paid', payment_method='gift', paid_at=?, total_cents=? WHERE id=?").run(now(), after.subtotal_cents - after.discount_cents + after.tax_cents + after.fee_cents, o.id);
+    if (dueOf(after) <= 0) { db.prepare("UPDATE orders SET status='paid', payment_method='gift', paid_at=?, total_cents=? WHERE id=?").run(now(), after.subtotal_cents - after.discount_cents + after.tax_cents + after.fee_cents, o.id); h.bigTicket?.('order', after.subtotal_cents - after.discount_cents + after.tax_cents + after.fee_cents, `Order #${o.number}`); }
     return r;
   };
   staff.post('/orders/:id/gift', (req, res) => {
@@ -301,7 +301,7 @@ export function registerCommerce({ app, staff, io, h }) {
     })();
     const after = db.prepare('SELECT * FROM orders WHERE id = ?').get(o.id);
     const remaining = dueOf(after);
-    if (remaining <= 0) db.prepare("UPDATE orders SET status='paid', payment_method='gift', paid_at=?, total_cents=? WHERE id=?").run(now(), after.subtotal_cents - after.discount_cents + after.tax_cents + after.fee_cents, o.id);
+    if (remaining <= 0) { db.prepare("UPDATE orders SET status='paid', payment_method='gift', paid_at=?, total_cents=? WHERE id=?").run(now(), after.subtotal_cents - after.discount_cents + after.tax_cents + after.fee_cents, o.id); h.bigTicket?.('order', after.subtotal_cents - after.discount_cents + after.tax_cents + after.fee_cents, `Order #${o.number}`); }
     audit(req.user, 'gift.redeem', `#${o.number} $${(r.used / 100).toFixed(2)}`, clientIp(req));
     notifyStaff('orders'); res.json({ ok: true, usedCents: r.used, cardBalanceCents: r.balance, remainingCents: Math.max(0, remaining), paid: remaining <= 0 });
   });
@@ -384,6 +384,7 @@ export function registerCommerce({ app, staff, io, h }) {
       db.prepare("UPDATE bills SET status='paid', closed_at=? WHERE id=?").run(t, bill.id);
     })();
     for (const o of orders) if (o.guest_id) pushGuest(o.guest_id);
+    orders.forEach((o, i) => h.bigTicket?.('order', o.subtotal_cents - o.discount_cents + o.tax_cents + (o.fee_cents || 0) + (i === 0 ? tips : 0), `Order #${o.number}`));
     io.to('staff').emit('paid:phone', { number: orders.map((o) => o.number).join(', #'), totalCents: sum.dueCents + tips });
     notifyStaff('orders'); notifyStaff('tables');
     return true;

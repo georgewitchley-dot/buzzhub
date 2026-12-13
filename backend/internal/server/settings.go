@@ -423,9 +423,18 @@ var settingsFields = []field{
 	{"fair_premium_cents", valid.Coerce().Int().Min(0).Max(100_000)},
 	{"pay_review_months", valid.Coerce().Int().Min(0).Max(36)},
 	{"noshow_flag_count", valid.Coerce().Int().Min(0).Max(10)},
+	{"google_place_id", valid.String().Trim().Max(300).Refine(func(v string) bool { return settingsPlaceIDRE.MatchString(v) }, "That place ID has unexpected characters")},
 	{"noshow_block", valid.Enum("0", "1")},
 	{"donation_budget_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
+	{"pace_alert", valid.Enum("0", "1")},
+	{"pace_alert_pct", valid.Coerce().Int().Min(1).Max(100)},
+	{"pace_alert_hour", valid.Coerce().Int().Min(0).Max(23)},
+	{"bigticket_order_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
+	{"bigticket_refund_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
+	{"bigticket_drawer_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
 }
+
+var settingsPlaceIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 
 var settingsSchema = func() *valid.ObjectS {
 	pairs := []any{}
@@ -481,6 +490,11 @@ func (a *App) putSettings(c *C) error {
 	}
 	if v, ok := kv["comp_limit_cents"]; ok && v != before["comp_limit_cents"] && c.U.Role != "owner" {
 		return forbidden("Only the owner can change the comp allowance")
+	}
+	for _, k := range watchBigKinds {
+		if v, ok := kv["bigticket_"+k+"_cents"]; ok && v != before["bigticket_"+k+"_cents"] && c.U.Role != "owner" {
+			return forbidden("Only the owner can change the big-ticket limits")
+		}
 	}
 	if err := c.Tx.SetSettings(c.Ctx, kv); err != nil {
 		return err
