@@ -127,6 +127,7 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Ingredient swaps**: when something runs out, everyone is told which dishes gain an allergen.
 - **Utility meters**: weekly readings, use per day and per check, and spikes flagged.
 - **Supplier contracts**: agreed prices, deliveries billed over them, and a warning before a contract ends.
+- **Command Center from anywhere** (`/command`): owners and managers sign in with their own email and password on a phone or computer, see today's numbers and what needs them, and jump into the back office.
 
 ## Sidework, safety and the bar
 
