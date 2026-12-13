@@ -78,6 +78,7 @@
  "checkback_minutes": "2",
  "clock_message": "",
  "clock_version": "1",
+ "command_login": "1",
  "comp_limit_cents": "0",
  "corkage_cents": "0",
  "corkage_free_bottles": "0",

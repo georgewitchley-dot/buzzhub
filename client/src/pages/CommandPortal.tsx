@@ -14,8 +14,12 @@ export default function CommandPortal() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   useEffect(() => {
     document.title = 'Command Center';
+    const link = document.querySelector('link[rel=manifest]') as HTMLLinkElement | null;
+    const prev = link?.getAttribute('href');
+    if (link) link.setAttribute('href', '/command.webmanifest');
     api('/public/business').then((b) => { setBusiness(b); if (b?.name) document.title = `${b.name} · Command Center`; }).catch(() => {});
     api('/auth/me').then((r) => setUser(r.user)).catch(() => setUser(null));
+    return () => { if (link && prev) link.setAttribute('href', prev); };
   }, []);
   if (user === undefined) return null;
   if (!user || RANK[user.role] < RANK.manager) return <SignIn business={business} staffOnly={Boolean(user)} onIn={setUser} />;
@@ -75,25 +79,52 @@ const JUMPS: [string, string, string, string?][] = [
   ['/supplier-contracts', 'Contracts', 'bag', 'manager'], ['/meters', 'Meters', 'chart', 'manager'], ['/donations', 'Donations', 'gift', 'manager'], ['/settings', 'Settings', 'gear', 'manager'],
 ];
 
+const SOURCE: Record<string, string> = { staff: 'In store', table: 'Table QR', guest: 'Waitlist pre-order', online: 'Online', delivery: 'Delivery' };
+const pct = (now: number, before: number) => (before ? Math.round(((now - before) * 100) / before) : null);
+
+function Change({ now, before, label }: { now: number; before: number; label: string }) {
+  const p = pct(now, before);
+  if (p === null) return <small className="dim">{now ? `nothing ${label}` : ` `}</small>;
+  return <small className={p >= 0 ? 'cmd-up' : 'cmd-down'}>{p >= 0 ? '▲' : '▼'} {Math.abs(p)}% vs {label}</small>;
+}
+
+function Switch({ on, label, sub, onClick, busy }: { on: boolean; label: string; sub: string; onClick: () => void; busy?: boolean }) {
+  return (
+    <button className={`cmd-switch ${on ? 'on' : ''}`} role="switch" aria-checked={on} onClick={onClick} disabled={busy}>
+      <span className="sw"><i /></span><span><b>{label}</b><small>{sub}</small></span>
+    </button>
+  );
+}
+
 function Overview({ business, user, onOut }: { business: any; user: User; onOut: () => void }) {
   const [d, setD] = useState<any>(null);
   const [at, setAt] = useState<Date | null>(null);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
   const isOwner = user.role === 'owner';
   const load = async () => {
-    const [dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours] = await Promise.all([
-      safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')), safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')),
+    const [ov, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours] = await Promise.all([
+      safe(api('/staff/command/overview')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')), safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')),
       safe(api('/staff/meters')), safe(api('/staff/donations')), isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
     ]);
-    setD({ dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours }); setAt(new Date());
+    setD({ ov, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours }); setAt(new Date());
   };
   useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, []);
+  const act = async (key: string, fn: () => Promise<any>, done: string) => {
+    setBusy(key); setMsg('');
+    try { await fn(); setMsg(done); await load(); } catch (e: any) { setMsg(e?.message || 'That did not work'); } finally { setBusy(''); }
+  };
   const out = () => api('/auth/logout', { method: 'POST' }).finally(onOut);
   if (!d) return <div className="cmd"><div className="muted" style={{ padding: 40, textAlign: 'center' }}>Loading…</div></div>;
   const cur = business?.currency || 'USD';
   const m = (c: number) => money(c, cur);
-  const sales = d.dash?.salesCents ?? d.shifts?.salesTodayCents ?? 0;
+  const ov = d.ov;
+  const S = ov?.sales;
   const labor = d.shifts?.laborTodayCents;
+  const salesToday = S?.today.cents ?? d.dash?.salesCents ?? 0;
   const needs: Need[] = [
+    { n: ov?.products.soldOut || 0, label: 'menu items sold out but still on the menu', to: '/inventory', tone: 'rose' },
+    { n: ov?.products.low || 0, label: 'menu items running low', to: '/inventory', tone: 'amber' },
     { n: d.slog?.unsigned || 0, label: 'alcohol service entries to sign', to: '/service-log', tone: 'amber' },
     { n: d.fair?.totals?.owedCents ? 1 : 0, label: `predictability pay owed this week (${m(d.fair?.totals?.owedCents || 0)})`, to: '/fair-schedule', tone: 'amber' },
     { n: d.contracts?.expiring || 0, label: 'supplier contracts ending soon', to: '/supplier-contracts', tone: 'amber' },
@@ -105,12 +136,25 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
     { n: (d.subs?.active || []).filter((x: any) => x.warn).length, label: 'ingredient swaps that add an allergen', to: '/substitutions', tone: 'rose' },
     { n: (d.hours?.totals?.over || 0) + (d.hours?.totals?.under || 0), label: 'people scheduled outside the hours they want', to: '/hours-wanted' },
   ].filter((x) => x.n > 0);
-  const tiles: [string, string][] = [
-    [m(sales), 'sales today'], [String(d.dash?.ordersPaid ?? '-'), 'checks paid'], [String(d.dash?.openOrders ?? '-'), 'open orders'],
-    [labor !== null && labor !== undefined && sales ? `${Math.round((labor * 1000) / sales) / 10}%` : '-', 'labor today'],
-    [String(d.shifts?.onNow?.length ?? '-'), 'on the clock'], [d.dash?.tipsCents !== undefined ? m(d.dash.tipsCents) : '-', 'tips today'],
-    [String(d.dash?.coversToday ?? '-'), 'guests seated'], [d.dash?.rating7 ? `${d.dash.rating7}★` : '-', 'rating, 7 days'],
+  const live: [string, string][] = [
+    [String(ov?.openOrders ?? d.dash?.openOrders ?? '-'), 'open orders'], [String(d.shifts?.onNow?.length ?? '-'), 'on the clock'],
+    [labor !== null && labor !== undefined && salesToday ? `${Math.round((labor * 1000) / salesToday) / 10}%` : '-', 'labor today'],
+    [d.dash?.tipsCents !== undefined ? m(d.dash.tipsCents) : '-', 'tips today'], [String(d.dash?.coversToday ?? '-'), 'guests seated'],
+    [d.dash?.rating7 ? `${d.dash.rating7}★` : '-', 'rating, 7 days'],
   ];
+  const max = Math.max(1, ...(ov?.days || []).map((x: any) => x.cents));
+  const chanTotal = (ov?.channels || []).reduce((a: number, x: any) => a + x.cents, 0) || 1;
+  const on = ov?.online;
+  const paused = on?.level === 'paused';
+  const P = ov?.products;
+  const itemRow = (x: any, kind: 'off' | 'sold' | 'low') => (
+    <div key={`${kind}${x.id}`} className="cmd-item">
+      <span className="grow"><b>{x.name}</b><small className="dim"> · {x.category} · {m(x.priceCents)}{kind !== 'off' && x.stock !== null ? ` · ${x.stock} left` : ''}</small></span>
+      {kind === 'off'
+        ? <button className="btn sm" disabled={busy === `i${x.id}`} onClick={() => act(`i${x.id}`, () => api(`/staff/menu/${x.id}`, { method: 'PUT', body: { active: true } }), `${x.name} is back on the menu`)}>Turn on</button>
+        : <button className="btn sm ghost" disabled={busy === `i${x.id}`} onClick={() => act(`i${x.id}`, () => api(`/staff/menu/${x.id}`, { method: 'PUT', body: { active: false } }), `${x.name} is off the menu`)}>Take off</button>}
+    </div>
+  );
   return (
     <div className="cmd">
       <header className="cmd-head">
@@ -122,7 +166,71 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
         </div>
       </header>
       <main className="cmd-main">
-        <div className="cmd-tiles">{tiles.map(([v, l]) => <section key={l} className="panel stat"><b>{v}</b><span>{l}</span></section>)}</div>
+        <div className="cmd-date"><span className="dim">{new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span><h1>Overview</h1></div>
+        {ov && (
+          <div className="cmd-switches">
+            <Switch on={on.enabled} busy={busy === 'online'} label="Online ordering" sub={on.enabled ? 'Taking orders online' : 'Off: guests cannot order online'}
+              onClick={() => act('online', () => api('/staff/settings', { method: 'PUT', body: { online_enabled: on.enabled ? '0' : '1' } }), on.enabled ? 'Online ordering is off' : 'Online ordering is on')} />
+            <Switch on={on.enabled && !paused} busy={busy === 'pause'} label={paused ? 'Paused' : 'Kitchen open to online'}
+              sub={!on.enabled ? 'Online ordering is off' : paused ? (on.manual && on.until ? `Until ${new Date(`${on.until.replace(' ', 'T')}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : on.reason || 'Kitchen is behind') : on.level === 'busy' ? 'Busy: pickup times pushed back' : 'Tap to pause for 30 minutes'}
+              onClick={() => act('pause', () => api('/staff/rush/pause', { method: 'POST', body: { minutes: paused ? 0 : 30 } }), paused ? 'Online orders resumed' : 'Online orders paused for 30 minutes')} />
+          </div>
+        )}
+        {msg && <div className="cmd-msg">{msg}</div>}
+        {S && (
+          <div className="cmd-tiles">
+            <section className="panel stat"><span>Sales today</span><b>{m(S.today.cents)}</b><Change now={S.today.cents} before={S.yesterday.cents} label="yesterday" /></section>
+            <section className="panel stat"><span>Last 7 days</span><b>{m(S.week.cents)}</b><Change now={S.week.cents} before={S.weekBefore.cents} label="the 7 before" /></section>
+            <section className="panel stat"><span>Last 30 days</span><b>{m(S.month.cents)}</b><Change now={S.month.cents} before={S.monthBefore.cents} label="the 30 before" /></section>
+            <section className="panel stat"><span>Average check, 30 days</span><b>{m(S.avgCheckCents)}</b><small className="dim">{S.month.checks} checks paid</small></section>
+          </div>
+        )}
+        <div className="cmd-grid">
+          {ov && (
+            <section className="panel">
+              <div className="panel-h"><h3>Sales, last 14 days</h3><span className="dim" style={{ fontSize: 12.5 }}>{S.today.checks} checks today</span></div>
+              <div className="cmd-bars">{ov.days.map((x: any) => (
+                <div key={x.d} className={`cmd-bar ${x.d === ov.today ? 'today' : ''}`} title={`${x.d}: ${m(x.cents)}, ${x.checks} checks`}>
+                  <span style={{ height: `${Math.max(x.cents ? 3 : 0, (x.cents / max) * 100)}%` }} /><small>{x.d.slice(8)}</small>
+                </div>
+              ))}</div>
+              {ov.channels.length > 0 && (
+                <div className="cmd-chan">{ov.channels.map((c: any) => (
+                  <span key={c.source} className="chip">{SOURCE[c.source] || c.source}: {m(c.cents)} · {Math.round((c.cents * 100) / chanTotal)}%</span>
+                ))}</div>
+              )}
+            </section>
+          )}
+          {ov && (
+            <section className="panel">
+              <div className="panel-h"><h3>Best sellers, 30 days</h3><span className="dim" style={{ fontSize: 12.5 }}>{ov.customers.total} customers · {ov.customers.new30} new</span></div>
+              {!ov.top.length ? <div className="panel-b muted">No sales yet.</div> : (
+                <div className="cmd-top">{ov.top.map((t: any, i: number) => <div key={t.name}><span className="dim">{i + 1}</span><span className="grow">{t.name}</span><b>{t.qty}</b><small className="dim">sold</small></div>)}</div>
+              )}
+            </section>
+          )}
+        </div>
+        {P && (
+          <section className="panel">
+            <div className="panel-h"><h3>Products</h3><a className="dim" style={{ fontSize: 12.5 }} href="/menu">Edit menu</a></div>
+            <div className="cmd-pcounts">
+              <div><b>{P.active}</b><span>on the menu</span></div>
+              <div className={P.off ? 'warn' : ''}><b>{P.off}</b><span>turned off</span></div>
+              <div className={P.soldOut ? 'bad' : ''}><b>{P.soldOut}</b><span>sold out</span></div>
+              <div className={P.low ? 'warn' : ''}><b>{P.low}</b><span>running low</span></div>
+            </div>
+            {P.soldOutItems.length + P.lowItems.length + P.offItems.length === 0
+              ? <div className="panel-b muted">Every product is on and in stock.</div>
+              : (
+                <div className="cmd-items">
+                  {P.soldOutItems.length > 0 && <h4>Sold out</h4>}{P.soldOutItems.map((x: any) => itemRow(x, 'sold'))}
+                  {P.lowItems.length > 0 && <h4>Running low</h4>}{P.lowItems.map((x: any) => itemRow(x, 'low'))}
+                  {P.offItems.length > 0 && <h4>Turned off</h4>}{P.offItems.map((x: any) => itemRow(x, 'off'))}
+                </div>
+              )}
+          </section>
+        )}
+        <div className="cmd-tiles six">{live.map(([v, l]) => <section key={l} className="panel stat"><span>{l}</span><b>{v}</b></section>)}</div>
         <section className="panel">
           <div className="panel-h"><h3>Needs you</h3><span className="dim" style={{ fontSize: 12.5 }}>{at ? `Updated ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span></div>
           {!needs.length ? <div className="panel-b muted">Nothing is waiting on you.</div> : (
@@ -137,7 +245,7 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
             <a key={to} href={to} className="cmd-jump"><Icon name={icon} size={20} /><span>{label}</span></a>
           ))}</div>
         </section>
-        <p className="dim" style={{ fontSize: 12.5, textAlign: 'center' }}>Refreshes every minute. The back office locks after a while without use; sign in here again, or use your PIN.</p>
+        <p className="dim" style={{ fontSize: 12.5, textAlign: 'center' }}>Refreshes every minute. Add this page to your home screen to use it like an app.</p>
       </main>
     </div>
   );

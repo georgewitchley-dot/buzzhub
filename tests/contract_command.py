@@ -55,6 +55,27 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(C('DELETE', '/me/login'))
     r.append(C('GET', '/me/login'))
     r.append(P({'email': oe, 'password': 'Owner-pass-2026'}, f'/tmp/j41c_{lab}_q'))
+    # The overview: sales, products on and off, online ordering, best sellers, customers
+    r.append(C('GET', '/command/overview', j=sj)[0])
+    call(base, 'POST', '/api/staff/menu', {'name': f'Cmd Pie {tag}', 'category': 'Cmd', 'price_cents': 650}, jar=jar)
+    pie = [x for x in call(base, 'GET', '/api/staff/menu', jar=jar)[1] if x['name'] == f'Cmd Pie {tag}'][0]['id']
+    call(base, 'PUT', f'/api/staff/menu/{pie}', {'active': False}, jar=jar)
+    st, ov = call(base, 'GET', '/api/staff/command/overview', jar=jar)
+    r.append(st)
+    r.append(sorted(ov.keys()))
+    r.append(sorted(ov['sales'].keys()))
+    r.append([len(ov['days']), ov['days'][-1]['d'] == ov['today'], sorted(ov['days'][0].keys())])
+    r.append(sorted(ov['products'].keys()))
+    r.append([strip(x) for x in ov['products']['offItems'] if x['name'] == f'Cmd Pie {tag}'])
+    r.append(ov['products']['active'] + ov['products']['off'] == ov['products']['total'])
+    r.append(sorted(ov['online'].keys()))
+    r.append(sorted(ov['customers'].keys()))
+    r.append(ov['sales']['month']['cents'] >= ov['sales']['week']['cents'] >= ov['sales']['today']['cents'])
+    call(base, 'POST', '/api/staff/rush/pause', {'minutes': 30}, jar=jar)
+    o = call(base, 'GET', '/api/staff/command/overview', jar=jar)[1]['online']
+    r.append([o['level'], o['manual'], o['until'] is not None])
+    call(base, 'POST', '/api/staff/rush/pause', {'minutes': 0}, jar=jar)
+    r.append(call(base, 'GET', '/api/staff/command/overview', jar=jar)[1]['online']['manual'])
 
 for i, (a, b) in enumerate(zip(res['node'], res['go'])):
     check(f'step {i}: same answer', a == b, (a, b))

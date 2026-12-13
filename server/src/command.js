@@ -17,7 +17,7 @@ registerSchema((db) => {
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 // Compared against when no account matches, so a wrong email takes as long as a wrong password.
-const DUMMY = bcrypt.hashSync('not-a-real-password-for-timing', 10);
+const DUMMY = bcrypt.hashSync('not-a-real-password-for-timing', 12);
 
 export function registerCommand({ app, staff, h }) {
   const { wrap, parse, idParam, clientIp, requireAuth, notifyStaff, authLimiter, issueSession, loginBlocked, recordLoginFail, clearLoginFails } = h;
@@ -51,6 +51,8 @@ export function registerCommand({ app, staff, h }) {
   });
   staff.put('/me/login', mgr, wrap(async (req, res) => {
     const b = parse(z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email').max(200), password: z.string().max(200).default(''), pin: z.string().max(8) }), req.body);
+    const wait = loginBlocked(clientIp(req));
+    if (wait) return res.status(429).json({ error: `Too many tries. Try again in ${wait}s.`, lockedFor: wait });
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     if (!(await bcrypt.compare(b.pin, u.pin_hash))) { recordLoginFail(clientIp(req)); throw err('Your PIN is not right', 401); }
     if (!b.password && !u.pw_hash) throw err('Choose a password');
@@ -81,5 +83,37 @@ export function registerCommand({ app, staff, h }) {
     const u = db.prepare('SELECT id, name FROM users WHERE id = ?').get(idParam(req)); if (!u) throw err('Not found', 404);
     db.prepare('UPDATE users SET login_email = NULL, pw_hash = NULL, pw_set_at = NULL, session_version = session_version + 1 WHERE id = ?').run(u.id);
     audit(req.user, 'security.command_login', `removed for ${u.name}`, clientIp(req)); notifyStaff('security'); res.json({ ok: true });
+  });
+  /* The Command Center overview: sales against the period before, what is on the menu and what is off or
+     sold out, online ordering, best sellers and customers, in one call for the phone. */
+  const shift = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+  staff.get('/command/overview', mgr, (req, res) => {
+    const today = db.prepare('SELECT localtoday() d').get().d;
+    const paid = "paid_at IS NOT NULL AND status <> 'void'";
+    const span = (from, to) => {
+      const r = db.prepare(`SELECT COALESCE(SUM(total_cents),0) cents, COUNT(*) checks FROM orders WHERE ${paid} AND localdate(paid_at) BETWEEN ? AND ?`).get(from, to);
+      return { cents: r.cents, checks: r.checks };
+    };
+    const t = span(today, today); const y = span(shift(today, -1), shift(today, -1));
+    const w = span(shift(today, -6), today); const wp = span(shift(today, -13), shift(today, -7));
+    const m = span(shift(today, -29), today); const mp = span(shift(today, -59), shift(today, -30));
+    const byDay = new Map(db.prepare(`SELECT localdate(paid_at) d, SUM(total_cents) cents, COUNT(*) checks FROM orders WHERE ${paid} AND localdate(paid_at) BETWEEN ? AND ? GROUP BY d`).all(shift(today, -13), today).map((r) => [r.d, r]));
+    const days = Array.from({ length: 14 }, (_, i) => { const d = shift(today, i - 13); const r = byDay.get(d); return { d, cents: r ? r.cents : 0, checks: r ? r.checks : 0 }; });
+    const channels = db.prepare(`SELECT COALESCE(source,'staff') source, SUM(total_cents) cents, COUNT(*) checks FROM orders WHERE ${paid} AND localdate(paid_at) BETWEEN ? AND ? GROUP BY 1 ORDER BY cents DESC, source`).all(shift(today, -29), today);
+    const top = db.prepare(`SELECT oi.name, SUM(oi.qty) qty FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE o.paid_at IS NOT NULL AND o.status <> 'void' AND localdate(o.paid_at) BETWEEN ? AND ? GROUP BY oi.name ORDER BY qty DESC, oi.name LIMIT 8`).all(shift(today, -29), today);
+    const items = db.prepare('SELECT id, name, category, price_cents, active, stock, low_stock FROM menu_items ORDER BY category, sort, id').all();
+    const pick = (x) => ({ id: x.id, name: x.name, category: x.category, priceCents: x.price_cents, stock: x.stock });
+    const off = items.filter((x) => !x.active); const on = items.filter((x) => x.active);
+    const soldOut = on.filter((x) => x.stock !== null && x.stock <= 0); const low = on.filter((x) => x.stock !== null && x.stock > 0 && x.stock <= x.low_stock);
+    const rush = h.rushState ? h.rushState() : { level: 'normal' };
+    const cust = db.prepare("SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN localdate(created_at) >= ? THEN 1 ELSE 0 END),0) new30 FROM customers").get(shift(today, -29));
+    res.json({
+      today, sales: { today: t, yesterday: y, week: w, weekBefore: wp, month: m, monthBefore: mp, avgCheckCents: m.checks ? Math.round(m.cents / m.checks) : 0 },
+      days, channels, top,
+      products: { total: items.length, active: on.length, off: off.length, soldOut: soldOut.length, low: low.length, offItems: off.map(pick), soldOutItems: soldOut.map(pick), lowItems: low.map(pick) },
+      online: { level: rush.level || 'normal', manual: Boolean(rush.manual), until: rush.until || null, reason: rush.reason || '', enabled: getSettings().online_enabled === '1' },
+      customers: { total: cust.total, new30: cust.new30 },
+      openOrders: db.prepare("SELECT COUNT(*) c FROM orders WHERE status IN ('open','sent','ready')").get().c,
+    });
   });
 }
