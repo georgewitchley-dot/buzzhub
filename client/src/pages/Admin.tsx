@@ -8,6 +8,7 @@ import { OpsBookPanel } from './OpsBook';
 import { CrewPathPanel } from './CrewPath';
 import { ShiftRulesPanel } from './ShiftRules';
 import { BackLinePanel } from './BackLine';
+import { GoogleReviewsPanel } from './PriceDesk';
 import { api, imageToPng, logoUrl, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PrintSign } from './PrintSign';
@@ -361,6 +362,7 @@ const SECTIONS: SettingsSection[] = [
   { id: 'crewpath', group: 'team', title: 'Pay advances and referral bonuses', words: 'advance loan payday draw deduction referral bonus hire refer friend recruit', render: ({ f, setF }) => <CrewPathPanel f={f} setF={setF} /> },
   { id: 'shiftrules', group: 'team', title: 'Fair schedule and pay reviews', words: 'fair workweek predictability pay premium notice post schedule law raise review wage rate', render: ({ f, setF }) => <ShiftRulesPanel f={f} setF={setF} /> },
   { id: 'backline', group: 'guests', title: 'No-shows and donations', words: 'no show noshow flag block booking online donation sponsorship charity giving budget raffle', render: ({ f, setF }) => <BackLinePanel f={f} setF={setF} /> },
+  { id: 'googlereviews', group: 'guests', title: 'Google reviews', words: 'google review place id places api key reply rating stars', render: ({ f, setF }) => <GoogleReviewsPanel f={f} setF={setF} /> },
   { id: 'empdiscount', group: 'payments', title: 'Employee discount', words: 'employee staff discount off duty monthly limit cap family', render: ({ f, setF }) => <EmployeeDiscountPanel f={f} setF={setF} /> },
   { id: 'driverfloat', group: 'ordering', title: 'Driver cash', words: 'delivery driver float change cash check out bank', render: ({ f, setF }) => <DriverFloatPanel f={f} setF={setF} /> },
   { id: 'checkback', group: 'guests', title: 'Check-backs', words: 'check back table two minutes two bites server nudge', render: ({ f, setF }) => <CheckbackPanel f={f} setF={setF} /> },

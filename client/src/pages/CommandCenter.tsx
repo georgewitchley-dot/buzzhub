@@ -63,6 +63,7 @@ import { DrawerCounts, LineCleaning, Merchandise, RecipeHistory, TipAdjustments 
 import { InterviewKits, PayAdvances, ReferralBonuses, ShadowShifts } from './CrewPath';
 import { FairSchedule, HoursWanted, PayRates, ServiceLog } from './ShiftRules';
 import { Donations, Meters, NoShows, Substitutions, SupplierContracts } from './BackLine';
+import { PriceDesk } from './PriceDesk';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -142,6 +143,7 @@ const NAV = [
   { g: 'kitchen', to: '/fryer-oil', icon: 'flame', label: 'Fryer oil', when: (s) => s?.business_type !== 'service' },
   { g: 'kitchen', to: '/kitchen-speed', icon: 'flame', label: 'Kitchen speed', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'stock', to: '/menu', icon: 'menu', label: 'Menu', min: 'manager' },
+  { g: 'stock', to: '/price-desk', icon: 'cash', label: 'Prices and reviews', min: 'manager' },
   { g: 'stock', to: '/pairings', icon: 'star', label: 'Pairings', min: 'manager' },
   { g: 'stock', to: '/check-fees', icon: 'cash', label: 'Check fees', min: 'manager' },
   { g: 'stock', to: '/merchandise', icon: 'bag', label: 'Merchandise', min: 'manager' },
@@ -530,6 +532,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="substitutions" element={<Substitutions />} />
                   {can('manager') && <Route path="meters" element={<Meters />} />}
                   {can('manager') && <Route path="supplier-contracts" element={<SupplierContracts />} />}
+                  {can('manager') && <Route path="price-desk" element={<PriceDesk />} />}
                   {can('manager') && <Route path="tip-adjustments" element={<TipAdjustments />} />}
                   {can('manager') && <Route path="merchandise" element={<Merchandise />} />}
                   {can('manager') && <Route path="recipe-history" element={<RecipeHistory />} />}
