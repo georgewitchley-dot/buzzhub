@@ -92,6 +92,44 @@ function PhoneAlerts({ me, reload }: { me?: any; reload?: any; }) {
   );
 }
 
+/** Command Center sign-in: email and password for signing in from outside the store at /command. */
+function CommandLogin({ owner }: { owner: boolean }) {
+  const toast = useToast();
+  const [me, reload] = useLive(['security'], () => api('/staff/me/login'));
+  const [people, reloadPeople] = useLive(['security'], () => (owner ? api('/staff/command-logins') : Promise.resolve(null)), [owner]);
+  const [v, setV] = useState<{ email: string | null; password: string; pin: string }>({ email: null, password: '', pin: '' });
+  if (!me) return null;
+  const email = v.email ?? me.email;
+  const link = `${window.location.origin}/command`;
+  const save = () => api('/staff/me/login', { method: 'PUT', body: { email, password: v.password, pin: v.pin } })
+    .then(() => { toast('Saved. You can sign in at /command.', 'ok'); setV({ email: null, password: '', pin: '' }); reload(); reloadPeople(); }).catch((e) => toast(e.message, 'err'));
+  const remove = () => confirm('Remove your Command Center sign-in?') && api('/staff/me/login', { method: 'DELETE' }).then(() => { reload(); reloadPeople(); }).catch((e) => toast(e.message, 'err'));
+  const toggle = () => api('/staff/command-logins/enabled', { method: 'POST', body: { on: !me.enabled } }).then(() => { reload(); }).catch((e) => toast(e.message, 'err'));
+  return (
+    <section className="panel"><div className="panel-h"><h3 className="grow">Command Center sign-in</h3>
+      {owner ? <button className={`btn sm ${me.enabled ? 'primary' : ''}`} onClick={toggle} aria-pressed={me.enabled}>{me.enabled ? 'On' : 'Off'}</button> : <span className={`chip ${me.enabled ? 'teal' : ''}`}>{me.enabled ? 'On' : 'Off'}</span>}</div>
+      <div className="panel-b stack">
+        <span className="muted" style={{ fontSize: 13.5 }}>Sign in from home or your phone at <a href={link} target="_blank" rel="noreferrer">{link}</a> with your own email and password. Two-step codes and device approval still apply. Owners and managers only.</span>
+        <label className="field"><span>Email</span><input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setV({ ...v, email: e.target.value })} /></label>
+        <div className="row">
+          <label className="field grow"><span>{me.hasPassword ? 'New password (leave blank to keep)' : 'Password (10+ characters)'}</span><input className="input" type="password" autoComplete="new-password" value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} /></label>
+          <label className="field" style={{ width: 120 }}><span>Your PIN</span><input className="input" type="password" inputMode="numeric" maxLength={8} value={v.pin} onChange={(e) => setV({ ...v, pin: e.target.value.replace(/\D/g, '') })} /></label>
+        </div>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="dim" style={{ fontSize: 12.5 }}>{me.hasPassword ? `Password set ${me.setAt ? new Date(me.setAt.replace(' ', 'T') + 'Z').toLocaleDateString() : ''}` : 'No password yet'}</span>
+          <div className="row">{me.hasPassword && <button className="btn sm ghost danger" onClick={remove}>Remove</button>}<button className="btn sm primary" disabled={!email || v.pin.length < 4 || (!me.hasPassword && v.password.length < 10)} onClick={save}>Save</button></div>
+        </div>
+        {people && people.length > 0 && (
+          <table className="list"><tbody>{people.map((p: any) => (
+            <tr key={p.userId}><td><b>{p.name}</b> <span className="dim" style={{ fontSize: 12 }}>{p.role}</span></td><td className="muted">{p.hasPassword ? p.email : 'Not set up'}</td>
+              <td style={{ textAlign: 'right' }}>{p.hasPassword && p.userId !== undefined && <button className="btn sm ghost danger" onClick={() => confirm(`Remove ${p.name}'s Command Center sign-in? They are signed out everywhere.`) && api(`/staff/users/${p.userId}/login`, { method: 'DELETE' }).then(() => { reloadPeople(); reload(); }).catch((e) => toast(e.message, 'err'))}>Remove</button>}</td></tr>
+          ))}</tbody></table>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export default function Security() {
   const { user } = useCC();
   const [me, reload] = useLive([], () => api('/staff/security/me'));
@@ -102,6 +140,7 @@ export default function Security() {
         <div className="settings-grid" style={{ marginBottom: 18 }}>
           <TwoStep me={me} reload={reload} />
           <PhoneAlerts me={me} reload={reload} />
+          <div style={{ gridColumn: '1 / -1' }}><CommandLogin owner={user.role === 'owner'} /></div>
           <div style={{ gridColumn: '1 / -1' }}><Devices owner={user.role === 'owner'} /></div>
         </div>
       )}

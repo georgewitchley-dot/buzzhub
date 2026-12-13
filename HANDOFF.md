@@ -543,6 +543,16 @@ Two modules: `server/src/shiftrules.js` (`registerShiftRules`) and `server/src/b
 - **Supplier contracts** (`/supplier-contracts`, managers; owner deletes). `supplier_contracts`, `contract_prices`; status upcoming/active/expiring (within `notice_days`)/ended. Overcharges are received PO lines from that supplier in the window costing over the agreed price (+0.5¢). An hourly sweep pushes managers once per contract end date (`contract_alerts`).
 - Overlap notes: pickup shelf numbers were already built (pass.js shelves, shown to the guest), so round 40 did not add a second shelf system. A general incident log exists (sidework.js) and counter age checks cover ID at order time; the alcohol log is a separate quick bar log with sign-off. Round-up donations at the counter (counter.js) are guest donations, separate from these requests.
 
+### 3zo. Command Center from outside the store (/command)
+
+Like the owner Command Center in the other apps (`/command/`, own email and password, phone and desktop). `server/src/command.js` (`registerCommand`, after `registerBackLine`), ported in `backend/internal/server/command.go` (migration `0021_command.sql`). Client: `client/src/pages/CommandPortal.tsx` (route `/command/*` in main.tsx, before the staff app), and a "Command Center sign-in" panel on Security. Contract test: `tests/contract_command.py`.
+
+- `users.login_email` (unique, lowercased), `pw_hash` (bcrypt 12), `pw_set_at`. Owners and managers set their own on Security (`PUT /me/login {email, password, pin}`): the PIN confirms it's them, the password needs 10+ characters and cannot be the email, and the owner gets a push.
+- `POST /api/auth/password {email, password}`: same rate limit, IP lockout and `authGate` as the PIN login, so two-step codes (then `POST /api/auth/2fa` with the ticket) and approved-devices-only still apply. Staff accounts cannot sign in this way. It always runs a bcrypt compare, so a wrong email takes as long as a wrong password.
+- Owner controls: `POST /command-logins/enabled {on}` (setting `command_login`, default on; kept out of the general settings PUT), `GET /command-logins`, `DELETE /users/:id/login` (also signs that person out everywhere).
+- `GET /command/overview` (managers): sales today/7/30 days each against the period before, average check, 14 days of sales, sales by channel (orders.source), 8 best sellers, products (on, turned off, sold out = active with stock <= 0, running low = stock <= low_stock, with the lists), online ordering (`online_enabled` plus the rush state) and customers. The page's switches use the existing routes: `PUT /settings {online_enabled}`, `POST /rush/pause {minutes}` and `PUT /menu/:id {active}`. It installs to the home screen with its own `command.webmanifest`.
+- The page: today's tiles (from `/dashboard` and `/shifts`), a "Needs you" list built from the round 39–40 pages (unsigned service log entries, predictability pay owed, contracts ending or overbilled, meter spikes, donation requests, pay reviews due, bookings from repeat no-shows, swaps that add allergens, hours outside what people want), and shortcuts into the back office. Refreshes every minute. The same session cookie opens the full back office; its idle lock still applies.
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

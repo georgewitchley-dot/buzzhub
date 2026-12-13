@@ -127,6 +127,7 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Ingredient swaps**: when something runs out, everyone is told which dishes gain an allergen.
 - **Utility meters**: weekly readings, use per day and per check, and spikes flagged.
 - **Supplier contracts**: agreed prices, deliveries billed over them, and a warning before a contract ends.
+- **Command Center from anywhere** (`/command`): owners and managers sign in with their own email and password on a phone or computer, see sales against last week and last month, which products are on, off, sold out or low (and switch them), turn online ordering on, off or pause it, and see what needs them. It installs to the home screen like the other apps' Command Center.
 
 ## Sidework, safety and the bar
 
