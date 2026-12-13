@@ -1,7 +1,7 @@
 // The Command Center from outside the store (/command): owners and managers sign in with their own email and
 // password, then get a phone-friendly overview of today and what needs them, with links into the full back office.
 import { useEffect, useState } from 'react';
-import { api, money } from '../lib';
+import { api, money, setLoc } from '../lib';
 import { Icon } from '../ui';
 import Aurora from '../bits/Aurora';
 
@@ -103,11 +103,11 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
   const [msg, setMsg] = useState('');
   const isOwner = user.role === 'owner';
   const load = async () => {
-    const [ov, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours] = await Promise.all([
-      safe(api('/staff/command/overview')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')), safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')),
+    const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours] = await Promise.all([
+      safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')), safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')),
       safe(api('/staff/meters')), safe(api('/staff/donations')), isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
     ]);
-    setD({ ov, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours }); setAt(new Date());
+    setD({ ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours }); setAt(new Date());
   };
   useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, []);
   const act = async (key: string, fn: () => Promise<any>, done: string) => {
@@ -229,6 +229,43 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
                 </div>
               )}
           </section>
+        )}
+        {d.locs?.locations?.length > 1 && (
+          <section className="panel">
+            <div className="panel-h"><h3>Your locations</h3><a className="dim" style={{ fontSize: 12.5 }} href="/locations">All locations</a></div>
+            <div className="cmd-locs">{d.locs.locations.map((l: any) => (
+              <div key={l.slug} className={`cmd-loc ${l.slug === d.locs.current ? 'on' : ''}`}>
+                <div className="grow"><b>{l.name}</b><small className="dim">{l.orders} checks · {l.openOrders} open · {l.onClock} on the clock{l.rating7 ? ` · ${l.rating7}★` : ''}</small></div>
+                <b>{money(l.salesCents, l.currency || cur)}</b>
+                {l.slug === d.locs.current ? <span className="chip teal">Showing</span> : <button className="btn sm" disabled={busy === `l${l.slug}`} onClick={() => act(`l${l.slug}`, async () => { await api('/staff/locations/switch', { method: 'POST', body: { slug: l.slug } }); setLoc(l.slug); window.location.reload(); }, `Switched to ${l.name}`)}>Show</button>}
+              </div>
+            ))}</div>
+          </section>
+        )}
+        {ov && (
+          <div className="cmd-grid two">
+            <section className="panel">
+              <div className="panel-h"><h3>Last close</h3><a className="dim" style={{ fontSize: 12.5 }} href="/checklists">Checklists</a></div>
+              <div className="cmd-close">
+                {!ov.close.day ? <p className="muted">No closing checklist has been started yet.</p> : ov.close.checklists.map((c: any) => (
+                  <div key={c.name} className="cmd-item"><span className="grow"><b>{c.name}</b><small className="dim"> · {new Date(`${ov.close.day}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</small></span>
+                    {c.completedAt ? <span className="chip teal">Done{c.by ? ` by ${c.by.split(' ')[0]}` : ''}</span> : <span className="chip amber">{c.done}/{c.total} done</span>}</div>
+                ))}
+                <div className="cmd-item"><span className="grow"><b>Cash drawer</b>{ov.close.drawer && <small className="dim"> · {new Date(`${ov.close.drawer.closedAt.replace(' ', 'T')}Z`).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}{ov.close.drawer.by ? ` · ${ov.close.drawer.by.split(' ')[0]}` : ''}</small>}</span>
+                  {!ov.close.drawer ? <span className="dim">Not closed yet</span> : ov.close.drawer.diffCents === 0 ? <span className="chip teal">Even</span> : <span className={`chip ${Math.abs(ov.close.drawer.diffCents) >= 500 ? 'rose' : 'amber'}`}>{ov.close.drawer.diffCents > 0 ? 'Over' : 'Short'} {m(Math.abs(ov.close.drawer.diffCents))}</span>}</div>
+                <div className="cmd-item"><span className="grow"><b>Temperatures</b><small className="dim"> · last 24 hours</small></span>{ov.close.tempsOut24h ? <span className="chip rose">{ov.close.tempsOut24h} out of range</span> : <span className="chip teal">All in range</span>}</div>
+              </div>
+            </section>
+            <section className="panel">
+              <div className="panel-h"><h3>Price rules</h3><a className="dim" style={{ fontSize: 12.5 }} href="/deals">Edit</a></div>
+              <div className="cmd-close">
+                {!ov.priceRules.length ? <p className="muted">No happy hour or other price rules yet.</p> : ov.priceRules.map((r: any) => (
+                  <div key={r.id} className="cmd-item"><span className="grow"><b>{r.name}</b><small className="dim"> · {r.start}–{r.end} · {r.kind === 'pct' ? `${r.value}% off` : r.kind === 'amount' ? `${m(r.value)} off` : `${m(r.value)} each`}</small>{r.live && <span className="chip teal" style={{ marginLeft: 6 }}>Running now</span>}</span>
+                    <button className={`btn sm ${r.on ? 'ghost' : ''}`} disabled={busy === `r${r.id}`} onClick={() => act(`r${r.id}`, () => api(`/staff/command/price-rules/${r.id}/active`, { method: 'POST', body: { on: !r.on } }), `${r.name} is ${r.on ? 'off' : 'on'}`)}>{r.on ? 'Turn off' : 'Turn on'}</button></div>
+                ))}
+              </div>
+            </section>
+          </div>
         )}
         <div className="cmd-tiles six">{live.map(([v, l]) => <section key={l} className="panel stat"><span>{l}</span><b>{v}</b></section>)}</div>
         <section className="panel">

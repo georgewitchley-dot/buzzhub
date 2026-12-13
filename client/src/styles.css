@@ -1039,3 +1039,12 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .cmd-pcounts { grid-template-columns: repeat(2, 1fr); }
   .cmd-bars { gap: 3px; }
 }
+.cmd-grid.two { grid-template-columns: 1fr 1fr; }
+.cmd-close { padding: 0 18px 12px; }
+.cmd-close > .cmd-item:first-child { border-top: 0; }
+.cmd-close p { margin: 8px 0; }
+.cmd-locs { padding: 0 18px 10px; }
+.cmd-loc { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.cmd-loc:first-child { border-top: 0; }
+.cmd-loc small { display: block; font-size: 12.5px; }
+@media (max-width: 820px) { .cmd-grid.two { grid-template-columns: 1fr; } }
