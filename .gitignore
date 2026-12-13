@@ -6,3 +6,8 @@ data/
 .env
 .jwt_secret
 __pycache__/
+client/native-command/android/app/build/
+client/native-command/android/build/
+client/native-command/android/.gradle/
+client/native-command/android/local.properties
+client/native-command/ios/App/build/

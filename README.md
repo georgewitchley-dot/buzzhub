@@ -507,6 +507,14 @@ For development, run `npm run dev:server` (port 8080) and `npm run dev:client` (
 
 Optional email alerts: set `SMTP_HOST` (e.g. smtp.gmail.com), `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` (a Gmail app password) and optionally `SMTP_FROM`. Web Push keys are generated automatically and stored on the volume; you can pin them with `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`.
 
+## Command Center phone app
+
+`client/native-command` is a native Android and iPhone app (Capacitor) for the phone Command Center, like the owner's other apps have. It doesn't bundle a copy of the site: it opens the live page at `https://buzzhub-web-production.up.railway.app/command`, so it always runs the latest deploy and keeps the sign-in cookie. Without internet it shows a short "needs a connection" page. App id `com.buzzhub.command`, name "BuzzHub Command".
+
+- **Android:** open `client/native-command/android` in Android Studio, then Build → Build APK(s). Or from `client/` run `npm run command:android` (installs, syncs and opens Android Studio).
+- **iPhone:** from `client/` run `npm run command:ios` on a Mac and build in Xcode (Swift Package Manager, no CocoaPods).
+- After changing `client/native-command/capacitor.config.json` (for example a new domain), run `npm run command:sync`.
+
 ## Limits worth knowing
 
 - iPhones only deliver web notifications to pages added to the Home Screen (iOS 16.4+), and websites can't vibrate on iOS. Guests who skip that step still get the alarm, flash and on-screen alert while the page is open.

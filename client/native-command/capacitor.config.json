@@ -1,0 +1,28 @@
+{
+  "appId": "com.buzzhub.command",
+  "appName": "BuzzHub Command",
+  "webDir": "www",
+  "backgroundColor": "#0f1015",
+  "server": {
+    "url": "https://buzzhub-web-production.up.railway.app/command",
+    "allowNavigation": [
+      "buzzhub-web-production.up.railway.app"
+    ],
+    "cleartext": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0f1015"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0f1015"
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0f1015",
+      "overlaysWebView": false
+    }
+  }
+}
