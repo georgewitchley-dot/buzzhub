@@ -63,6 +63,7 @@ import { DrawerCounts, LineCleaning, Merchandise, RecipeHistory, TipAdjustments 
 import { InterviewKits, PayAdvances, ReferralBonuses, ShadowShifts } from './CrewPath';
 import { FairSchedule, HoursWanted, PayRates, ServiceLog } from './ShiftRules';
 import { Donations, Meters, NoShows, Substitutions, SupplierContracts } from './BackLine';
+import WatchReports from './WatchReports';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -226,6 +227,7 @@ const NAV = [
   { g: 'money', to: '/report', icon: 'chart', label: 'Weekly report', min: 'owner' },
   { g: 'money', to: '/table-turns', icon: 'floor', label: 'Table turns', min: 'manager', when: (s) => s?.business_type !== 'service' },
   { g: 'money', to: '/voids-comps', icon: 'chart', label: 'Voids and comps', min: 'manager' },
+  { g: 'money', to: '/watch-reports', icon: 'shield', label: 'Staff and guest watch', min: 'manager' },
   { g: 'money', to: '/attach-rate', icon: 'chart', label: 'Attach rate', min: 'manager' },
   { g: 'money', to: '/dormant-gift-cards', icon: 'gift', label: 'Dormant gift cards', min: 'manager' },
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
@@ -589,6 +591,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="storage-map" element={<StorageMap />} />}
                   {can('manager') && <Route path="local-events" element={<LocalEvents />} />}
                   {can('manager') && <Route path="voids-comps" element={<VoidsComps />} />}
+                  {can('manager') && <Route path="watch-reports" element={<WatchReports />} />}
                   {can('manager') && <Route path="delivery-apps" element={<DeliveryPayouts />} />}
                   {can('manager') && <Route path="minors" element={<Minors />} />}
                   {can('manager') && <Route path="standing-orders" element={<StandingOrders />} />}
