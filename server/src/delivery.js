@@ -105,6 +105,7 @@ export function registerDelivery({ app, staff, io, h }) {
       if (!b.method) throw err('How did they pay? Pick cash, card or other.');
       const total = o.subtotal_cents - o.discount_cents + o.tax_cents + (o.fee_cents || 0) + b.tipCents;
       db.prepare("UPDATE orders SET delivered_at = ?, status = 'paid', paid_at = ?, payment_method = ?, tip_cents = ?, total_cents = ? WHERE id = ?").run(t, t, b.method, b.tipCents, total, o.id);
+      h.bigTicket?.('order', total, `Order #${o.number}`);
     }
     const g = guestOf(o);
     if (g) { db.prepare("UPDATE guests SET status = 'done', closed_at = ? WHERE id = ? AND status IN ('waiting','buzzed','acknowledged')").run(t, g.id); pushGuest(g.id); }

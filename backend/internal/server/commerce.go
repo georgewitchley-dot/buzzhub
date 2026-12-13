@@ -373,6 +373,9 @@ func (c *C) commerceCloseIfCovered(id any) (int64, error) {
 		if _, err := c.Run(`UPDATE orders SET status='paid', payment_method='gift', paid_at=?, total_cents=? WHERE id=?`, store.Now(), total, id); err != nil {
 			return 0, err
 		}
+		if err := c.watchBigTicket("order", total, fmt.Sprintf("Order #%v", after["number"])); err != nil {
+			return 0, err
+		}
 	}
 	return remaining, nil
 }
@@ -534,6 +537,15 @@ func (c *C) commerceSettleBill(bill store.Row) (bool, error) {
 	}
 	if _, err := c.Run(`UPDATE bills SET status='paid', closed_at=? WHERE id=?`, t, bill["id"]); err != nil {
 		return false, err
+	}
+	for i, o := range orders {
+		total := i64(o["subtotal_cents"]) - i64(o["discount_cents"]) + i64(o["tax_cents"]) + i64(o["fee_cents"])
+		if i == 0 {
+			total += tips
+		}
+		if err := c.watchBigTicket("order", total, fmt.Sprintf("Order #%v", o["number"])); err != nil {
+			return false, err
+		}
 	}
 	nums := []string{}
 	for _, o := range orders {

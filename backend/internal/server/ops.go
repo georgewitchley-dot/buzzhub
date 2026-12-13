@@ -541,6 +541,15 @@ func (a *App) registerOps(rt *router) {
 		if err := c.Audit("cash.close", fmt.Sprintf("counted %s, expected %s, %s", dollars(counted), dollars(expected), state)); err != nil {
 			return err
 		}
+		if variance != 0 {
+			dir := "short"
+			if variance > 0 {
+				dir = "over"
+			}
+			if err := c.watchBigTicket("drawer", absI64(variance), fmt.Sprintf("Drawer %s: counted $%s, expected $%s", dir, dollars(counted), dollars(expected))); err != nil {
+				return err
+			}
+		}
 		if absI64(variance) >= 500 {
 			dir := "short"
 			if variance > 0 {

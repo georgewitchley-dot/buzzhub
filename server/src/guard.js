@@ -296,6 +296,7 @@ export function registerGuard({ app, staff, io, h }) {
     if (b.amountCents > o.total_cents - done) return res.status(400).json({ error: `You can refund at most ${((o.total_cents - done) / 100).toFixed(2)}` });
     db.prepare('INSERT INTO refunds (order_id, amount_cents, reason, method, user_id, approved_by) VALUES (?, ?, ?, ?, ?, ?)').run(o.id, b.amountCents, b.reason, o.payment_method, req.user.id, req.approvedBy?.id || req.user.id);
     audit(req.user, 'order.refund', `#${o.number} ${(b.amountCents / 100).toFixed(2)}: ${b.reason}${req.approvedBy ? ` (approved by ${req.approvedBy.name})` : ''}`, clientIp(req));
+    h.bigTicket?.('refund', b.amountCents, `Order #${o.number}: ${b.reason}`);
     if (b.amountCents >= 5000) alertOwners(`${getSettings().business_name}: refund`, `${req.user.name} refunded $${(b.amountCents / 100).toFixed(2)} on order #${o.number}: ${b.reason}`, 'refund');
     notifyStaff('orders'); res.json({ ok: true });
   });

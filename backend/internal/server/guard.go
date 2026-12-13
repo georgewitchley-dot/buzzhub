@@ -742,6 +742,9 @@ func (a *App) registerGuard(rt *router) {
 		if err := c.Audit("order.refund", fmt.Sprintf("#%v %s: %s%s", o["number"], dollars(amt), str(b["reason"]), approvedNote(by, " (approved by %s)"))); err != nil {
 			return err
 		}
+		if err := c.watchBigTicket("refund", amt, fmt.Sprintf("Order #%v: %s", o["number"], str(b["reason"]))); err != nil {
+			return err
+		}
 		if amt >= 5000 {
 			c.alertOwners(c.S()["business_name"]+": refund", fmt.Sprintf("%s refunded $%s on order #%v: %s", c.U.Name, dollars(amt), o["number"], str(b["reason"])), "refund")
 		}

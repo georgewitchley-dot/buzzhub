@@ -397,6 +397,9 @@ func (a *App) registerDelivery(rt *router) {
 			if _, err := c.Run(`UPDATE orders SET delivered_at = ?, status = 'paid', paid_at = ?, payment_method = ?, tip_cents = ?, total_cents = ? WHERE id = ?`, t, t, b["method"], tip, total, o["id"]); err != nil {
 				return err
 			}
+			if err := c.watchBigTicket("order", total, fmt.Sprintf("Order #%v", o["number"])); err != nil {
+				return err
+			}
 		}
 		g, err := guestOf(c, o)
 		if err != nil {

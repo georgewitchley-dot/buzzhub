@@ -1435,6 +1435,9 @@ func (a *App) registerCore(rt *router) {
 		if err := c.Audit("order.pay", fmt.Sprintf("#%v %s %s", o["number"], method, dollars(total))); err != nil {
 			return err
 		}
+		if err := c.watchBigTicket("order", total, fmt.Sprintf("Order #%v", o["number"])); err != nil {
+			return err
+		}
 		c.Notify("orders")
 		c.Notify("guests")
 		change := int64(0)
