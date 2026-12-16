@@ -8,6 +8,7 @@ import { db, getSettings, setSettings, audit, registerSchema, localToday, curren
 import { menuHooks, menuWithMods } from './commerce.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -369,7 +370,7 @@ export function registerPlus({ app, staff, io, h }) {
   staff.put('/contests/:id', mgr, (req, res) => { const b = parse(contestSchema, req.body); db.prepare('UPDATE contests SET name=?, metric=?, item_ids=?, categories=?, starts=?, ends=?, prize=?, active=COALESCE(?, active) WHERE id=?').run(b.name, b.metric, JSON.stringify(b.itemIds), JSON.stringify(b.categories), b.starts, b.ends, b.prize || null, b.active === undefined ? null : b.active ? 1 : 0, idParam(req)); notifyStaff('goals'); res.json({ ok: true }); });
 
   /* ===== jobs: long tables, slow tickets, goal hit, cost scan ===== */
-  setInterval(() => forEachLocation(async () => {
+  every('plus-alerts', 60_000, () => forEachLocation(async () => {
     const s = getSettings(); const name = s.business_name; const today = localToday();
     const longM = Number(s.table_long_minutes || 0); const slowM = Number(s.kitchen_slow_minutes || 0);
     if (longM) for (const t of db.prepare("SELECT id, label, seated_at FROM tables WHERE status = 'seated' AND seated_at IS NOT NULL AND seated_at < datetime('now', ?)").all(`-${longM} minutes`))
@@ -379,5 +380,5 @@ export function registerPlus({ app, staff, io, h }) {
     const g = goalToday();
     if (g && g.soldCents >= g.goalCents && once(`goal:${today}`)) { io.to('staff').emit('security', { type: 'goal', detail: "Today's sales goal is hit. Nice work, team!" }); await pushToUsers(['staff', 'manager', 'owner'], { title: `${name}: goal hit!`, body: "Today's sales goal is done. Nice work, team!", tag: 'goal', url: '/register' }).catch(() => {}); }
     scanCosts();
-  }), 60_000).unref();
+  }));
 }

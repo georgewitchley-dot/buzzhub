@@ -121,6 +121,8 @@ export function requireAuth(minRole = 'staff') {
  */
 export function csrfGuard(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path === '/stripe/webhook' || req.path === '/square/webhook') return next();
+  // The Watchkeel link never uses cookies, only its own Bearer key (autopilot.js).
+  if (req.path.startsWith('/watchkeel/v1/')) return next();
   if (req.get('X-BuzzHub') !== '1') return res.status(403).json({ error: 'Bad request origin' });
   next();
 }

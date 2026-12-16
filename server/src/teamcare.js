@@ -7,6 +7,7 @@ import { db, getSettings, audit, registerSchema, localToday, localDateOf, curren
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { payroll } from './back.js';
+import { every } from './autopilot.js';
 
 const DEFAULT_QUESTIONS = ['How was work for you this month?', 'Do you have what you need to do your job well?', 'Would you tell a friend to work here?'];
 
@@ -200,7 +201,7 @@ export function registerTeamCare({ app, staff, h }) {
       await pushToUsers(['manager', 'owner'], { title: `${biz()}: ${s.name} not checked`, body: `No check for ${d.minutesSince} minutes (every ${s.every_min} wanted).`, tag: key, url: '/rounds' }).catch(() => {});
     }
   };
-  setInterval(() => forEachLocation(() => h.roundsSweep()).catch(() => {}), 5 * 60_000).unref();
+  every('restroom rounds', 5 * 60_000, () => forEachLocation(() => h.roundsSweep()).catch(() => {}));
 
   /* ================= rest between shifts ================= */
   const restMin = () => Number(getSettings().rest_min_hours) || 0;

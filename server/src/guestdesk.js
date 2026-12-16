@@ -6,6 +6,7 @@ import { db, getSettings, audit, registerSchema, localToday, localDateOf, forEac
 import { pushToUsers, pushToCustomer, emailEnabled, emailGuest } from './notify.js';
 import { dueOf } from './commerce.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -299,6 +300,6 @@ export function registerGuestDesk({ app, staff, h }) {
     } catch (e) { next(e); }
   });
 
-  setInterval(() => forEachLocation(() => h.checkbackSweep()).catch(() => {}), 30_000).unref();
-  setInterval(() => forEachLocation(() => h.wishSweep()).catch(() => {}), 60_000).unref();
+  every('check-backs', 30_000, () => forEachLocation(() => h.checkbackSweep()).catch(() => {}));
+  every('booking wishes', 60_000, () => forEachLocation(() => h.wishSweep()).catch(() => {}));
 }

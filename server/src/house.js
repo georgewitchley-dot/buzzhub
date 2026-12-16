@@ -7,6 +7,7 @@ import { stripe, stripeEnabled } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { dailyBooks } from './reach.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -299,9 +300,9 @@ export function registerHouse({ app, staff, io, h }) {
   });
 
   /* ===== jobs: overdue checklists, expired pending tickets ===== */
-  setInterval(() => forEachLocation(async () => {
+  every('house-checklists', 10 * 60_000, () => forEachLocation(async () => {
     const today = localToday();
     for (const l of checklistsFor(today).filter((x) => x.overdue)) if (once(`cl:${l.id}:${today}`)) await tellManagers(`${getSettings().business_name}: checklist overdue`, `${l.name} was due at ${l.dueTime}. ${l.count} of ${l.total} done.`, '/checklists');
     db.prepare("UPDATE tickets SET status = 'cancelled' WHERE status = 'pending' AND created_at < datetime('now','-45 minutes')").run();
-  }), 10 * 60_000).unref();
+  }));
 }

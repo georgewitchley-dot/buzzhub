@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, forEachLocation, currentSlug } from './db.js';
 import { pushToGuest, pushToCustomer, emailEnabled, emailGuest } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
 const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
@@ -117,7 +118,7 @@ export function registerGrowth({ app, staff, io, h }) {
     db.prepare('INSERT OR IGNORE INTO feedback (guest_id, customer_id, token, send_after) VALUES (?, ?, ?, ?)').run(g.id, g.customer_id || null, crypto.randomBytes(16).toString('base64url'), at);
   };
 
-  setInterval(() => forEachLocation(async () => {
+  every('feedback', 60_000, () => forEachLocation(async () => {
     try {
       const s = getSettings();
       if (s.feedback_enabled !== '1') return;
@@ -129,7 +130,7 @@ export function registerGrowth({ app, staff, io, h }) {
         if (f.email && emailEnabled()) await emailGuest(f.email, { businessName: s.business_name, subject: 'How was your visit?', message: payload.body, link: `${process.env.PUBLIC_URL || ''}/f/${f.token}`, accent: s.accent }).catch(() => {});
       }
     } catch (e) { console.error('feedback', e); }
-  }), 60_000).unref();
+  }));
 
   const fbByToken = (t) => (/^[A-Za-z0-9_-]{20,30}$/.test(t) ? db.prepare('SELECT f.*, g.name FROM feedback f JOIN guests g ON g.id = f.guest_id WHERE f.token = ?').get(t) : null);
   app.get('/api/f/:token', publicLimiter, (req, res) => {

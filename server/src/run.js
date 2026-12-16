@@ -9,6 +9,7 @@ import { whosOn } from './timeclock.js';
 import { prepList } from './house.js';
 import { stationFor, stationList } from './kds.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const o = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
@@ -271,6 +272,9 @@ export function registerRun({ app, staff, io, h }) {
     }
   }
 
-  setInterval(() => forEachLocation(() => { try { autoFire(); ingredientSweep(); tabSweep(); } catch (e) { console.error('run jobs', e.message); } lateAlerts().catch(() => {}); }), 30_000).unref();
-  setInterval(() => forEachLocation(() => staffingAlerts().catch((e) => console.error('area alerts', e.message))), 5 * 60_000).unref();
+  every('auto-fire courses', 30_000, () => forEachLocation(() => autoFire()));
+  every('ingredient 86 sweep', 30_000, () => forEachLocation(() => ingredientSweep()));
+  every('tab sweep', 30_000, () => forEachLocation(() => tabSweep()));
+  every('late-ticket alerts', 30_000, () => forEachLocation(() => lateAlerts()));
+  every('area staffing alerts', 5 * 60_000, () => forEachLocation(() => staffingAlerts().catch((e) => console.error('area alerts', e.message))));
 }

@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, forEachLocation } from './db.js';
 import { pushToCustomer, emailEnabled, emailGuest } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -268,7 +269,7 @@ export function registerClub({ app, staff, h }) {
       if (emailEnabled() && m.email) emailGuest(m.email, { businessName: s.business_name, subject: `Renew your ${m.plan_name} membership`, message: msg, link: url, accent: s.accent, button: 'Renew now' }).catch(() => {});
     }
   }
-  setInterval(() => forEachLocation(() => renewals().catch((e) => console.error('renewals', e.message))), 60 * 60_000).unref();
+  every('renewals', 60 * 60_000, () => forEachLocation(() => renewals().catch((e) => console.error('renewals', e.message))));
   setTimeout(() => forEachLocation(() => renewals().catch(() => {})), 20_000).unref();
 
   /* ===== catering quotes and invoices ===== */

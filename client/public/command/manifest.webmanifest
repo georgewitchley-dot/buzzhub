@@ -1,0 +1,16 @@
+{
+  "name": "BuzzHub Command Center",
+  "short_name": "Command",
+  "description": "Run your BuzzHub business from anywhere: what needs you, sales, menu, store and autopilot.",
+  "id": "/command/",
+  "start_url": "/command/",
+  "scope": "/command/",
+  "display": "standalone",
+  "background_color": "#08121c",
+  "theme_color": "#08121c",
+  "icons": [
+    { "src": "/command/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/command/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/command/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

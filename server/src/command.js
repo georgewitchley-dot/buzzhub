@@ -121,6 +121,7 @@ export function registerCommand({ app, staff, h }) {
       close: lastClose(), priceRules: priceRulesNow(),
     };
   };
+  h.commandOverview = overviewData; // autopilot.js: Today and the Watchkeel link
   staff.get('/command/overview', mgr, (req, res) => res.json(overviewData()));
 
   /* Last night's close: the closing checklists of the latest day that has any, the last drawer closed, and

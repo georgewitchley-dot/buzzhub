@@ -7,6 +7,7 @@ import { findUserByPin } from './security.js';
 import { timeCard } from './timeclock.js';
 import { dayBounds } from './ops.js';
 import { emailEnabled, emailGuest, pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -171,8 +172,8 @@ export function registerCrew({ app, staff, h }) {
     const text = due.map((d) => `${d.qty} ${d.unit} ${d.name} (${d.use_by < today ? 'expired' : d.use_by === today ? 'today' : 'tomorrow'})`).join(', ');
     await pushToUsers(['manager', 'owner'], { title: `${s.business_name}: use these first`, body: text, tag: `lots-${today}`, url: '/use-first' }).catch(() => {});
   }
-  setInterval(() => forEachLocation(() => lotAlerts().catch((e) => console.error('lot alerts', e.message))), 15 * 60_000).unref();
-  setInterval(() => forEachLocation(() => { try { db.prepare("DELETE FROM punch_photos WHERE at < datetime('now','-60 days')").run(); } catch { /* fine */ } }), 6 * 3600_000).unref();
+  every('lot alerts', 15 * 60_000, () => forEachLocation(() => lotAlerts().catch((e) => console.error('lot alerts', e.message))));
+  every('punch photo cleanup', 6 * 3600_000, () => forEachLocation(() => { try { db.prepare("DELETE FROM punch_photos WHERE at < datetime('now','-60 days')").run(); } catch { /* fine */ } }));
 
   /* ===== table turn report ===== */
   staff.get('/table-turns', mgr, (req, res) => {

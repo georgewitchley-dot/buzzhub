@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const s = db.prepare('PRAGMA table_info(seat_allergies)').all().map((c) => c.name);
@@ -124,7 +125,7 @@ export function registerServe({ app, staff, io, h }) {
     } catch (e) { if (!/no such/.test(e.message)) console.error('vip arrival', e.message); }
   });
   h.vipArrivalSweep = vipSweep;
-  setInterval(vipSweep, 20_000).unref();
+  every('vip-arrival', 20_000, vipSweep);
 
   /* ===== 10. fire reminders ===== */
   const fireSweep = () => forEachLocation(async () => {
@@ -145,5 +146,5 @@ export function registerServe({ app, staff, io, h }) {
     } catch (e) { if (!/no such/.test(e.message)) console.error('fire reminders', e.message); }
   });
   h.fireReminderSweep = fireSweep;
-  setInterval(fireSweep, 60_000).unref();
+  every('fire-reminders', 60_000, fireSweep);
 }

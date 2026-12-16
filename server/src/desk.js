@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, currentTz, forEachLocation, runIn, listLocations, locationExists } from './db.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -293,7 +294,7 @@ export function registerDesk({ app, staff, io, h }) {
   staff.get('/catering-feedback', mgr, (req, res) => res.json(db.prepare('SELECT f.*, i.title, i.customer_name, i.event_date FROM catering_feedback f JOIN invoices i ON i.id = f.invoice_id ORDER BY f.invoice_id DESC LIMIT 50').all()));
 
   /* ===== jobs ===== */
-  setInterval(() => forEachLocation(async () => {
+  every('desk-alerts', 10 * 60_000, () => forEachLocation(async () => {
     const s = getSettings(); const today = localToday(); const hm = localHM();
     if (hm < '09:00') return;
     // certificates expiring in 30 days (and on the day), once each
@@ -312,5 +313,5 @@ export function registerDesk({ app, staff, io, h }) {
         await emailGuest(inv.email, { businessName: s.business_name, subject: `Thanks for choosing ${s.business_name}`, message: `Hi ${inv.customer_name.split(' ')[0]},\n\nThank you for having us cater ${inv.title}. How did we do? It takes 10 seconds, and it helps a lot.\n\nPlanning another event? You can book again from the same link.`, link: `${base}/rate/${inv.token}${l}`, accent: s.accent, button: 'Rate your catering' }).catch(() => {});
       }
     }
-  }), 10 * 60_000).unref();
+  }));
 }

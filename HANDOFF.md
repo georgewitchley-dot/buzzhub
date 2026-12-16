@@ -61,6 +61,7 @@ Go module downloads: the owner allowed proxy.golang.org and sum.golang.org on 20
 - Volume **buzzhub-data** (`de4b2686-4c1e-4288-bf26-de10585016c8`) mounted at `/data`
 - Variables already set: `NODE_ENV=production`, `PORT=8080`, `DATA_DIR=/data`, `JWT_SECRET` (random, 96 hex chars), `SETUP_CODE` (6 digits; the owner has it, or read it in Railway → Variables), `PUBLIC_URL=https://buzzhub-web-production.up.railway.app`
 - `railway.json` sets the build (`npm run build`), start (`npm start`) and the `/healthz` health check.
+- Not set yet: `WATCHKEEL_LINK_KEY` (optional). Set it to a long random value and paste the same key into the BuzzHub card in Watchkeel to link the Command Center (`/command/`). Without it the link addresses return 404.
 
 ## 3. Your next steps
 1. Push this repo to GitHub:

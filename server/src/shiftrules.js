@@ -6,6 +6,7 @@ import { db, getSettings, audit, registerSchema, localToday, forEachLocation } f
 import { pushToUsers } from './notify.js';
 import { dayBounds, wageHooks } from './ops.js';
 import { hireHooks } from './teamcycle.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -124,7 +125,7 @@ export function registerShiftRules({ staff, h }) {
     detectScheduleChanges();
     res.json(db.prepare('SELECT * FROM schedule_changes WHERE user_id = ? AND at >= ? ORDER BY id DESC LIMIT 30').all(req.user.id, `${addDays(localToday(), -60)} 00:00:00`).map(changeView));
   });
-  setInterval(() => forEachLocation(() => detectScheduleChanges()).catch(() => {}), 10 * 60 * 1000).unref();
+  every('schedule change sweep', 10 * 60 * 1000, () => forEachLocation(() => detectScheduleChanges()).catch(() => {}));
 
   /* ================= pay rate history and raise reviews ================= */
   const logRate = (uid, kind, oldC, newC, reason, byId) => db.prepare('INSERT INTO pay_rates (user_id, kind, old_cents, new_cents, reason, by_id, at) VALUES (?,?,?,?,?,?,?)').run(uid, kind, oldC, newC, reason || '', byId, nowSql());

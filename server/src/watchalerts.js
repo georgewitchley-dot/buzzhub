@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -61,7 +62,7 @@ export function registerWatchAlerts({ staff, h }) {
     notifyStaff('watchalerts');
     return true;
   };
-  setInterval(() => forEachLocation(() => h.paceSweep()).catch(() => {}), 10 * 60_000).unref();
+  every('pace alert', 10 * 60_000, () => forEachLocation(() => h.paceSweep()).catch(() => {}));
 
   /** Called where orders are paid, refunds made and drawers closed: tells the owner when it is over the limit. */
   h.bigTicket = (kind, cents, detail) => {
