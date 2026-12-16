@@ -4,6 +4,7 @@
 // assigned to them, so it catches the one-tap section assign, the floor page and anything else that sets a server.
 import { db, registerSchema, localToday, localDateOf, forEachLocation } from './db.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -39,7 +40,7 @@ export function registerSectionLog({ staff, h }) {
       }
     })();
   };
-  setInterval(() => forEachLocation(() => h.syncSections()).catch(() => {}), 60_000).unref();
+  every('section log', 60_000, () => forEachLocation(() => h.syncSections()).catch(() => {}));
 
   staff.get('/section-history', mgr, (req, res) => {
     h.syncSections();

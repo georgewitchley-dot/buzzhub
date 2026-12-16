@@ -8,6 +8,7 @@ import { dayBounds } from './ops.js';
 import { whosOn } from './timeclock.js';
 import { stationFor, stationList } from './kds.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const oi = db.prepare('PRAGMA table_info(order_items)').all().map((c) => c.name);
@@ -111,7 +112,7 @@ export function registerPass({ app, staff, h }) {
       await pushToUsers(['staff', 'manager', 'owner'], { title: `#${o.number} waiting at the pass`, body: `Finished ${Math.round((Date.now() - ms(o.last)) / 60000)} minutes ago. Run it out.`, tag: `pass-${o.id}`, url: '/kitchen' }).catch(() => {});
     }
   }
-  setInterval(() => forEachLocation(() => passCheck().catch((e) => console.error('pass check', e.message))), 30_000).unref();
+  every('pass-check', 30_000, () => forEachLocation(() => passCheck().catch((e) => console.error('pass check', e.message))));
 
   /* ===== online order slots ===== */
   const cap = () => Number(getSettings().slot_capacity || 0);

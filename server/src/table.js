@@ -7,6 +7,7 @@ import { db, getSettings, audit, registerSchema, localToday, currentSlug, getJwt
 import { userFromToken, SESSION_COOKIE } from './security.js';
 import { dayBounds } from './ops.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const o = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
@@ -153,6 +154,6 @@ export function registerTable({ app, staff, h }) {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? req.query.date : localToday(); const { start, end } = dayBounds(date);
     res.json(db.prepare('SELECT p.id, p.order_id, p.by_label, p.at, o.number, o.allergy_note, o.order_notes FROM plate_photos p JOIN orders o ON o.id = p.order_id WHERE p.at >= ? AND p.at < ? ORDER BY p.at DESC').all(start, end).map((p) => ({ ...p, url: `/api/staff/plate-photos/${p.id}` })));
   });
-  setInterval(() => forEachLocation(() => { try { db.prepare("DELETE FROM plate_photos WHERE at < datetime('now','-60 days')").run(); } catch { /* fine */ } }), 6 * 3600_000).unref();
+  every('plate-photos-cleanup', 6 * 3600_000, () => forEachLocation(() => { try { db.prepare("DELETE FROM plate_photos WHERE at < datetime('now','-60 days')").run(); } catch { /* fine */ } }));
   staff.get('/plate-photos/:id', mgr, (req, res) => { const p = db.prepare('SELECT data FROM plate_photos WHERE id = ?').get(Number(req.params.id)); if (!p) throw err('Not found', 404); res.set('Content-Type', 'image/jpeg').set('Cache-Control', 'private, max-age=3600').send(Buffer.from(p.data.split(',')[1], 'base64')); });
 }

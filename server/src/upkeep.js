@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -293,5 +294,5 @@ export function registerUpkeep({ app, staff, io, h }) {
       await tellManagers(`${getSettings().business_name}: temperature check missed`, `${u.name} ${u.lastAt ? `hasn't been checked for ${u.hoursSince} hours` : 'has never been checked'}.`, '/checklists', `tempdue-${u.unitId}`);
     }
   };
-  setInterval(() => forEachLocation(() => h.tempOverdueSweep()), 15 * 60_000).unref();
+  every('temp overdue', 15 * 60_000, () => forEachLocation(() => h.tempOverdueSweep()));
 }

@@ -4,6 +4,7 @@
 // (The surcharge and tax-exempt rules are applied in the pay route in index.js.)
 import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { every } from './autopilot.js';
 
 export const INSPECTION_DEFAULTS = [
   ['Food storage', 'Cold holding at 41°F (5°C) or below'],
@@ -194,7 +195,7 @@ export function registerCounter({ app, staff, io, h }) {
     const up = db.prepare('UPDATE chargebacks SET alerted = 1 WHERE id = ?'); for (const x of due) up.run(x.id);
     return due.length;
   };
-  setInterval(() => forEachLocation(() => { try { h.chargebackAlerts(); } catch { /* next hour */ } }), 3600_000).unref();
+  every('chargeback alerts', 3600_000, () => forEachLocation(() => { try { h.chargebackAlerts(); } catch { /* next hour */ } }));
 
   /* ---------- settings change history ---------- */
   staff.get('/counter/settings-history', mgr, (req, res) => {

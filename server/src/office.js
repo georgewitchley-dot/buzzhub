@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -91,7 +92,7 @@ export function registerOffice({ app, staff, h }) {
     }
     return sent;
   };
-  setInterval(() => forEachLocation(() => { try { h.permitAlerts(); } catch (e) { console.error('permit alerts', e.message); } }), 60 * 60_000).unref();
+  every('permit alerts', 60 * 60_000, () => forEachLocation(() => { try { h.permitAlerts(); } catch (e) { console.error('permit alerts', e.message); } }));
 
   /* ===== 2. service contacts ===== */
   const contactSchema = z.object({ name: z.string().trim().min(1).max(80), company: opt(80), category: z.enum(CONTACT_KINDS).default('other'), phone: opt(30), email: z.string().trim().max(120).refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), 'Email looks wrong').optional(), notes: opt(500), emergency: z.boolean().default(false) });
@@ -186,7 +187,7 @@ export function registerOffice({ app, staff, h }) {
     }
     return n;
   };
-  setInterval(() => forEachLocation(() => { try { h.priceSweep(); } catch (e) { if (!/no such/.test(e.message)) console.error('price sweep', e.message); } }), 10 * 60_000).unref();
+  every('price sweep', 10 * 60_000, () => forEachLocation(() => { try { h.priceSweep(); } catch (e) { if (!/no such/.test(e.message)) console.error('price sweep', e.message); } }));
   staff.get('/office/prices', mgr, (req, res) => {
     h.priceSweep();
     const days = Math.min(730, Math.max(1, Number.parseInt(req.query.days, 10) || 90));

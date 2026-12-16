@@ -6,6 +6,7 @@ import { menuHooks, insertOrder } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { customerFromReq } from './security.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -300,7 +301,7 @@ export function registerMore({ app, staff, io, h }) {
   staff.put('/menu/:id/shelf', mgr, (req, res) => { const b = parse(z.object({ days: z.number().int().min(0).max(365).nullable() }), req.body); db.prepare('UPDATE menu_items SET shelf_days = ? WHERE id = ?').run(b.days, idParam(req)); notifyStaff('menu'); res.json({ ok: true }); });
 
   /* ===== jobs: start scheduled orders, labor alert ===== */
-  setInterval(() => forEachLocation(async () => {
+  every('more-scheduled', 60_000, () => forEachLocation(async () => {
     const s = s0(); const startAt = localStamp(Number(s.online_prep_minutes || 15));
     const due = db.prepare("SELECT id, number, customer_name FROM orders WHERE status = 'held' AND scheduled_for IS NOT NULL AND scheduled_for <= ? AND (prepaid = 1 OR sched_pay = 'later')").all(startAt);
     for (const o of due) {
@@ -317,5 +318,5 @@ export function registerMore({ app, staff, io, h }) {
         if (db.prepare('INSERT OR IGNORE INTO plus_alerts (key) VALUES (?)').run(key).changes) await pushToUsers(['manager', 'owner'], { title: `${s.business_name}: labor at ${l.pct}%`, body: `Target is ${l.targetPct}%. Consider sending ${l.suggestHome.map((p) => p.name.split(' ')[0]).join(' or ')} home.`, tag: 'labor', url: '/' }).catch(() => {});
       }
     }
-  }), 60_000).unref();
+  }));
 }

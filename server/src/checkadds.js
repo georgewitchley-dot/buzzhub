@@ -7,6 +7,7 @@ import { db, getSettings, audit, registerSchema, localToday, forEachLocation } f
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { orderHooks } from './commerce.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -223,7 +224,7 @@ export function registerCheckAdds({ staff, h }) {
     }
     return { expected, level };
   };
-  setInterval(() => forEachLocation(() => h.cashDropSweep()).catch(() => {}), 2 * 60 * 1000).unref();
+  every('cash drop sweep', 2 * 60 * 1000, () => forEachLocation(() => h.cashDropSweep()).catch(() => {}));
   const dropView = () => {
     const limit = Number(getSettings().cash_drop_limit_cents) || 0; const cs = openSession();
     const expected = cs && h.cashSummary ? h.cashSummary(cs).expectedCents : null;

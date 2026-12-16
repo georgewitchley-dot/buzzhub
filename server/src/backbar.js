@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -342,7 +343,7 @@ export function registerBackbar({ app, staff, h }) {
       } catch { db.prepare('UPDATE standing_orders SET last_run = ? WHERE id = ?').run(today, x.id); }
     }
   };
-  setInterval(() => forEachLocation(() => h.standingSweep()), 15 * 60_000).unref();
+  every('standing orders', 15 * 60_000, () => forEachLocation(() => h.standingSweep()));
 
   /* ================= event order sheets ================= */
   const txt = (n) => z.string().trim().max(n).default('');

@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { db, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -54,7 +55,7 @@ export function registerMenuLife({ staff, h }) {
     if (changed) notifyStaff('menu');
     return changed;
   };
-  setInterval(() => forEachLocation(() => h.seasonSweep()).catch(() => {}), 10 * 60 * 1000).unref();
+  every('season sweep', 10 * 60 * 1000, () => forEachLocation(() => h.seasonSweep()).catch(() => {}));
   const nextChange = (s, today) => {
     const now = inSeason(today.slice(5), s.start_md, s.end_md);
     for (let i = 1; i <= 366; i += 1) { const d = addDays(today, i); if (inSeason(d.slice(5), s.start_md, s.end_md) !== now) return d; }

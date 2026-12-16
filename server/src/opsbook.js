@@ -6,6 +6,7 @@ import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachL
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { recipeHooks } from './back.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -282,5 +283,5 @@ export function registerOpsBook({ staff, h }) {
     }
     return n;
   };
-  setInterval(() => forEachLocation(() => h.lineCleanSweep()).catch(() => {}), 60 * 60 * 1000).unref();
+  every('line clean sweep', 60 * 60 * 1000, () => forEachLocation(() => h.lineCleanSweep()).catch(() => {}));
 }

@@ -6,6 +6,7 @@ import { menuHooks } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { customerFromReq } from './security.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -344,7 +345,7 @@ export function registerOwner({ app, staff, io, h }) {
   staff.put('/suppliers/:id/terms', owner, (req, res) => { const b = parse(z.object({ days: z.number().int().min(0).max(180) }), req.body); db.prepare('UPDATE suppliers SET terms_days = ? WHERE id = ?').run(b.days, idParam(req)); res.json({ ok: true }); });
 
   /* ===== jobs ===== */
-  setInterval(() => forEachLocation(async () => {
+  every('owner', 60_000, () => forEachLocation(async () => {
     const s = getSettings(); const today = localToday(); const name = s.business_name; const hm = localHM();
     // equipment service due / overdue, once a day after 9am
     if (hm >= '09:00' && once(`eq:${today}`)) {
@@ -360,5 +361,5 @@ export function registerOwner({ app, staff, io, h }) {
     if (s.weekly_report === '1' && localDow() === 1 && Number(hm.slice(0, 2)) >= Number(s.weekly_report_hour || 8) && once(`wr:${today}`)) await sendReport(lastMonday());
     // stale table calls clear themselves
     db.prepare("UPDATE table_calls SET ack_at = datetime('now') WHERE ack_at IS NULL AND at < datetime('now','-30 minutes')").run();
-  }), 60_000).unref();
+  }));
 }

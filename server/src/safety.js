@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, localDateOf, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -92,7 +93,7 @@ export function registerSafety({ staff, h }) {
     const exp = list.filter((g) => g.expiresIn !== null && g.expiresIn <= 14 && once(`exp-${g.id}-${g.expires}`));
     if (exp.length) await tellManagers(`${biz()}: safety gear expiring`, exp.map((g) => `${g.name} ${g.expiresIn < 0 ? 'expired' : `expires in ${g.expiresIn} day${g.expiresIn === 1 ? '' : 's'}`}`).join(', '), '/safety-gear', 'safety-exp');
   };
-  setInterval(() => forEachLocation(() => h.safetySweep()), 60 * 60_000).unref();
+  every('safety gear', 60 * 60_000, () => forEachLocation(() => h.safetySweep()));
 
   /* ================= delivery app payouts ================= */
   const app = (id) => { const a = db.prepare('SELECT * FROM delivery_apps WHERE id = ? AND active = 1').get(id); if (!a) throw err('Not found', 404); return a; };

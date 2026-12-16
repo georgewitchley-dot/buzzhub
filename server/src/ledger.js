@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, localDateOf, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -160,7 +161,7 @@ export function registerLedger({ staff, h }) {
       }
     }
   };
-  setInterval(() => forEachLocation(() => h.budgetSweep()).catch(() => {}), 3_600_000).unref();
+  every('budget sweep', 3_600_000, () => forEachLocation(() => h.budgetSweep()).catch(() => {}));
 
   /* ================= paid-outs: category, vendor and receipt ================= */
   const PO_CATS = ['food', 'drinks', 'supplies', 'repairs', 'delivery', 'tips', 'other'];

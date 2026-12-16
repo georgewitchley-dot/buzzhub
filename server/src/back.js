@@ -5,6 +5,7 @@ import { orderHooks } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { premiumDaysIn } from './backroom.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -275,5 +276,5 @@ export function registerBack({ app, staff, h }) {
     res.json(p);
   });
 
-  setInterval(() => forEachLocation(() => laborAlerts().catch((e) => console.error('labor alerts', e.message))), 10 * 60_000).unref();
+  every('labor alerts', 10 * 60_000, () => forEachLocation(() => laborAlerts().catch((e) => console.error('labor alerts', e.message))));
 }

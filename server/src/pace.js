@@ -6,6 +6,7 @@ import { dayBounds } from './ops.js';
 import { whosOn } from './timeclock.js';
 import { priceLines, insertOrder } from './commerce.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const o = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
@@ -107,14 +108,14 @@ export function registerPace({ app, staff, io, h }) {
       const names = Object.fromEntries(db.prepare(`SELECT id, name, category, station FROM menu_items WHERE id IN (${pj(b.menu, []).map((l) => Number(l.itemId)).join(',') || 0})`).all().map((m) => [m.id, m]));
       return { id: b.id, name: b.name, room: b.room, guests: b.guests, start: b.start_time, fireTime: b.fire_time, fired: Boolean(b.fired_order_id), items: pj(b.menu, []).map((l) => ({ ...names[l.itemId], qty: l.qty, note: l.note })).filter((x) => x.name) };
     });
-  setInterval(() => forEachLocation(() => {
+  every('event-fire', 60_000, () => forEachLocation(() => {
     try {
       const hm = localHM();
       for (const bk of db.prepare("SELECT * FROM room_bookings WHERE date = ? AND status = 'confirmed' AND fired_order_id IS NULL AND fire_time IS NOT NULL AND fire_time <= ?").all(localToday(), hm)) {
         try { fire(bk, null); } catch (e) { audit(null, 'room.fire_failed', `${bk.name}: ${e.message}`, null); db.prepare('UPDATE room_bookings SET fire_time = NULL WHERE id = ?').run(bk.id); }
       }
     } catch (e) { console.error('event fire', e.message); }
-  }), 60_000).unref();
+  }));
 
   /* ===== break planner ===== */
   staff.get('/break-plan', mgr, (req, res) => {
