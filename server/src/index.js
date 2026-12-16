@@ -96,6 +96,13 @@ const { slugForSocket } = scopeSockets(io);
 
 app.set('trust proxy', 1); // Railway / reverse proxy in front
 app.disable('x-powered-by');
+// Security: in production every plain-HTTP request is sent to HTTPS (Railway's health check is left alone)
+app.use((req, res, next) => {
+  if (process.env.NODE_ENV !== 'production' || req.secure || req.path === '/healthz') return next();
+  const base = /^https:\/\//.test(process.env.PUBLIC_URL || '') ? process.env.PUBLIC_URL.replace(/\/+$/, '') : `https://${req.hostname}`;
+  if (req.method === 'GET' || req.method === 'HEAD') return res.redirect(308, base + req.originalUrl);
+  return res.status(403).json({ error: 'Use HTTPS.' });
+});
 app.use(helmet({
   contentSecurityPolicy: {
     useDefaults: true,
@@ -308,13 +315,14 @@ async function buzzGuest(g, message, user, ip) {
    ====================================================================== */
 const userCount = () => db.prepare('SELECT COUNT(*) c FROM users').get().c;
 let SETUP_CODE = process.env.SETUP_CODE || null;
+const SETUP_CODE_FROM_ENV = Boolean(SETUP_CODE);
 if (!userCount() && !SETUP_CODE) {
   SETUP_CODE = crypto.randomInt(100000, 999999).toString();
 }
 if (!userCount()) {
   console.log('\n================================================');
   console.log(' BuzzHub first-run setup required.');
-  console.log(` Setup code: ${SETUP_CODE}`);
+  console.log(SETUP_CODE_FROM_ENV ? ' Setup code: the SETUP_CODE variable' : ` Setup code: ${SETUP_CODE}`);
   console.log('================================================\n');
 }
 
