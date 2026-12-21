@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -246,45 +247,75 @@ func TestLinkV1(t *testing.T) {
 		}
 	}
 
-	// Switch a job off from Watchkeel (no X-BuzzHub header: the link is exempt from the browser check).
-	code, j, raw := call(t, c, "POST", jobsURL+"tab-close", key, M{"enabled": false})
-	if code != 200 || j["enabled"] != false || j["key"] != "tab-close" {
+	for _, x := range st["jobs"].([]any) {
+		m := x.(map[string]any)
+		switch m["scope"] {
+		case "account":
+			if m["accountsOff"] != float64(0) {
+				t.Errorf("%v: accountsOff %v", m["key"], m["accountsOff"])
+			}
+		case "platform":
+			if _, has := m["accountsOff"]; has {
+				t.Errorf("%v: platform job with accountsOff", m["key"])
+			}
+		default:
+			t.Errorf("%v: scope %v", m["key"], m["scope"])
+		}
+	}
+
+	// Switch a platform job off from Watchkeel (no X-BuzzHub header: the link is exempt from the browser check).
+	code, j, raw := call(t, c, "POST", jobsURL+"device-cleanup", key, M{"enabled": false})
+	if code != 200 || j["enabled"] != false || j["key"] != "device-cleanup" || j["scope"] != "platform" {
 		t.Fatalf("switch off: %d %s", code, raw)
 	}
 	if code, _, _ := call(t, c, "POST", jobsURL+"no-such-job", key, M{"enabled": false}); code != 404 {
 		t.Errorf("unknown job: %d, want 404", code)
 	}
-	if code, _, _ := call(t, c, "POST", jobsURL+"tab-close", key, M{}); code != 400 {
+	if code, _, _ := call(t, c, "POST", jobsURL+"device-cleanup", key, M{}); code != 400 {
 		t.Errorf("empty body: %d, want 400", code)
 	}
 	// persisted and respected: a scheduled run of a switched-off job does nothing
-	if a.jobEnabled(ctx, "tab-close") {
+	if a.jobEnabled(ctx, "device-cleanup") {
 		t.Fatal("switch was not saved")
 	}
-	jb := a.jobByKey("tab-close")
+	jb := a.jobByKey("device-cleanup")
 	a.runJob(ctx, jb, false)
 	_, st, _ = call(t, c, "GET", status, key, nil)
 	for _, x := range st["jobs"].([]any) {
 		m := x.(map[string]any)
-		if m["key"] == "tab-close" && (m["enabled"] != false || m["lastRun"] != nil) {
+		if m["key"] == "device-cleanup" && (m["enabled"] != false || m["lastRun"] != nil) {
 			t.Errorf("switched-off job ran or lost its switch: %v", m)
 		}
 	}
 	// run now still works, and records the run
-	code, j, raw = call(t, c, "POST", jobsURL+"tab-close", key, M{"run": true})
+	code, j, raw = call(t, c, "POST", jobsURL+"device-cleanup", key, M{"run": true})
 	if code != 200 || j["lastRun"] == nil || j["lastOk"] == nil || j["streak"] != float64(0) {
 		t.Errorf("run now: %d %s", code, raw)
 	}
-	// back on; a scheduled run goes ahead
-	if code, j, _ = call(t, c, "POST", jobsURL+"tab-close", key, M{"enabled": true}); code != 200 || j["enabled"] != true {
+	// back on
+	if code, j, _ = call(t, c, "POST", jobsURL+"device-cleanup", key, M{"enabled": true}); code != 200 || j["enabled"] != true {
 		t.Errorf("switch on: %d %v", code, j)
 	}
+	// Account jobs belong to each account: no switch and no run now from Watchkeel, and nothing changes.
+	for _, body := range []M{{"enabled": false}, {"run": true}, {"enabled": true, "run": true}} {
+		if code, j, raw := call(t, c, "POST", jobsURL+"tab-close", key, body); code != 409 || j["error"] != accountOwned || len(j) != 1 {
+			t.Errorf("account job %v from Watchkeel: %d %s, want 409", body, code, raw)
+		}
+	}
+	if !a.jobEnabled(ctx, "tab-close") {
+		t.Error("refused switch changed something")
+	}
+	// a scheduled run of an account job goes ahead
 	jb2 := a.jobByKey("auto-vip")
 	a.runJob(ctx, jb2, false)
 	_, st, _ = call(t, c, "GET", status, key, nil)
 	for _, x := range st["jobs"].([]any) {
-		if m := x.(map[string]any); m["key"] == "auto-vip" && m["lastRun"] == nil {
+		m := x.(map[string]any)
+		if m["key"] == "auto-vip" && m["lastRun"] == nil {
 			t.Errorf("enabled job did not record its run: %v", m)
+		}
+		if m["key"] == "tab-close" && m["lastRun"] != nil {
+			t.Errorf("refused run now ran: %v", m)
 		}
 	}
 
@@ -299,10 +330,160 @@ func TestLinkV1(t *testing.T) {
 	if code != 200 || ap["link"] == nil || len(ap["jobs"].([]any)) != len(jobMetas) {
 		t.Errorf("autopilot: %d %s", code, raw[:min(len(raw), 300)])
 	}
-	if code, j, _ = call(t, c, "POST", srv.URL+"/api/staff/command/jobs/auto-vip", "", M{"enabled": false}, "X-BuzzHub", "1"); code != 200 || j["enabled"] != false {
+	if code, j, _ = call(t, c, "POST", srv.URL+"/api/staff/command/jobs/device-cleanup", "", M{"enabled": false}, "X-BuzzHub", "1"); code != 200 || j["enabled"] != false {
 		t.Errorf("owner switch: %d %v", code, j)
 	}
-	if code, _, _ := call(t, c, "POST", srv.URL+"/api/staff/command/jobs/auto-vip", "", M{"enabled": true}); code != 403 {
+	if code, _, _ := call(t, c, "POST", srv.URL+"/api/staff/command/jobs/device-cleanup", "", M{"enabled": true}); code != 403 {
 		t.Errorf("owner switch without the browser header: %d, want 403", code)
+	}
+	if code, j, _ = call(t, c, "POST", srv.URL+"/api/staff/command/jobs/auto-vip", "", M{"enabled": false}, "X-BuzzHub", "1"); code != 409 || j["error"] != accountOwned {
+		t.Errorf("Command Center switching an account job: %d %v, want 409", code, j)
+	}
+}
+
+func TestJobScopes(t *testing.T) {
+	for _, m := range jobMetas {
+		if m.Scope != "platform" && m.Scope != "account" {
+			t.Errorf("%s: scope %q", m.Key, m.Scope)
+		}
+	}
+	for _, k := range []string{"booking-reminders", "certificates-and-catering", "punch-photo-cleanup", "plate-photo-cleanup", "push-cleanup", "owner-reminders"} {
+		if !isAccountJob(k) {
+			t.Errorf("%s should be an account job", k)
+		}
+	}
+	if isAccountJob("device-cleanup") || isAccountJob("no-such-job") {
+		t.Error("device-cleanup is a platform job")
+	}
+}
+
+// Each location's owner switches account jobs for their own location; only owners can; runs skip that location;
+// global pauses from before move to every location.
+func TestAccountAutomations(t *testing.T) {
+	a, srv := testApp(t)
+	ctx := context.Background()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	const key = "wk-test-key-0123456789abcdef"
+	t.Setenv("WATCHKEEL_LINK_KEY", key)
+	H := []string{"X-BuzzHub", "1"}
+	if code, _, raw := call(t, c, "POST", srv.URL+"/api/setup", "", M{"setupCode": "135790", "businessName": "Test Grill", "businessType": "restaurant", "ownerName": "Pat Owner", "pin": "482916", "seed": true}, H...); code != 200 {
+		t.Fatalf("setup: %d %s", code, raw)
+	}
+	if err := a.db.Migrate(ctx, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.inMain(ctx, func(c *C) error {
+		_, err := c.Run(`INSERT INTO public.locations (slug, name) VALUES ('second', 'Second')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// the owner's list: every account job, all on, no platform jobs
+	code, r, raw := call(t, c, "GET", srv.URL+"/api/staff/automations", "", nil)
+	if code != 200 {
+		t.Fatalf("automations: %d %s", code, raw)
+	}
+	n := 0
+	for _, m := range jobMetas {
+		if m.Scope == "account" {
+			n++
+		}
+	}
+	list := r["jobs"].([]any)
+	if len(list) != n {
+		t.Errorf("automations: %d, want %d", len(list), n)
+	}
+	for _, x := range list {
+		m := x.(map[string]any)
+		if m["enabled"] != true || m["name"] == "" || m["desc"] == "" || m["key"] == "device-cleanup" {
+			t.Errorf("automation %v", m)
+		}
+	}
+	// turn one off for the main location
+	if code, r, raw = call(t, c, "PUT", srv.URL+"/api/staff/automations/auto-vip", "", M{"enabled": false}, H...); code != 200 || r["enabled"] != false || r["key"] != "auto-vip" {
+		t.Fatalf("turn off: %d %s", code, raw)
+	}
+	if code, _, _ := call(t, c, "PUT", srv.URL+"/api/staff/automations/device-cleanup", "", M{"enabled": false}, H...); code != 404 {
+		t.Errorf("platform job from Automations: %d, want 404", code)
+	}
+	if code, _, _ := call(t, c, "PUT", srv.URL+"/api/staff/automations/auto-vip", "", M{"enabled": "no"}, H...); code != 400 {
+		t.Errorf("bad body: %d, want 400", code)
+	}
+	_, st, _ := call(t, c, "GET", srv.URL+"/api/watchkeel/v1/status", key, nil)
+	for _, x := range st["jobs"].([]any) {
+		if m := x.(map[string]any); m["key"] == "auto-vip" && (m["accountsOff"] != float64(1) || m["enabled"] != true) {
+			t.Errorf("status after one location turned it off: %v", m)
+		}
+	}
+
+	// a run leaves out the location that turned it off
+	var seen []string
+	jb := &job{name: "auto-vip", key: "auto-vip", every: time.Hour, fn: func(c *C) error { seen = append(seen, c.Slug()); return nil }}
+	a.runJob(ctx, jb, false)
+	if strings.Join(seen, ",") != "second" {
+		t.Errorf("ran in %v, want only second", seen)
+	}
+	// a global switch row from before does not stop an account job
+	if err := a.inMain(ctx, func(c *C) error {
+		_, err := c.Run(`INSERT INTO autopilot_jobs (key, enabled) VALUES ('auto-vip', 0) ON CONFLICT (key) DO UPDATE SET enabled = 0`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// ... and is moved: off in every location that has no setting of its own yet, then cleared
+	moved, err := a.moveGlobalPauses(ctx)
+	if err != nil || moved != 1 {
+		t.Fatalf("move: %d %v", moved, err)
+	}
+	if moved, _ = a.moveGlobalPauses(ctx); moved != 0 {
+		t.Errorf("second move: %d, want 0", moved)
+	}
+	if !a.jobEnabled(ctx, "auto-vip") {
+		t.Error("global pause not cleared")
+	}
+	seen = nil
+	a.runJob(ctx, jb, false)
+	if len(seen) != 0 {
+		t.Errorf("ran in %v after the pause moved to every location", seen)
+	}
+	// main was already off by its owner and stays as it was; the owner can turn it back on
+	if code, _, _ := call(t, c, "PUT", srv.URL+"/api/staff/automations/auto-vip", "", M{"enabled": true}, H...); code != 200 {
+		t.Errorf("turn on: %d", code)
+	}
+	seen = nil
+	a.runJob(ctx, jb, false)
+	if strings.Join(seen, ",") != "main" {
+		t.Errorf("ran in %v, want only main", seen)
+	}
+	// a platform job's pause stays where it is
+	if err := a.inMain(ctx, func(c *C) error {
+		_, err := c.Run(`INSERT INTO autopilot_jobs (key, enabled) VALUES ('device-cleanup', 0) ON CONFLICT (key) DO UPDATE SET enabled = 0`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, _ = a.moveGlobalPauses(ctx); moved != 0 || a.jobEnabled(ctx, "device-cleanup") {
+		t.Error("platform pause moved")
+	}
+
+	// managers and staff can't see or change them; nobody signed out can
+	if code, _, raw := call(t, c, "POST", srv.URL+"/api/staff/users", "", M{"name": "Max Manager", "role": "manager", "pin": "730194"}, H...); code != 200 {
+		t.Fatalf("add manager: %d %s", code, raw)
+	}
+	mjar, _ := cookiejar.New(nil)
+	mc := &http.Client{Jar: mjar}
+	if code, _, raw := call(t, mc, "POST", srv.URL+"/api/auth/login", "", M{"pin": "730194"}, H...); code != 200 {
+		t.Fatalf("manager login: %d %s", code, raw)
+	}
+	if code, _, _ := call(t, mc, "GET", srv.URL+"/api/staff/automations", "", nil); code != 403 {
+		t.Errorf("manager list: %d, want 403", code)
+	}
+	if code, _, _ := call(t, mc, "PUT", srv.URL+"/api/staff/automations/auto-vip", "", M{"enabled": false}, H...); code != 403 {
+		t.Errorf("manager change: %d, want 403", code)
+	}
+	if code, _, _ := call(t, &http.Client{}, "GET", srv.URL+"/api/staff/automations", "", nil); code != 401 {
+		t.Errorf("signed out: %d, want 401", code)
 	}
 }

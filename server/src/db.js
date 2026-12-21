@@ -60,10 +60,14 @@ export function allSlugs() {
 export function listLocations() {
   return allSlugs().map((slug) => runIn(slug, () => ({ slug, name: getSettings().business_name, type: getSettings().business_type })));
 }
+/* Background jobs can be switched off by each location's owner (autopilot.js sets this): a location that turned
+   the running job off is left out. */
+let skipLocation = () => false;
+export function setLocationSkip(fn) { skipLocation = fn; }
 /** Run fn once for each location (used by background jobs). */
 export async function forEachLocation(fn) {
   for (const slug of allSlugs()) {
-    try { await runIn(slug, fn); } catch (e) { console.error(`[${slug}]`, e); }
+    try { if (runIn(slug, skipLocation)) continue; await runIn(slug, fn); } catch (e) { console.error(`[${slug}]`, e); }
   }
 }
 export function createLocationDb(slug, name) {

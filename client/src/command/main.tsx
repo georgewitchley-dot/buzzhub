@@ -259,7 +259,7 @@ function buildNeeds(d: any, isOwner: boolean): Need[] {
   const server: Need[] = (d.ap?.needs || []).map((n: any) => ({ ...n }));
   for (const n of server) {
     if (n.id.endsWith(':online-paused')) n.action = { label: 'Resume', run: () => api('/staff/rush/pause', { method: 'POST', body: { minutes: 0 } }), done: 'Online orders resumed' };
-    if (n.id.startsWith('job:') && isOwner) { const key = n.id.slice(4); n.action = { label: 'Run now', run: () => api(`/staff/command/jobs/${key}`, { method: 'POST', body: { run: true } }), done: 'Ran it' }; }
+    if (n.id.startsWith('job:') && isOwner && (d.ap?.jobs || []).some((j: any) => j.key === n.id.slice(4) && j.scope === 'platform')) { const key = n.id.slice(4); n.action = { label: 'Run now', run: () => api(`/staff/command/jobs/${key}`, { method: 'POST', body: { run: true } }), done: 'Ran it' }; }
   }
   const m = (c: number) => money(c);
   const extra: [number, Need['severity'], string, string, string][] = [
@@ -339,6 +339,10 @@ function jobState(j: any): [string, string] {
   if (!j.lastRun) return ['Waiting', ''];
   return ['OK', 'ok'];
 }
+/* Account jobs (reminders, alerts, clean-ups for each location's own guests and team) are switched by each location's
+   owner in Settings > Automations, so here they show health only. Platform jobs keep their switch and Run now. */
+const isPlatform = (j: any) => j.scope === 'platform';
+const offIn = (n: number) => (n ? `Off in ${n} location${n === 1 ? '' : 's'}` : 'Set in each location');
 function JobRow({ j, isOwner, busy, act, now, full }: any) {
   const [state, tone] = jobState(j);
   const toggle = (on: boolean) => act(`j${j.key}`, () => api(`/staff/command/jobs/${j.key}`, { method: 'POST', body: { enabled: on } }), `${j.name} is ${on ? 'on' : 'off'}`);
@@ -349,10 +353,10 @@ function JobRow({ j, isOwner, busy, act, now, full }: any) {
         {full && <p className="row-d">{j.desc}</p>}
         <p className={`row-m ${j.lastErr ? 'bad' : ''}`}>{EVERY[j.every] || j.every}{j.lastRun ? `, last ran ${ago(j.lastRun, +now)}` : ', has not run yet'}{j.lastErr ? `. ${j.lastErr}` : ''}</p>
       </div>
-      <div className="row-acts">
+      {!isPlatform(j) ? <div className="row-acts"><span className="dim" style={{ fontSize: 12.5 }}>{offIn(j.accountsOff || 0)}</span></div> : <div className="row-acts">
         {full && isOwner && <button className="ghost sm d-only" disabled={busy === `r${j.key}`} onClick={() => act(`r${j.key}`, () => api(`/staff/command/jobs/${j.key}`, { method: 'POST', body: { run: true } }), `${j.name} ran`)}>{busy === `r${j.key}` ? 'Running' : 'Run now'}</button>}
         <Sw on={j.enabled} label={`${j.name} ${j.enabled ? 'on' : 'off'}`} disabled={!isOwner || busy === `j${j.key}`} onChange={toggle} />
-      </div>
+      </div>}
     </div>
   );
 }
@@ -363,7 +367,7 @@ function Feed({ feed, now, limit }: any) {
 }
 function apCounts(jobs: any[], now: Date) {
   return {
-    on: jobs.filter((j) => j.enabled).length, off: jobs.filter((j) => !j.enabled).length,
+    on: jobs.filter((j) => j.enabled).length, off: jobs.filter((j) => isPlatform(j) && !j.enabled).length,
     failing: jobs.filter((j) => j.enabled && j.streak >= 3).length,
     hour: jobs.filter((j) => j.lastRun && +now - +new Date(j.lastRun) < 3_600_000).length,
   };
@@ -372,7 +376,7 @@ function apCounts(jobs: any[], now: Date) {
 function Today(p: any) {
   const { d, needs, at, now, busy, act, isOwner } = p;
   const jobs = d.ap?.jobs || []; const c = apCounts(jobs, now);
-  const watch = jobs.filter((j: any) => !j.enabled || j.streak > 0 || j.lastErr).slice(0, 6);
+  const watch = jobs.filter((j: any) => (isPlatform(j) && !j.enabled) || j.streak > 0 || j.lastErr).slice(0, 6);
   return (
     <>
       <NeedsBox needs={needs} at={at} now={now} busy={busy} act={act} />
@@ -575,7 +579,8 @@ function Autopilot({ d, section, isOwner, busy, act, now }: any) {
       </section>
     );
   }
-  const groups: string[] = [...new Set<string>(jobs.map((j: any) => j.group))];
+  const platform = jobs.filter(isPlatform); const account = jobs.filter((j: any) => !isPlatform(j));
+  const groups: string[] = [...new Set<string>(account.map((j: any) => j.group))];
   return (
     <>
       <div className="strip">
@@ -584,11 +589,15 @@ function Autopilot({ d, section, isOwner, busy, act, now }: any) {
         <div className={`kpi ${c.failing ? 'bad' : ''}`}><span>Failing</span><b>{c.failing}</b><small>3 or more runs in a row</small></div>
         <div className="kpi"><span>Ran this hour</span><b>{c.hour}</b></div>
       </div>
-      {!isOwner && <p className="msg">Only the owner can switch jobs on and off.</p>}
-      <p className="dim" style={{ fontSize: 13, maxWidth: '75ch' }}>These jobs run on their own for every location. A job that is switched off skips its runs until you switch it back on; Watchkeel sees and can change the same switches. If a run fails, the next one tries again.</p>
+      {!isOwner && <p className="msg">Only the owner can switch platform jobs on and off.</p>}
+      <section className="card"><h2>Platform jobs <small>{platform.length} jobs</small></h2>
+        <p className="lede">What keeps BuzzHub itself running. A job that is switched off skips its runs until you switch it back on; Run now runs it once. Watchkeel sees and can change the same switches. If a run fails, the next one tries again.</p>
+        <div className="rows">{platform.map((j: any) => <JobRow key={j.key} j={j} isOwner={isOwner} busy={busy} act={act} now={now} full />)}</div>
+      </section>
+      <p className="dim" style={{ fontSize: 13, maxWidth: '75ch' }}>App automations: reminders, alerts and clean-ups that work on each location's own guests, team and records. Each location's owner turns them on or off for that location in Settings, under Business, Automations. Here you see whether they are healthy and how many locations turned each one off.</p>
       {groups.map((g) => (
-        <section key={g} className="card"><h2>{g} <small>{jobs.filter((j: any) => j.group === g).length} jobs</small></h2>
-          <div className="rows">{jobs.filter((j: any) => j.group === g).map((j: any) => <JobRow key={j.key} j={j} isOwner={isOwner} busy={busy} act={act} now={now} full />)}</div>
+        <section key={g} className="card"><h2>{g} <small>{account.filter((j: any) => j.group === g).length} automations</small></h2>
+          <div className="rows">{account.filter((j: any) => j.group === g).map((j: any) => <JobRow key={j.key} j={j} isOwner={isOwner} busy={busy} act={act} now={now} full />)}</div>
         </section>
       ))}
     </>
@@ -630,7 +639,7 @@ function Setup({ d, section, isOwner, user, busy, act, out }: any) {
   return (
     <div className="cols">
       <section className="card"><h2>Watchkeel link <span className={`tag ${linkSeen ? 'ok' : linkOn ? 'info' : ''}`}>{linkSeen ? 'Connected' : linkOn ? 'Waiting for Watchkeel' : 'Not set up'}</span></h2>
-        <p className="lede">Watchkeel checks this Command Center every 5 minutes: health, key numbers, what needs you, and the Autopilot switches.</p>
+        <p className="lede">Watchkeel checks this Command Center every 5 minutes: health, key numbers, what needs you, the platform job switches and how the app automations are doing.</p>
         <div className="rows">
           <div className="row"><div className="grow"><div className="row-t">Link key</div><p className="row-d">{linkOn ? 'Set on the server. Paste the same key into the BuzzHub card in Watchkeel.' : 'Set WATCHKEEL_LINK_KEY on the server (Railway variables), then paste the same key into Watchkeel.'}</p></div></div>
           {linkOn && <div className="row"><div className="grow"><div className="row-t">Last check from Watchkeel</div><p className="row-d">{linkSeen ? ago(linkSeen) : 'Not since the server last started'}</p></div></div>}

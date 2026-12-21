@@ -5,7 +5,8 @@
   "name": "Appointment reminders",
   "desc": "Sends guests a phone reminder (and email, if set up) before their booking.",
   "every": "1m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "feedback",
@@ -13,7 +14,8 @@
   "name": "Ask for feedback",
   "desc": "Asks guests how their visit was a little after they leave.",
   "every": "1m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "preorder-reminders",
@@ -21,7 +23,8 @@
   "name": "Pre-order reminders",
   "desc": "Reminds guests with a booking to order ahead, at the hour you choose.",
   "every": "10m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "check-backs",
@@ -29,7 +32,8 @@
   "name": "Table check-backs",
   "desc": "Reminds the server to check on a table a few minutes after food lands.",
   "every": "30s",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "booking wishes",
@@ -37,7 +41,8 @@
   "name": "Booking waitlist",
   "desc": "Offers a freed-up booking time to the next guest who asked for it.",
   "every": "1m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "auto-vip",
@@ -45,7 +50,8 @@
   "name": "Spot VIPs",
   "desc": "Flags new orders from VIP guests or over your spend level.",
   "every": "15s",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "vip-arrival",
@@ -53,7 +59,8 @@
   "name": "VIP arrivals",
   "desc": "Lets the team know when a VIP joins the waitlist or checks in.",
   "every": "20s",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "crm job",
@@ -61,7 +68,8 @@
   "name": "Guest offers and daily summary",
   "desc": "Sends birthday, welcome and win-back offers once a day, the daily summary, and unusual-activity checks.",
   "every": "10m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "extras-referrals",
@@ -69,7 +77,8 @@
   "name": "Referral rewards",
   "desc": "Gives the reward when a referred guest makes their first visit.",
   "every": "30m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "renewals",
@@ -77,7 +86,8 @@
   "name": "Membership renewals",
   "desc": "Sends a pay link 3 days before a membership ends and lapses it after the end date.",
   "every": "1h",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "pro.deposits",
@@ -85,7 +95,8 @@
   "name": "Release unpaid deposits",
   "desc": "Frees a booking slot when its deposit isn't paid within 30 minutes.",
   "every": "1m",
-  "group": "Guests"
+  "group": "Guests",
+  "scope": "account"
  },
  {
   "run": "more-scheduled",
@@ -93,7 +104,8 @@
   "name": "Start scheduled orders",
   "desc": "Sends scheduled online orders to the kitchen on time and voids abandoned unpaid ones.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "rush-level",
@@ -101,7 +113,8 @@
   "name": "Rush level",
   "desc": "Tracks how busy the kitchen is and tells managers when online pickup times change.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "auto-fire courses",
@@ -109,7 +122,8 @@
   "name": "Fire next course",
   "desc": "Fires the next course when the usual gap between courses has passed.",
   "every": "30s",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "fire-reminders",
@@ -117,7 +131,8 @@
   "name": "Fire reminders",
   "desc": "Reminds the server when a held course is due to fire.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "late-ticket alerts",
@@ -125,7 +140,8 @@
   "name": "Late ticket alerts",
   "desc": "Alerts the kitchen and managers when a ticket runs past its time.",
   "every": "30s",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "pass-check",
@@ -133,7 +149,8 @@
   "name": "Food waiting at the pass",
   "desc": "Alerts runners when finished food sits at the pass too long.",
   "every": "30s",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "ingredient 86 sweep",
@@ -141,7 +158,8 @@
   "name": "Sold-out ingredients",
   "desc": "Takes dishes off when an ingredient runs out and puts them back when it's restocked.",
   "every": "30s",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "86 history",
@@ -149,7 +167,8 @@
   "name": "Sold-out history",
   "desc": "Keeps the record of when items went sold out and came back.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "tab sweep",
@@ -157,7 +176,8 @@
   "name": "Close paid tabs",
   "desc": "Closes tabs whose orders are all paid.",
   "every": "30s",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "event-fire",
@@ -165,7 +185,8 @@
   "name": "Event menus",
   "desc": "Fires pre-ordered event menus to the kitchen at their set time.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "plus-alerts",
@@ -173,7 +194,8 @@
   "name": "Long tables, slow tickets and goals",
   "desc": "Flags long tables and slow tickets, celebrates hitting the sales goal, and checks dish costs.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "remake-alerts",
@@ -181,7 +203,8 @@
   "name": "Remake alerts",
   "desc": "Tells managers when one dish keeps getting remade.",
   "every": "2m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "seat-allergies-cleanup",
@@ -189,7 +212,8 @@
   "name": "Clear seat allergy notes",
   "desc": "Clears seat allergy notes once the table is no longer seated.",
   "every": "2m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "section log",
@@ -197,7 +221,8 @@
   "name": "Section history",
   "desc": "Records which server had which section and when.",
   "every": "1m",
-  "group": "Kitchen and floor"
+  "group": "Kitchen and floor",
+  "scope": "account"
  },
  {
   "run": "labor alerts",
@@ -205,7 +230,8 @@
   "name": "Labor alerts",
   "desc": "Alerts managers when labor runs well over target against sales.",
   "every": "10m",
-  "group": "Team"
+  "group": "Team",
+  "scope": "account"
  },
  {
   "run": "area staffing alerts",
@@ -213,7 +239,8 @@
   "name": "Area staffing alerts",
   "desc": "Warns when an area is overloaded or quiet for too long.",
   "every": "5m",
-  "group": "Team"
+  "group": "Team",
+  "scope": "account"
  },
  {
   "run": "schedule change sweep",
@@ -221,7 +248,8 @@
   "name": "Schedule change pay",
   "desc": "Spots late schedule changes that owe predictability pay.",
   "every": "10m",
-  "group": "Team"
+  "group": "Team",
+  "scope": "account"
  },
  {
   "run": "desk-alerts",
@@ -229,7 +257,8 @@
   "name": "Certificates and catering follow-up",
   "desc": "Warns about staff certificates expiring and sends catering follow-ups the day after.",
   "every": "10m",
-  "group": "Team"
+  "group": "Team",
+  "scope": "account"
  },
  {
   "run": "lot alerts",
@@ -237,7 +266,8 @@
   "name": "Use-by dates",
   "desc": "Alerts the kitchen when an ingredient batch reaches its use-by date.",
   "every": "15m",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "restroom rounds",
@@ -245,7 +275,8 @@
   "name": "Restroom rounds",
   "desc": "Alerts managers when a restroom check is well overdue.",
   "every": "5m",
-  "group": "Team"
+  "group": "Team",
+  "scope": "account"
  },
  {
   "run": "punch photo cleanup",
@@ -253,7 +284,8 @@
   "name": "Clear old clock-in photos",
   "desc": "Deletes clock-in photos after 60 days.",
   "every": "6h",
-  "group": "Team"
+  "group": "Team",
+  "scope": "account"
  },
  {
   "run": "owner",
@@ -261,7 +293,8 @@
   "name": "Owner reminders and reports",
   "desc": "Equipment service and supplier bills due, auto reorder, and the weekly owner report.",
   "every": "1m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "recurring bills",
@@ -269,7 +302,8 @@
   "name": "Recurring bills",
   "desc": "Reminds you 3 days before rent, utilities and other repeating bills are due.",
   "every": "1h",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "budget sweep",
@@ -277,7 +311,8 @@
   "name": "Purchase budget",
   "desc": "Alerts the owner when a week's purchases go over budget.",
   "every": "1h",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "standing orders",
@@ -285,7 +320,8 @@
   "name": "Standing orders",
   "desc": "Places supplier orders that repeat on set weekdays.",
   "every": "15m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "contract expiry sweep",
@@ -293,7 +329,8 @@
   "name": "Supplier contracts",
   "desc": "Warns before supplier contracts end.",
   "every": "1h",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "chargeback alerts",
@@ -301,7 +338,8 @@
   "name": "Chargeback deadlines",
   "desc": "Alerts owners 3 days before a card dispute reply is due.",
   "every": "1h",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "cash drop sweep",
@@ -309,7 +347,8 @@
   "name": "Cash drops",
   "desc": "Reminds managers when a drawer holds more cash than your limit.",
   "every": "2m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "pace alert",
@@ -317,7 +356,8 @@
   "name": "Sales pace",
   "desc": "Alerts you when today's sales run well behind a normal day.",
   "every": "10m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "price sweep",
@@ -325,7 +365,8 @@
   "name": "Price change log",
   "desc": "Notes every menu price change so price history stays complete.",
   "every": "10m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "season sweep",
@@ -333,7 +374,8 @@
   "name": "Seasonal menus",
   "desc": "Switches seasonal menu items on and off by date.",
   "every": "10m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "hardware.eod",
@@ -341,7 +383,8 @@
   "name": "End of day print",
   "desc": "Prints the end-of-day report at the hour you choose.",
   "every": "5m",
-  "group": "Money and suppliers"
+  "group": "Money and suppliers",
+  "scope": "account"
  },
  {
   "run": "house-checklists",
@@ -349,7 +392,8 @@
   "name": "Checklists and tickets",
   "desc": "Alerts managers about overdue checklists and cancels unpaid event tickets.",
   "every": "10m",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "temp overdue",
@@ -357,7 +401,8 @@
   "name": "Temperature checks",
   "desc": "Alerts when a fridge or hot-hold check is overdue.",
   "every": "15m",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "cooling log",
@@ -365,7 +410,8 @@
   "name": "Cooling log",
   "desc": "Alerts when cooling food misses its time checks.",
   "every": "1m",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "line clean sweep",
@@ -373,7 +419,8 @@
   "name": "Line cleaning",
   "desc": "Reminds you when drink lines are due for cleaning.",
   "every": "1h",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "safety gear",
@@ -381,7 +428,8 @@
   "name": "Safety gear",
   "desc": "Alerts managers when a safety gear check is overdue.",
   "every": "1h",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "permit alerts",
@@ -389,7 +437,8 @@
   "name": "Licenses and permits",
   "desc": "Alerts owners before a license or permit expires.",
   "every": "1h",
-  "group": "Safety and upkeep"
+  "group": "Safety and upkeep",
+  "scope": "account"
  },
  {
   "run": "print.cleanup",
@@ -397,7 +446,8 @@
   "name": "Printer queue",
   "desc": "Re-sends failed print jobs to the backup printer and clears old ones.",
   "every": "10m",
-  "group": "Housekeeping"
+  "group": "Housekeeping",
+  "scope": "account"
  },
  {
   "run": "push-cleanup",
@@ -405,7 +455,8 @@
   "name": "Clear old buzzer links",
   "desc": "Removes phone notification links for guests who left over a day ago.",
   "every": "1h",
-  "group": "Housekeeping"
+  "group": "Housekeeping",
+  "scope": "account"
  },
  {
   "run": "device-cleanup",
@@ -413,7 +464,8 @@
   "name": "Clear unapproved devices",
   "desc": "Removes device approval requests left waiting for 14 days.",
   "every": "6h",
-  "group": "Housekeeping"
+  "group": "Housekeeping",
+  "scope": "platform"
  },
  {
   "run": "plate-photos-cleanup",
@@ -421,6 +473,7 @@
   "name": "Clear old plate photos",
   "desc": "Deletes plate check photos after 60 days.",
   "every": "6h",
-  "group": "Housekeeping"
+  "group": "Housekeeping",
+  "scope": "account"
  }
 ]

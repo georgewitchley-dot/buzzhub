@@ -97,6 +97,10 @@ func newApp(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	if err := a.loadVapid(ctx); err != nil {
 		return nil, err
 	}
+	// account jobs paused for everyone before locations had their own switches stay off in each location (autopilot.go)
+	if _, err := a.moveGlobalPauses(ctx); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
