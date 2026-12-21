@@ -6,6 +6,12 @@
 // record of its last run, last success, last error and how many runs failed in a row. Runs that changed
 // something go into a "Handled for you" feed for 72 hours.
 //
+// Each job has a scope. "platform" jobs look after BuzzHub itself (device sign-in housekeeping): the switch above is
+// theirs, and the Command Center and Watchkeel can pause them or run them now. "account" jobs work on one location's
+// own guests, team, records and files (reminders, alerts, clean-ups): each location's owner turns them on or off for
+// that location in Settings > Business > Automations (autopilot_account_jobs in that location's database, on unless
+// turned off). The Command Center and Watchkeel only see their health and how many locations turned each one off.
+//
 // The same jobs, needs and feed power the Command Center's Today screen (/api/staff/command/autopilot) and the
 // Watchkeel link (/api/watchkeel/v1/*, Bearer WATCHKEEL_LINK_KEY; 404 when the variable isn't set).
 // Nothing personal goes out: counts and short titles only.
@@ -14,18 +20,22 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
-import { db, registerSchema, runIn, allSlugs, getSettings, audit } from './db.js';
+import { db, registerSchema, runIn, allSlugs, getSettings, audit, setLocationSkip } from './db.js';
 import { licenseAllowsWrites } from './license.js';
 
 export const JOBS = JSON.parse(fs.readFileSync(new URL('./autopilot-jobs.json', import.meta.url), 'utf8'));
 const byRun = new Map(JOBS.map((m) => [m.run, m]));
 const byKey = new Map(JOBS.map((m) => [m.key, m]));
+export const isAccountJob = (key) => byKey.get(key)?.scope === 'account';
+export const ACCOUNT_OWNED = "Each account's administrator controls this in the app.";
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS autopilot_jobs (key TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, last_run TEXT, last_ok TEXT,
     last_err TEXT NOT NULL DEFAULT '', streak INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, changed_by TEXT, changed_at TEXT)`);
   d.exec('CREATE TABLE IF NOT EXISTS autopilot_feed (id INTEGER PRIMARY KEY, job TEXT NOT NULL, at TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1)');
   d.exec('CREATE INDEX IF NOT EXISTS idx_autopilot_feed_at ON autopilot_feed (at)');
+  // each location's own switches for the account jobs (no row = on)
+  d.exec(`CREATE TABLE IF NOT EXISTS autopilot_account_jobs (key TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, changed_by TEXT, changed_at TEXT)`);
 });
 
 const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -51,6 +61,44 @@ function hook() {
     if (s && !s.err) s.err = args.map((a) => (a instanceof Error ? a.message : String(a))).join(' ');
     logErr(...args);
   };
+}
+
+/* ---------- each location's own switches (account jobs) ---------- */
+
+/** Is this account job on for the current location? On unless its owner turned it off. Platform jobs: always. */
+export function accountJobOn(key) {
+  if (!isAccountJob(key)) return true;
+  const r = db.prepare('SELECT enabled FROM autopilot_account_jobs WHERE key = ?').get(key);
+  return !r || r.enabled === 1;
+}
+/** The account jobs with the current location's switch, for its owner. */
+export function accountJobs() {
+  const off = new Set(db.prepare('SELECT key FROM autopilot_account_jobs WHERE enabled = 0').all().map((r) => r.key));
+  return JOBS.filter((m) => m.scope === 'account').map((m) => ({ key: m.key, name: m.name, desc: m.desc, group: m.group, enabled: !off.has(m.key) }));
+}
+/** How many locations turned each account job off (counts only). */
+export function accountOffCounts() {
+  const n = {};
+  for (const slug of allSlugs()) {
+    try { runIn(slug, () => { for (const r of db.prepare('SELECT key FROM autopilot_account_jobs WHERE enabled = 0').all()) n[r.key] = (n[r.key] || 0) + 1; }); } catch { /* not counted */ }
+  }
+  return n;
+}
+/* An account job someone paused for everyone before locations had their own switches stays off: it becomes off in
+   every location there is now (as that location's own setting), and the global pause is cleared. Safe to repeat. */
+export function moveGlobalPauses() {
+  const paused = inMain(() => db.prepare('SELECT key FROM autopilot_jobs WHERE enabled = 0').all()).map((r) => r.key).filter(isAccountJob);
+  if (!paused.length) return 0;
+  const now = nowSql();
+  for (const slug of allSlugs()) {
+    runIn(slug, () => {
+      const put = db.prepare("INSERT INTO autopilot_account_jobs (key, enabled, changed_by, changed_at) VALUES (?, 0, 'Moved from the Command Center', ?) ON CONFLICT (key) DO NOTHING");
+      for (const key of paused) put.run(key, now);
+    });
+  }
+  inMain(() => { for (const key of paused) db.prepare("UPDATE autopilot_jobs SET enabled = 1, changed_by = 'Moved to each location', changed_at = ? WHERE key = ?").run(now, key); });
+  console.log(`Autopilot: ${paused.join(', ')} paused for everyone; now off in each of ${allSlugs().length} location(s) as their own setting`);
+  return paused.length;
 }
 
 const jobs = new Map(); // key -> { meta, fn, running }
@@ -82,16 +130,19 @@ function record(key, error, changed) {
 export async function runJob(key, manual = false) {
   const j = jobs.get(key); if (!j) return;
   if (j.running) { if (!manual) return; await j.running.catch(() => {}); }
-  if (!manual && !enabled(key)) return;
+  if (!manual && !isAccountJob(key) && !enabled(key)) return; // account jobs are switched per location (forEachLocation)
   if (!manual && !licenseAllowsWrites()) return; // read-only or suspended licence: nothing runs on its own
   hook();
-  const s = { changes: 0, err: null };
+  const s = { key, changes: 0, err: null };
   j.running = jobCtx.run(s, async () => {
     try { await j.fn(); } catch (e) { s.err = s.err || e?.message || String(e); }
   });
   try { await j.running; } finally { j.running = null; }
   try { record(key, s.err, s.changes); } catch (e) { console.error('autopilot record', e.message); }
 }
+
+// forEachLocation leaves out a location whose owner turned the running account job off.
+setLocationSkip(() => { const s = jobCtx.getStore(); return Boolean(s?.key) && !accountJobOn(s.key); });
 
 /** setInterval for a background job listed in autopilot-jobs.json (by the same name the Go server uses). */
 export function every(run, ms, fn) {
@@ -102,13 +153,17 @@ export function every(run, ms, fn) {
 }
 
 /* ---------- views ---------- */
-const jobView = (m, r) => ({
-  key: m.key, name: m.name, desc: m.desc, group: m.group, every: m.every, enabled: r ? r.enabled === 1 : true,
+// account jobs: "enabled" is always true here (each location has its own switch); accountsOff counts the locations
+// that turned it off
+const jobView = (m, r, off) => ({
+  key: m.key, name: m.name, desc: m.desc, group: m.group, every: m.every, enabled: m.scope === 'account' || !r ? true : r.enabled === 1,
   lastRun: iso(r?.last_run), lastOk: iso(r?.last_ok), lastErr: r?.last_err || '', streak: r?.streak || 0,
+  scope: m.scope, ...(m.scope === 'account' ? { accountsOff: off?.[m.key] || 0 } : {}),
 });
 export function jobList() {
   const rows = new Map(inMain(() => db.prepare('SELECT * FROM autopilot_jobs').all()).map((r) => [r.key, r]));
-  return JOBS.map((m) => jobView(m, rows.get(m.key)));
+  const off = accountOffCounts();
+  return JOBS.map((m) => jobView(m, rows.get(m.key), off));
 }
 const feedText = (name, n) => (n > 1 ? `${name} made updates (${n} runs)` : `${name} made updates`);
 export function feedList() {
@@ -121,7 +176,7 @@ const money = (c) => `$${(c / 100).toFixed(2)}`;
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export function registerAutopilot({ app, staff, h }) {
-  const { requireAuth, parse, publicBase } = h;
+  const { requireAuth, parse, publicBase, clientIp } = h;
   const linkLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many requests. Slow down.' } });
 
   /* One location's key numbers and what needs the owner there. */
@@ -181,6 +236,7 @@ export function registerAutopilot({ app, staff, h }) {
   const setJob = async (key, b, who) => {
     const meta = byKey.get(key);
     if (!meta || !jobs.has(key)) throw Object.assign(new Error('No job with that name'), { status: 404 });
+    if (meta.scope !== 'platform') throw Object.assign(new Error(ACCOUNT_OWNED), { status: 409 }); // changes nothing
     if (b.enabled === undefined && b.run !== true) throw Object.assign(new Error('Send {"enabled": true|false} or {"run": true}'), { status: 400 });
     if (typeof b.enabled === 'boolean') {
       inMain(() => {
@@ -192,6 +248,7 @@ export function registerAutopilot({ app, staff, h }) {
     if (b.run === true) await Promise.race([runJob(key, true), new Promise((r) => { setTimeout(r, 60_000).unref(); })]);
     return jobView(meta, inMain(() => db.prepare('SELECT * FROM autopilot_jobs WHERE key = ?').get(key)));
   };
+  moveGlobalPauses();
 
   // The Watchkeel link: "Authorization: Bearer <WATCHKEEL_LINK_KEY>". With no key set the link doesn't exist (404).
   const linkAuth = (req, res, next) => {
@@ -219,5 +276,22 @@ export function registerAutopilot({ app, staff, h }) {
   });
   staff.post('/command/jobs/:key', requireAuth('owner'), async (req, res) => {
     res.json(await setJob(req.params.key, parse(jobBody, req.body), req.user.name));
+  });
+
+  // Settings > Business > Automations: this location's owner turns the account jobs on or off for this location.
+  staff.get('/automations', requireAuth('owner'), (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ jobs: accountJobs() });
+  });
+  const autoBody = z.object({ enabled: z.boolean() });
+  staff.put('/automations/:key', requireAuth('owner'), (req, res) => {
+    const meta = byKey.get(req.params.key);
+    if (!meta || meta.scope !== 'account') return res.status(404).json({ error: 'No automation with that name' });
+    const { enabled: on } = parse(autoBody, req.body);
+    db.prepare(`INSERT INTO autopilot_account_jobs (key, enabled, changed_by, changed_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET enabled = excluded.enabled, changed_by = excluded.changed_by, changed_at = excluded.changed_at`).run(meta.key, on ? 1 : 0, req.user.name, nowSql());
+    audit(req.user, 'automation.switch', `${meta.name} ${on ? 'on' : 'off'}`, clientIp(req));
+    res.set('Cache-Control', 'private, no-store');
+    res.json(accountJobs().find((j) => j.key === meta.key));
   });
 }

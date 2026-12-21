@@ -23,6 +23,12 @@ import (
 // scheduled run, and a record of its last run, last success, last error and how many runs failed in a row.
 // Runs that changed something go into a "Handled for you" feed for 72 hours.
 //
+// Each job has a scope. "platform" jobs look after BuzzHub itself (device sign-in housekeeping): the switch above is
+// theirs, and the Command Center and Watchkeel can pause them or run them now. "account" jobs work on one location's
+// own guests, team, records and files (reminders, alerts, clean-ups): each location's owner turns them on or off for
+// that location in Settings > Business > Automations (autopilot_account_jobs in that location's schema, on unless
+// turned off). The Command Center and Watchkeel only see their health and how many locations turned each one off.
+//
 // The same jobs, needs and feed power the Command Center's Today screen (/api/staff/command/autopilot) and the
 // Watchkeel link (/api/watchkeel/v1/*, Bearer WATCHKEEL_LINK_KEY; 404 when the variable isn't set).
 // Nothing personal goes out: counts and short titles only.
@@ -39,7 +45,13 @@ type jobMeta struct {
 	Desc  string `json:"desc"`
 	Every string `json:"every"`
 	Group string `json:"group"`
+	Scope string `json:"scope"` // "platform" or "account"
 }
+
+// accountOwned is the answer when the Command Center or Watchkeel tries to switch or run an account job.
+const accountOwned = "Each account's administrator controls this in the app."
+
+func isAccountJob(key string) bool { return jobMetaKey[key].Scope == "account" }
 
 var (
 	jobMetas    []jobMeta
@@ -101,6 +113,99 @@ func (a *App) jobEnabled(ctx context.Context, key string) bool {
 	return on
 }
 
+// accountJobOn: is this account job on in the location c is in? On unless its owner turned it off. Platform jobs: always.
+func (c *C) accountJobOn(key string) (bool, error) {
+	if !isAccountJob(key) {
+		return true, nil
+	}
+	r, err := c.One(`SELECT enabled FROM autopilot_account_jobs WHERE key = ?`, key)
+	if err != nil {
+		return false, err
+	}
+	return r == nil || truthy(r["enabled"]), nil
+}
+
+// accountJobs lists the account jobs with the switch of the location c is in, for its owner.
+func (c *C) accountJobs() ([]M, error) {
+	rows, err := c.All(`SELECT key FROM autopilot_account_jobs WHERE enabled = 0`)
+	if err != nil {
+		return nil, err
+	}
+	off := map[string]bool{}
+	for _, r := range rows {
+		off[str(r["key"])] = true
+	}
+	out := []M{}
+	for _, m := range jobMetas {
+		if m.Scope == "account" {
+			out = append(out, M{"key": m.Key, "name": m.Name, "desc": m.Desc, "group": m.Group, "enabled": !off[m.Key]})
+		}
+	}
+	return out, nil
+}
+
+// accountOffCounts: how many locations turned each account job off (counts only).
+func (a *App) accountOffCounts(ctx context.Context) map[string]int64 {
+	n := map[string]int64{}
+	for _, slug := range a.allSlugs(ctx) {
+		_ = a.db.In(ctx, slug, func(tx *store.Tx) error {
+			rows, err := tx.All(ctx, `SELECT key FROM autopilot_account_jobs WHERE enabled = 0`)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				n[str(r["key"])]++
+			}
+			return nil
+		})
+	}
+	return n
+}
+
+// moveGlobalPauses: an account job someone paused for everyone before locations had their own switches stays off.
+// It becomes off in every location there is now (as that location's own setting), and the global pause is cleared.
+// Safe to repeat. Returns how many jobs moved.
+func (a *App) moveGlobalPauses(ctx context.Context) (int, error) {
+	var paused []string
+	if err := a.inMain(ctx, func(c *C) error {
+		rows, err := c.All(`SELECT key FROM autopilot_jobs WHERE enabled = 0`)
+		for _, r := range rows {
+			if k := str(r["key"]); isAccountJob(k) {
+				paused = append(paused, k)
+			}
+		}
+		return err
+	}); err != nil || len(paused) == 0 {
+		return 0, err
+	}
+	now := store.Now()
+	slugs := a.allSlugs(ctx)
+	for _, slug := range slugs {
+		if err := a.db.In(ctx, slug, func(tx *store.Tx) error {
+			for _, k := range paused {
+				if _, err := tx.Run(ctx, `INSERT INTO autopilot_account_jobs (key, enabled, changed_by, changed_at) VALUES (?, 0, 'Moved from the Command Center', ?) ON CONFLICT (key) DO NOTHING`, k, now); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return 0, err
+		}
+	}
+	if err := a.inMain(ctx, func(c *C) error {
+		for _, k := range paused {
+			if _, err := c.Run(`UPDATE autopilot_jobs SET enabled = 1, changed_by = 'Moved to each location', changed_at = ? WHERE key = ?`, now, k); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	a.log.Info("autopilot: paused account jobs moved to each location", "jobs", strings.Join(paused, ", "), "locations", len(slugs))
+	return len(paused), nil
+}
+
 // runJob runs a job once in every location, then records how it went. Scheduled runs skip a job that is off
 // or still running; a run asked for by the owner waits for a running one to finish.
 func (a *App) runJob(ctx context.Context, j *job, manual bool) {
@@ -110,7 +215,8 @@ func (a *App) runJob(ctx context.Context, j *job, manual bool) {
 		return
 	}
 	defer j.mu.Unlock()
-	if !manual && !a.jobEnabled(ctx, j.key) {
+	account := isAccountJob(j.key)
+	if !manual && !account && !a.jobEnabled(ctx, j.key) { // account jobs are switched per location, below
 		return
 	}
 	if !manual && !licenseAllowsWrites() { // read-only or suspended licence: nothing runs on its own
@@ -121,7 +227,13 @@ func (a *App) runJob(ctx context.Context, j *job, manual bool) {
 	for _, slug := range a.allSlugs(ctx) {
 		jctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err := a.db.In(jctx, slug, func(tx *store.Tx) error {
-			if err := j.fn(&C{a: a, Tx: tx, Ctx: jctx, R: &http.Request{Header: http.Header{}}, W: newBuf()}); err != nil {
+			c := &C{a: a, Tx: tx, Ctx: jctx, R: &http.Request{Header: http.Header{}}, W: newBuf()}
+			if account { // this location's owner turned it off: leave this location out
+				if on, err := c.accountJobOn(j.key); err != nil || !on {
+					return err
+				}
+			}
+			if err := j.fn(c); err != nil {
 				return err
 			}
 			// a transaction id is only given out once something was written
@@ -190,11 +302,18 @@ func (a *App) jobByKey(key string) *job {
 
 /* ---------- views ---------- */
 
-func jobView(m jobMeta, r store.Row) M {
+// account jobs: "enabled" is always true here (each location has its own switch); accountsOff counts the locations
+// that turned it off.
+func jobView(m jobMeta, r store.Row, off map[string]int64) M {
 	v := M{"key": m.Key, "name": m.Name, "desc": m.Desc, "group": m.Group, "every": m.Every, "enabled": true,
-		"lastRun": nil, "lastOk": nil, "lastErr": "", "streak": int64(0)}
+		"lastRun": nil, "lastOk": nil, "lastErr": "", "streak": int64(0), "scope": m.Scope}
+	if m.Scope == "account" {
+		v["accountsOff"] = off[m.Key]
+	}
 	if r != nil {
-		v["enabled"] = truthy(r["enabled"])
+		if m.Scope != "account" {
+			v["enabled"] = truthy(r["enabled"])
+		}
 		v["lastRun"], v["lastOk"] = iso(r["last_run"]), iso(r["last_ok"])
 		v["lastErr"], v["streak"] = str(r["last_err"]), i64(r["streak"])
 	}
@@ -202,7 +321,7 @@ func jobView(m jobMeta, r store.Row) M {
 }
 
 // autopilotJobs lists every job in the main location's records (c must be in main).
-func (c *C) autopilotJobs() ([]M, error) {
+func (c *C) autopilotJobs(off map[string]int64) ([]M, error) {
 	rows, err := c.All(`SELECT * FROM autopilot_jobs`)
 	if err != nil {
 		return nil, err
@@ -213,7 +332,7 @@ func (c *C) autopilotJobs() ([]M, error) {
 	}
 	out := []M{}
 	for _, m := range jobMetas {
-		out = append(out, jobView(m, by[m.Key]))
+		out = append(out, jobView(m, by[m.Key], off))
 	}
 	return out, nil
 }
@@ -301,6 +420,7 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 
 // autopilotStatus is the whole Link v1 status, built from every location.
 func (a *App) autopilotStatus(ctx context.Context, base string) (M, error) {
+	off := a.accountOffCounts(ctx)
 	start := time.Now()
 	dbOK := true
 	var jobs, feed []M
@@ -309,7 +429,7 @@ func (a *App) autopilotStatus(ctx context.Context, base string) (M, error) {
 		if _, err = c.Val(`SELECT 1`); err != nil {
 			return err
 		}
-		if jobs, err = c.autopilotJobs(); err != nil {
+		if jobs, err = c.autopilotJobs(off); err != nil {
 			return err
 		}
 		feed, err = c.autopilotFeed()
@@ -416,6 +536,9 @@ func (a *App) setJob(ctx context.Context, key string, b valid.M, who string) (M,
 	if !ok || j == nil {
 		return nil, notFound("No job with that name")
 	}
+	if m.Scope != "platform" { // each location's owner controls it; nothing changes here
+		return nil, conflict(accountOwned)
+	}
 	if b["enabled"] == nil && b["run"] != true {
 		return nil, bad(`Send {"enabled": true|false} or {"run": true}`)
 	}
@@ -446,7 +569,7 @@ func (a *App) setJob(ctx context.Context, key string, b valid.M, who string) (M,
 	var out M
 	err := a.inMain(ctx, func(c *C) error {
 		r, err := c.One(`SELECT * FROM autopilot_jobs WHERE key = ?`, key)
-		out = jobView(m, r)
+		out = jobView(m, r, nil)
 		return err
 	})
 	return out, err
@@ -541,4 +664,39 @@ func (a *App) registerAutopilot(rt *router) {
 		}
 		return c.JSON(j)
 	})
+
+	// Settings > Business > Automations: this location's owner turns the account jobs on or off for this location.
+	rt.staff("GET /automations", "owner", func(c *C) error {
+		list, err := c.accountJobs()
+		if err != nil {
+			return err
+		}
+		c.W.Header().Set("Cache-Control", "private, no-store")
+		return c.JSON(M{"jobs": list})
+	})
+	rt.staff("PUT /automations/{key}", "owner", func(c *C) error {
+		m, ok := jobMetaKey[c.Param("key")]
+		if !ok || m.Scope != "account" {
+			return notFound("No automation with that name")
+		}
+		b, err := c.Body(automationBody)
+		if err != nil {
+			return err
+		}
+		on, v, word := b["enabled"] == true, 0, "off"
+		if on {
+			v, word = 1, "on"
+		}
+		if _, err := c.Run(`INSERT INTO autopilot_account_jobs (key, enabled, changed_by, changed_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (key) DO UPDATE SET enabled = excluded.enabled, changed_by = excluded.changed_by, changed_at = excluded.changed_at`, m.Key, v, c.U.Name, store.Now()); err != nil {
+			return err
+		}
+		if err := c.Audit("automation.switch", m.Name+" "+word); err != nil {
+			return err
+		}
+		c.W.Header().Set("Cache-Control", "private, no-store")
+		return c.JSON(M{"key": m.Key, "name": m.Name, "desc": m.Desc, "group": m.Group, "enabled": on})
+	})
 }
+
+var automationBody = valid.Object(map[string]valid.Schema{"enabled": valid.Bool()})

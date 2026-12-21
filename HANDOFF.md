@@ -588,6 +588,12 @@ Like the owner Command Center in the other apps (`/command/`, own email and pass
 - Routes: `GET /api/staff/license` (any staff; `banner` is the text to show), `POST /api/staff/license/check` (managers). Client: `pages/License.tsx` (`LicenseBanner` in the staff Shell, `LicensePanel` in Settings → Business), and a `.lic-banner` line in the `/command/` console.
 - **Go backend:** `backend/internal/server/license.go` is the port (`crypto/ed25519`, `json.RawMessage` for the exact licence bytes). Same settings, gate (wrapped round the mux in `routes()`), lists, routes, Autopilot pause (`runJob`) and the same state file, so the switch-over keeps the licence answer. Test: `license_test.go` (fake Watchkeel; `TestLicenseThroughApp` needs `TEST_DATABASE_URL`). **When a list changes in `license.js`, change it in `license.go` too.**
 
+### 3zr. App automations belong to each location's owner (2026-12-21)
+
+- `autopilot-jobs.json` / `autopilot_jobs.json` give every job a `scope`. `platform` (only `device-cleanup` today) keeps the global switch in main's `autopilot_jobs`, and the Command Center and Watchkeel can pause it or run it now. `account` (every other job) is switched per location in that location's `autopilot_account_jobs` (no row = on; migration `0027_account_automations.sql`). New jobs: pick `account` if the job touches a location's guests, team, records or files.
+- Node: `forEachLocation` (db.js) leaves out a location whose owner turned the running job off (`setLocationSkip`, set by autopilot.js from the job's async context), so every job must loop with `forEachLocation`. Go: `runJob` checks `accountJobOn` per location.
+- Routes (owners only): `GET /api/staff/automations`, `PUT /api/staff/automations/:key {enabled}` (audit `automation.switch`). Client: `pages/Automations.tsx`, Settings → Business → Automations. `POST /api/watchkeel/v1/jobs/{key}` and `/api/staff/command/jobs/:key` answer 409 for account jobs; `/status` jobs carry `scope` and, for account jobs, `accountsOff`. At start-up an account job paused globally becomes off in each existing location and the global pause is cleared (`moveGlobalPauses`). Contract test: `tests/contract_automations.py`.
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server
