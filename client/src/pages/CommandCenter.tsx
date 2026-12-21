@@ -33,6 +33,7 @@ import { Counter } from './Counter';
 import { Lineup, MenuEngineeringPage, Mileage, Prices, Recipes, Sections } from './Huddle';
 import { Celebrations, DeliveryProblems, WaitAccuracy } from './Upkeep';
 import { Equipment, LogBanner, LogBook, SupplierBills, TableCalls, TipOuts, WeeklyReport } from './Owner';
+import { LicenseBanner } from './License';
 import { Safe, StockCount } from './Smart';
 import { OnClockChip } from './Clock';
 import { Rooms, TableTurns, UseFirst } from './Crew';
@@ -520,6 +521,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
             <div className="content" ref={contentRef}>
               {settings && socket && <PaymentClaims />}
               {settings && socket && <TableCalls />}
+              {settings && <LicenseBanner />}
               {settings && socket && <LogBanner />}
               {vip && <div className="vip-banner" role="status"><span className="chip violet">VIP</span><span className="grow">{vip.detail}</span><button className="btn sm primary" onClick={() => { setVipOpen(vip.customerId); setVip(null); }}>Open profile</button><button className="btn sm ghost" onClick={() => setVip(null)}>Dismiss</button></div>}
               {vipOpen && <VipCard id={vipOpen} onClose={() => setVipOpen(null)} />}

@@ -264,3 +264,6 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
   .strip > .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .sw span, .sw span::after { transition: none; } }
+/* Watchkeel licence line (read-only, suspended or a warning), signed-in owners and managers only */
+.lic-banner { margin: 0 0 12px; padding: 10px 14px; border-left: 3px solid var(--warn); background: rgba(232,176,75,.08); border-radius: 4px; font-size: var(--t-sm); }
+.lic-banner.off { border-left-color: var(--bad); background: rgba(255,107,94,.08); }

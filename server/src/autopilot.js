@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
 import { db, registerSchema, runIn, allSlugs, getSettings, audit } from './db.js';
+import { licenseAllowsWrites } from './license.js';
 
 export const JOBS = JSON.parse(fs.readFileSync(new URL('./autopilot-jobs.json', import.meta.url), 'utf8'));
 const byRun = new Map(JOBS.map((m) => [m.run, m]));
@@ -82,6 +83,7 @@ export async function runJob(key, manual = false) {
   const j = jobs.get(key); if (!j) return;
   if (j.running) { if (!manual) return; await j.running.catch(() => {}); }
   if (!manual && !enabled(key)) return;
+  if (!manual && !licenseAllowsWrites()) return; // read-only or suspended licence: nothing runs on its own
   hook();
   const s = { changes: 0, err: null };
   j.running = jobCtx.run(s, async () => {
