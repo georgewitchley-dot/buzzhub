@@ -1,0 +1,24 @@
+# BuzzHub: rules for every change
+
+BuzzHub has two servers that must stay identical:
+
+- `server/src/` (Node + SQLite) is **live on Railway today** (`railway.json` runs `npm start`).
+- `backend/` (Go + Postgres) is the replacement. It answers every route the same way and takes over on
+  switch-over day (HANDOFF.md section 0, last checkbox).
+
+**Every server change goes into both, in the same pull request**: bug fixes, new routes, changed
+messages, lists, settings and background jobs. Never fix only one side. The React client talks to
+either server, so client-only changes need nothing extra.
+
+Before committing a server change:
+
+1. `cd server && npm test`
+2. `cd backend && gofmt -l internal && go vet ./... && go test ./...`
+   - `TestRoutesMatchNode` fails if a route exists on only one server.
+   - `TestLicenseListsMatchNode` fails if the licence lists differ.
+   - `TestAutopilotJobListsMatch` fails if `autopilot-jobs.json` and `autopilot_jobs.json` differ.
+   - With `TEST_DATABASE_URL` set, the database tests run too.
+3. For a change in behaviour, run that area's Node-vs-Go contract test (`tests/contract_<area>.py`,
+   or all of them with `tests/run_all.sh`).
+
+How to port Node code to Go: `backend/PORTING.md`.
