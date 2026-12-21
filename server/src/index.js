@@ -77,6 +77,7 @@ import { registerCommand } from './command.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
 import { registerAutopilot, every } from './autopilot.js';
+import { licenseGate, registerLicense, startLicenseChecks } from './license.js';
 import { registerPriceDesk } from './pricedesk.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
@@ -124,6 +125,8 @@ const stripeRaw = express.raw({ type: 'application/json', limit: '1mb' });
 app.use((req, res, next) => (req.path === '/api/stripe/webhook' || req.path === '/api/square/webhook' ? stripeRaw : req.path === '/api/staff/logo' ? logoJson : smallJson)(req, res, next));
 app.use(cookieParser());
 app.use(locationMiddleware);
+// Watchkeel licence (license.js): read-only / suspended handling. A plain pass-through when no licence key is set.
+app.use(licenseGate({ isStaff: (req) => { try { return Boolean(req.cookies?.[SESSION_COOKIE] && userFromToken(req.cookies[SESSION_COOKIE])); } catch { return false; } } }));
 app.use('/api', csrfGuard);
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
@@ -1444,6 +1447,7 @@ registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });
 registerPriceDesk({ app, staff, io, h: G });
 registerAutopilot({ app, staff, h: Object.assign(G, { paceView, currentSlug }) });
+registerLicense({ staff, requireAuth });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
@@ -1503,4 +1507,4 @@ io.on('connection', (socket) => runIn(socket.data.slug, () => {
   }
 }));
 
-server.listen(PORT, () => console.log(`BuzzHub listening on :${PORT}`));
+server.listen(PORT, () => { console.log(`BuzzHub listening on :${PORT}`); startLicenseChecks(); });

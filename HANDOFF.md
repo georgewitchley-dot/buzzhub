@@ -577,6 +577,16 @@ Like the owner Command Center in the other apps (`/command/`, own email and pass
   - Google reviews desk: `google_place_id` (a setting) and the Places API key (owner only, kept in `pricedesk_secrets`, never returned). `GET /reviews-desk` fetches Place Details reviews server-side, cached 30 minutes. Reply drafts are chosen by star rating. Replies can't be posted to Google without Business Profile access, so the page copies the reply and opens business.google.com/reviews, and "I replied" records it. The manual reviews in floorlog.js are unchanged. Happy hour pricing already existed in plus.js and was not rebuilt.
 - **Phone app:** `client/native-command` is a Capacitor shell (Android and iOS projects) that loads the live `/command`. See README "Command Center phone app".
 
+### 3zq. Watchkeel licence check (2026-12-21)
+
+`server/src/license.js` follows Watchkeel's licence contract (watchkeel-site `docs/license-kit.md`). Settings `WATCHKEEL_URL`, `WATCHKEEL_LICENSE_KEY` (falls back to `WATCHKEEL_LINK_KEY`), `WATCHKEEL_LICENSE_PUBKEY`; with no key the module is a no-op. Test: `server/test/license.test.js` (fake Watchkeel with its own Ed25519 key).
+- Checks at start-up (after 2 s) and once a day at a random time; `GET {WATCHKEEL_URL}/api/license/v1/check` with the key as Bearer. Only answers whose `sig` verifies over the exact `license` bytes (taken from the response text with `rawMember`, never re-serialised) are used. Built-in `crypto.verify` only.
+- The last verified answer is kept in `DATA_DIR/.watchkeel-license.json` (raw bytes + signature, verified again on load) and trusted until `expires`; then full. Errors, timeouts, non-200 and 401 never change the mode (logged).
+- `licenseGate` (mounted in index.js after `locationMiddleware`): readonly refuses non-GET `/api` requests with 423 + `reason`, except the `WRITE_OK` list (PIN/password/2FA sign-in, sign-out, customer sign-in/out, `/staff/locations/switch`, `/staff/license/check`, Stripe and Square webhooks) and `/api/auth/timecard` with action `check`. Suspended also answers guest pages (`PUBLIC_PAGES`, the routes in `client/src/main.tsx` before the staff `/*`; **keep that list in step when guest pages are added**) with a plain 503 page and other public API reads with 503; signed-in staff keep reading (exports) and the lock screen's few public reads stay open.
+- Autopilot (`runJob`) skips scheduled runs while not full. club.js's one-off renewal run 20 s after start-up doesn't go through Autopilot.
+- Routes: `GET /api/staff/license` (any staff; `banner` is the text to show), `POST /api/staff/license/check` (managers). Client: `pages/License.tsx` (`LicenseBanner` in the staff Shell, `LicensePanel` in Settings → Business), and a `.lic-banner` line in the `/command/` console.
+- **Not ported to Go yet.** Port it (`license.go`, `crypto/ed25519`, same gate and routes) before the Go switch-over, or new client systems lose the check.
+
 ## 4. Architecture
 ```
 package.json        root: postinstall installs server+client; build → client; start → server

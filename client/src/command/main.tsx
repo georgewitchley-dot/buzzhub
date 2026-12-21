@@ -159,13 +159,14 @@ function Console({ business, user, onOut }: { business: any; user: User; onOut: 
   const load = useCallback(async () => {
     try {
       const ap = await api('/staff/command/autopilot');
-      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, link] = await Promise.all([
+      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, link, lic] = await Promise.all([
         safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')),
         safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')), safe(api('/staff/meters')), safe(api('/staff/donations')),
         isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
         safe(api('/staff/me/login')), isOwner ? safe(api('/staff/command-logins')) : null, isOwner ? safe(api('/staff/command-link')) : null,
+        safe(api('/staff/license')),
       ]);
-      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, link }); setAt(new Date()); setOffline(false);
+      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, link, lic }); setAt(new Date()); setOffline(false);
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403) onOut(); else setOffline(true);
     }
@@ -224,6 +225,11 @@ function Console({ business, user, onOut }: { business: any; user: User; onOut: 
             </nav>
           )}
         </header>
+        {d?.lic?.configured && d.lic.banner && (
+          <p className={`lic-banner ${d.lic.mode !== 'full' ? 'off' : ''}`} role="status">
+            {d.lic.mode === 'readonly' ? <b>Read-only. </b> : d.lic.mode === 'suspended' ? <b>Suspended. </b> : null}{d.lic.banner}
+          </p>
+        )}
         {!d ? <div className="load"><Mark />{offline ? 'Waiting for a connection' : 'Loading'}</div> : (
           <div className="view">
             {here.id === 'today' && <Today {...ctx} />}
