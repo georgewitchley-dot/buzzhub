@@ -125,13 +125,15 @@ func (a *App) routes() http.Handler {
 		f(a)
 	}
 	a.startJobs(context.Background())
+	theLicense.start() // Watchkeel licence check (license.go); nothing happens without a licence key
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "This part of BuzzHub hasn't moved to the new server yet"})
 	})
 	mux.Handle("/socket.io/", a.setupRealtime())
 	mux.Handle("/", spa(a.cfg.StaticDir))
-	return securityHeaders(a.csrf(a.withLocation(mux)))
+	// Watchkeel licence (license.go): read-only / suspended handling, a plain pass-through with no licence key.
+	return securityHeaders(a.csrf(a.withLocation(licenseGate(a.isStaffRequest, mux))))
 }
 
 /* ---------- request plumbing ---------- */

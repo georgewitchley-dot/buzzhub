@@ -113,6 +113,9 @@ func (a *App) runJob(ctx context.Context, j *job, manual bool) {
 	if !manual && !a.jobEnabled(ctx, j.key) {
 		return
 	}
+	if !manual && !licenseAllowsWrites() { // read-only or suspended licence: nothing runs on its own
+		return
+	}
 	var firstErr error
 	changed := 0
 	for _, slug := range a.allSlugs(ctx) {
