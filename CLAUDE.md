@@ -18,7 +18,8 @@ Before committing a server change:
    - `TestLicenseListsMatchNode` fails if the licence lists differ.
    - `TestAutopilotJobListsMatch` fails if `autopilot-jobs.json` and `autopilot_jobs.json` differ.
    - With `TEST_DATABASE_URL` set, the database tests run too.
-3. For a change in behaviour, run that area's Node-vs-Go contract test (`tests/contract_<area>.py`,
-   or all of them with `tests/run_all.sh`).
+3. For a change in behaviour, run that area's Node-vs-Go contract test: `tests/run_all.sh <area>`
+   (fresh, identical data for both servers via `tests/fresh.sh`), or all of them with
+   `tests/run_all.sh`. Needs a local Postgres on port 54329; setup and details in `tests/README.md`.
 
 How to port Node code to Go: `backend/PORTING.md`.

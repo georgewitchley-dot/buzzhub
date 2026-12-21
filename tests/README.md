@@ -1,0 +1,81 @@
+# Node-vs-Go contract tests
+
+Each `contract_<area>.py` sends the same requests to the Node server (`server/`, port 8099) and the
+Go server (`backend/`, port 8097) and checks that the answers match: status codes, JSON fields and
+types, error messages, and often the exact values and the rows written. `contractlib.py` and
+`tablekit.py` hold the shared helpers.
+
+## What you need
+
+- Node 22 with `server/node_modules` (`cd server && npm install`)
+- Go (the version in `backend/go.mod`; module downloads from proxy.golang.org)
+- Python 3, `curl`, and the Postgres client tools (`psql`, `createdb`, `dropdb`, `pg_isready`)
+- A Postgres 16 server on the socket directory `/tmp`, port `54329`, with a superuser role `buzzhub`
+  and no password (local trust). For example, as root:
+
+  ```sh
+  PG=/usr/lib/postgresql/16/bin
+  mkdir -p /var/tmp/bhpg && chown postgres /var/tmp/bhpg
+  su postgres -c "$PG/initdb -D /var/tmp/bhpg/pg -A trust -U postgres"
+  su postgres -c "$PG/pg_ctl -D /var/tmp/bhpg/pg -o '-p 54329 -k /tmp -c listen_addresses=' -l /var/tmp/bhpg/log -w start"
+  psql -h /tmp -p 54329 -U postgres -c "CREATE ROLE buzzhub LOGIN SUPERUSER"
+  # when you are done:
+  su postgres -c "$PG/pg_ctl -D /var/tmp/bhpg/pg -w stop"
+  ```
+
+Nothing here touches Railway or any live service.
+
+## Running
+
+```sh
+tests/run_all.sh              # every area; about 45 minutes
+tests/run_all.sh core team    # only these areas
+```
+
+It prints one line per file, e.g. `team: 54 passed, 0 failed`. A line with a Python error instead of
+the counts means the test stopped early; run that file by hand to see why.
+
+To run one file by hand:
+
+```sh
+tests/fresh.sh                # fresh data, both servers started
+python3 tests/contract_team.py
+tests/stop.sh                 # stop both servers
+```
+
+## The scripts
+
+- `fresh.sh` stops both servers and builds new, identical data for them:
+  1. Node first-run setup on an empty data dir (`/tmp/bhm`): restaurant with the demo tables and
+     menu, owner PIN **8642**, then staff **Ana** with PIN **5791**.
+  2. `fresh_data.py` adds a little history through Node's own API: settings (KDS stations
+     Kitchen/Grill/Bar, curbside, auto-join tables, online ordering with delivery, a Venmo handle),
+     two suppliers and a supplier bill, two ingredients with stock, two customer accounts, paid and
+     open register orders (one with an allergy note), an online delivery and pickup order, a seated
+     waitlist guest (so a feedback request exists), a second location `uptown`, a free event with a
+     ticket, a table QR code and a bar tab.
+  3. Node is stopped and `server/scripts/export-to-postgres.js --replace` copies the data into the
+     Postgres database `merged` (the same copy used on switch-over day), including the JWT and
+     phone-alert secrets, so a session from one server works on the other.
+  4. Node starts on :8099 with `DATA_DIR=/tmp/bhm`; Go is built and starts on :8097 with
+     `DATABASE_URL` pointing at `merged`.
+- `empty.sh` starts both servers on empty data (`/tmp/bhe` and database `empty`) with
+  `SETUP_CODE=246810`, for `contract_seed.py`, which runs first-run setup on both and compares every
+  table. `run_all.sh` runs it for restaurant, cafe and service.
+- `stop.sh` stops the servers the scripts started. `run_all.sh` calls it when it ends.
+- `servers.sh` holds the shared shell helpers. Ports, Postgres location, setup code and the run
+  directory (`/tmp/bh-run`: pid files, `node.log`, `go.log`, `export.log`, `fresh_data.log`) can be
+  changed with the variables listed at its top.
+
+Other PINs in the tests (5761–5799) belong to users the tests create themselves with
+`POST /api/staff/users`.
+
+`contract_webhooks.py` needs both servers started with the same webhook keys as the test;
+`run_all.sh` starts them with `STRIPE_WEBHOOK_SECRET=whsec_ct SQUARE_WEBHOOK_SIGNATURE_KEY=sqk_ct
+PUBLIC_URL=http://hook.test` for that file (`fresh.sh` passes the environment on to both servers).
+
+## When a check fails
+
+The Node server is live, so it is the reference: normally the Go side is changed to match. If Node
+itself is wrong, fix both servers (CLAUDE.md). The deliberate differences are listed in HANDOFF.md
+section 0; don't "fix" those. Never weaken or skip a check to get green.
