@@ -1,5 +1,5 @@
 """Node vs Go: run.js (KDS ingredient 86, prep, runner, make-good, delivery batches, bar tabs, area load)."""
-import base64, hashlib, hmac, json
+import base64, hashlib, hmac, json, os
 from contractlib import *
 JN, JG, SN, SG = '/tmp/j7r_n', '/tmp/j7r_g', '/tmp/j7r_sn', '/tmp/j7r_sg'
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', SN); login(G, '5791', SG)
@@ -9,7 +9,7 @@ def both(method, path, body=None, jarn=JN, jarg=JG, label=None, cmp_body=True, h
     if a[0] == b[0] == 200 and isinstance(a[1], (dict, list)): good = good and not diff(shape(a[1]), shape(b[1]))
     check(f'{label or method + " " + path}: {a[0]}', good, (a, b)); return a, b
 def kds_token(area, v):
-    secret = open('/tmp/bh7/.jwt_secret').read().strip() + ':kds'
+    secret = open(os.environ.get('DATA', '/tmp/bhm') + '/.jwt_secret').read().strip() + ':kds'
     enc = lambda d: base64.urlsafe_b64encode(json.dumps(d, separators=(',', ':')).encode()).rstrip(b'=').decode()
     head = enc({'alg': 'HS256', 'typ': 'JWT'}) + '.' + enc({'loc': 'main', 'area': area, 'v': v})
     return head + '.' + base64.urlsafe_b64encode(hmac.new(secret.encode(), head.encode(), hashlib.sha256).digest()).rstrip(b'=').decode()

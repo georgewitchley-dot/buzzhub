@@ -28,7 +28,8 @@ same('handoff missing order', *both('POST', '/api/staff/orders/999999/allergy-ha
 a, b = both('GET', '/api/staff/orders?scope=paid')
 noal = next((o['id'] for o in a[1] if not o.get('allergy_note')), None)
 if noal: same('handoff no allergy', *both('POST', f'/api/staff/orders/{noal}/allergy-handoff', {}))
-same('handoff', *both('POST', '/api/staff/orders/1823/allergy-handoff', {}, SN, SG), exact=True)
+al = next(o['id'] for o in a[1] if o.get('allergy_note'))  # an order with an allergy note (tests/fresh_data.py makes one)
+same('handoff', *both('POST', f'/api/staff/orders/{al}/allergy-handoff', {}, SN, SG), exact=True)
 a, b = both('GET', '/api/staff/allergy-handoffs?days=90')
 check('handoff recorded by name', [x for x in a[1] if x['allergy_handed_by']][:1] and [(x['number'], x['allergy_handed_by']) for x in a[1]] == [(x['number'], x['allergy_handed_by']) for x in b[1]], (a[1][:2], b[1][:2]))
 

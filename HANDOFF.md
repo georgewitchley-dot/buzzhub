@@ -39,6 +39,7 @@ Status:
   - Cross-module hooks keep Node's names in `a.G`; payment hooks are `payHooks.<kind>`. Intended double registrations: `memberDiscount` (owner.go wraps club.go) and `onBookingCheckin` (station.go wraps pro.go); file-name order sets who registers first.
   - Known differences are deliberate: Go rolls back a whole request on error (Node sometimes kept partial writes); a few `ORDER BY`s got tie-breakers; renewals run hourly without Node's extra run 20 s after start-up.
   - Small JS-style helpers (dayBounds, Number(), ordered JSON, Stripe client) are duplicated with module prefixes; a later clean-up can move them into a shared file.
+  - The data scripts for `run_all.sh` are committed (2026-12-21): `tests/fresh.sh` (Node first-run setup, `tests/fresh_data.py`, export into Postgres, start both servers), `tests/empty.sh`, `tests/stop.sh`. How to run: `tests/README.md`. All 68 files pass (seed runs three times), auth and webhooks included.
 - [ ] Switch-over: Railway Postgres, run the export, rename `Dockerfile.go` → `Dockerfile`, deploy, verify, keep the Node service for rollback.
 
 Go module downloads: the owner allowed proxy.golang.org and sum.golang.org on 2026-11-23. Downloads work with checksum verification on. If they fail in a new session, check those two hosts are still allowed (claude.ai → Settings → Capabilities).

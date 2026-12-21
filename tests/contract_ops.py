@@ -1,5 +1,5 @@
 """Node vs Go: ops.js (kitchen, day report, cash drawer, shifts, schedule, wages)."""
-import subprocess, uuid
+import os, subprocess, uuid
 from contractlib import *
 JN, JG, SN, SG = '/tmp/j7o_n', '/tmp/j7o_g', '/tmp/j7o_sn', '/tmp/j7o_sg'
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', SN); login(G, '5791', SG)
@@ -10,6 +10,7 @@ same_get('/api/staff/reports/day', SN, SG, 'day report as staff (403)')
 same_get('/api/staff/cash', SN, SG, 'cash as staff')
 a, b = call(N, 'GET', '/api/staff/shifts', jar=SN), call(G, 'GET', '/api/staff/shifts', jar=SG)
 check('staff sees no laborTodayCents', a[1].get('laborTodayCents') is None and b[1].get('laborTodayCents') is None)
+os.makedirs('/tmp/t7', exist_ok=True)
 for base, jar in [(N, JN), (G, JG)]:
     out = f'/tmp/t7/{uuid.uuid4().hex}'
     subprocess.run(['curl', '-s', '-o', out, '-D', out + '.h', '-b', jar, base + '/api/staff/reports/day.csv'])
