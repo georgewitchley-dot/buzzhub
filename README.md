@@ -225,6 +225,7 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Gift cards**: sell at the register or online at `/gift`, redeem with partial balances.
 - **Inventory**: stock goes down with each sale, items turn off at zero, and you get a low-stock alert.
 - **Promo codes and offers**: codes with rules, and offers sent by phone alert and email to customers who opted in. Each offer is tracked.
+- **Bring your customer list**: add the customers from an old system in batches of 200 (`POST /api/staff/customers/import`, manager or owner; `dryRun` first shows who is new, already here or can't be used). It never changes a customer who is already here, sends nothing and makes no login; offers stay off unless a row says yes. When an added customer makes an account themselves, it starts clean with what they type.
 
 ## Running the team
 

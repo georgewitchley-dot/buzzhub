@@ -1678,28 +1678,40 @@ func (a *App) registerCore(rt *router) {
 		if p := auth.PasswordProblem(str(b["password"])); p != "" {
 			return bad(p)
 		}
-		if n, _ := c.N(`SELECT COUNT(*) FROM customers WHERE email = ?`, b["email"]); n > 0 {
-			return conflict("That email already has an account. Sign in instead.")
-		}
 		h, err := auth.HashPassword(str(b["password"]))
 		if err != nil {
 			return err
 		}
-		res, err := c.Run(`INSERT INTO customers (name, email, phone, pw_hash) VALUES (?, ?, ?, ?)`, b["name"], b["email"], orNil(b["phone"]), h)
+		id, err := c.custClaim(b, h) // on the business's own list already, but never had an account (custimport.go)
 		if err != nil {
 			return err
 		}
+		if id == 0 {
+			if on, err := c.custNoLoginYet(b["email"]); err != nil {
+				return err
+			} else if on {
+				return conflict("That email is already on our customer list. Please ask our team for help signing up.")
+			}
+			if n, _ := c.N(`SELECT COUNT(*) FROM customers WHERE email = ?`, b["email"]); n > 0 {
+				return conflict("That email already has an account. Sign in instead.")
+			}
+			res, err := c.Run(`INSERT INTO customers (name, email, phone, pw_hash) VALUES (?, ?, ?, ?)`, b["name"], b["email"], orNil(b["phone"]), h)
+			if err != nil {
+				return err
+			}
+			id = res.LastID
+		}
 		if truthy(b["marketingOptIn"]) {
-			if _, err := c.Run(`UPDATE customers SET marketing_opt_in = 1 WHERE id = ?`, res.LastID); err != nil {
+			if _, err := c.Run(`UPDATE customers SET marketing_opt_in = 1 WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}
 		if truthy(b["ref"]) {
-			if _, err := c.G("onCustomerJoined", res.LastID, b["ref"]); err != nil {
+			if _, err := c.G("onCustomerJoined", id, b["ref"]); err != nil {
 				return err
 			}
 		}
-		r, err := c.Get(`SELECT * FROM customers WHERE id = ?`, res.LastID)
+		r, err := c.Get(`SELECT * FROM customers WHERE id = ?`, id)
 		if err != nil {
 			return err
 		}

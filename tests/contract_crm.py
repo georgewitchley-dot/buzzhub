@@ -52,11 +52,38 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append([(x.get('action'), x.get('detail')) for x in rows[:3]] if isinstance(rows, list) else rows)
 for i, (x, y) in enumerate(zip(res['node'], res['go'])):
     check(f'write step {i} identical', x == y, (x, y))
+# a list of existing customers (custimport.js / custimport.go): both servers say and keep the same thing
+ROWS = [{'name': ' Lee  Sample ', 'email': 'LEE@Sample.example ', 'phone': '(717) 555-0171', 'birthday': '03-14', 'notes': ' Window ', 'marketing': True},
+        {'name': 'Jo Example', 'email': 'jo@example.example', 'phone': '', 'birthday': '', 'notes': None, 'marketing': None},
+        {'name': 'Same Phone', 'email': 'else@example.example', 'phone': '+1 717 555 0171'}, {'name': 'Again', 'email': 'lee@sample.example'},
+        {'name': 'No Email'}, {'name': 'Odd Email', 'email': 5}, {'name': 'x', 'email': 'a@b'}, {'name': 'x', 'email': 'a b@c.example'}, {'name': '', 'email': 'q@example.example'},
+        {'name': 'é' * 40, 'email': 'forty@example.example'}, {'name': '😀' * 10, 'email': 'emoji@example.example'}, {'name': 'x\x00', 'email': 'nul@example.example'},
+        {'name': 'x', 'email': 'p@example.example', 'phone': 'ext 5'}, {'name': 'x', 'email': 'b@example.example', 'birthday': '2-30'},
+        {'name': 'x', 'email': 'm@example.example', 'marketing': 1}, {'name': 'x', 'email': 'n@example.example', 'notes': 'n' * 501}, None, [], 'x', {'name': 'x', 'email': 'extra@example.example', 'pin': '1'}]
+imp = {}
+for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
+    r = imp[lab] = []
+    for body in [{'rows': ROWS, 'dryRun': True}, {'rows': ROWS}, {'rows': ROWS}, {}, {'rows': []}, {'rows': [None] * 201}, {'rows': 'x'}, {'rows': ROWS, 'dryRun': 'no'}]:
+        r.append(call(base, 'POST', '/api/staff/customers/import', body, jar=jar))
+    c, d = call(base, 'GET', '/api/staff/customers', jar=jar)
+    r.append(sorted((x['name'], x['email'], x['phone'], x['last_login_at']) for x in d if x['email'].endswith('.example')))
+    c, d = call(base, 'GET', '/api/staff/audit', jar=jar)
+    rows = d if isinstance(d, list) else d.get('entries', d.get('rows', []))
+    r.append([x.get('detail') for x in rows if x.get('action') == 'customer.import'])
+    r.append(call(base, 'POST', '/api/c/login', {'email': 'lee@sample.example', 'password': '!'}))
+    for em in ['lee@sample.example', 'lee@sample.example']:  # their own account starts clean; the second try is refused
+        c, d = call(base, 'POST', '/api/c/register', {'name': 'Lee S', 'email': em, 'password': 'long-enough-pass-1'})
+        r.append((c, {k: v for k, v in (d.get('customer') or d).items() if k != 'id'}))
+for i, (x, y) in enumerate(zip(imp['node'], imp['go'])):
+    check(f'customer list step {i} identical', x == y, (x, y))
+check('customer list added', imp['node'][1][1].get('added') == 5 and imp['node'][2][1].get('added') == 0, imp['node'][1])
 # staff (not manager) can use the card + edit, not the full profile
 SN, SG = '/tmp/j6_sn', '/tmp/j6_sg'
 login(N, '5791', SN); login(G, '5791', SG)
 same_get(f'/api/staff/customers/{cid}', SN, SG, 'staff: profile forbidden')
 same_get(f'/api/staff/customers/{cid}/card', SN, SG, 'staff: card')
+a, b = call(N, 'POST', '/api/staff/customers/import', {'rows': ROWS}, jar=SN), call(G, 'POST', '/api/staff/customers/import', {'rows': ROWS}, jar=SG)
+check('staff: customer list forbidden', a == b and a[0] == 403, (a, b))
 same_get('/api/staff/insights', SN, SG, 'staff: insights forbidden')
 a, b = call(N, 'POST', '/api/staff/insights/send', {}, jar=JN.replace('j6_n', 'j6_sn')), call(G, 'POST', '/api/staff/insights/send', {}, jar=SG)
 check('insights/send owner only', a == b, (a, b))
