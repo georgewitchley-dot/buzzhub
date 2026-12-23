@@ -23,6 +23,9 @@ _ts = lambda m: (_now - _dt.timedelta(minutes=m)).strftime('%Y-%m-%d %H:%M:%S')
 both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, customer_name, created_by, created_at, paid_at) VALUES (9901, 'paid', 2450, 300, 'online', 'Ann Sample', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(20)}', '{_ts(1)}')")
 both(f"INSERT INTO order_items (order_id, name, qty, price_cents) VALUES ((SELECT id FROM orders WHERE number = 9901), 'Soup', 2, 900)")
 both(f"INSERT INTO shifts (user_id, clock_in) VALUES ((SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(120)}')")
+# Round 44: the same hour a week ago: a check, and Mia on a closed shift around it.
+both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, created_by, created_at, paid_at) VALUES (9902, 'paid', 1800, 0, 'staff', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(7*1440+10)}', '{_ts(7*1440+1)}')")
+both(f"INSERT INTO shifts (user_id, clock_in, clock_out) VALUES ((SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(7*1440+90)}', '{_ts(7*1440-60)}')")
 
 res = {}
 for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
@@ -138,6 +141,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
 
 hrs, one = res['node'][-14], res['node'][-13]
 check('someone counted on the clock this hour', hrs[0] == 200 and hrs[1][-1] >= 1, hrs)
+check('the same hour last week', one[1]['lastWeek']['checks'] >= 1 and 'Mia Command' in one[1]['lastWeek']['staff'], one)
 check("this hour's check and Mia listed", one[0] == 200 and one[1]['checks'] >= 1 and 'Mia Command' in one[1]['staff'], one)
 for i, (a, b) in enumerate(zip(res['node'], res['go'])):
     check(f'step {i}: same answer', a == b, (a, b))

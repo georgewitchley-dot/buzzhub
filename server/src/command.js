@@ -182,16 +182,18 @@ export function registerCommand({ app, staff, h }) {
   // Who was on the clock in each hour of today: every shift is walked in five-minute steps from its clock-in to its
   // clock-out (or now), and each step that falls on today marks its hour. Shifts left open count back 36 hours at most.
   const STEP = 5 * 60 * 1000;
-  const staffByHour = (today) => {
+  const staffByHour = (today) => { // today: any local day, YYYY-MM-DD
     const tz = currentTz();
     const dayF = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
     const hourF = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' });
     const out = Array.from({ length: 24 }, () => new Set());
     const now = Date.now();
     const ms = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
-    for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE clock_out IS NULL OR clock_out >= ? ORDER BY id').all(`${shift(today, -1)} 00:00:00`)) {
+    const lo = ms(`${shift(today, -1)} 00:00:00`);
+    for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE (clock_out IS NULL OR clock_out >= ?) AND clock_in < ? ORDER BY id').all(`${shift(today, -1)} 00:00:00`, `${shift(today, 2)} 00:00:00`)) {
       const end = Math.min(s.clock_out ? ms(s.clock_out) : now, now);
-      const start = Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
+      // A closed shift is walked from the day before at the earliest; one left open counts back 36 hours at most.
+      const start = s.clock_out ? Math.max(ms(s.clock_in), lo) : Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
       if (!(start < end)) continue;
       for (let t = start; t < end; t += STEP) {
         const d = new Date(t);
@@ -212,14 +214,18 @@ export function registerCommand({ app, staff, h }) {
       .filter((o) => hourOf(o.paid_at) === hr)
       .map((o) => ({ id: o.id, number: o.number, paidAt: o.paid_at, cents: o.total_cents, tipCents: o.tip_cents, source: o.source,
         customer: o.customer_name || null, items: Number(o.items), takenBy: o.taken_by || null }));
-    const ids = [...staffByHour(today)[hr]];
-    const people = ids.length ? db.prepare(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name, id`).all(...ids).map((u) => u.name) : [];
-    res.json({ today, h: hr, cents: orders.reduce((a, o) => a + o.cents, 0), checks: orders.length, orders, staff: people });
+    const namesOf = (set) => { const ids = [...set]; return ids.length ? db.prepare(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name, id`).all(...ids).map((u) => u.name) : []; };
+    const people = namesOf(staffByHour(today)[hr]);
+    // The same hour a week ago, to compare.
+    const week = shift(today, -7);
+    const before = db.prepare(`SELECT paid_at, total_cents FROM orders WHERE ${PAID} AND localdate(paid_at) = ? ORDER BY paid_at, id`).all(week).filter((o) => hourOf(o.paid_at) === hr);
+    const lastWeek = { day: week, cents: before.reduce((a, o) => a + o.total_cents, 0), checks: before.length, staff: namesOf(staffByHour(week)[hr]) };
+    res.json({ today, h: hr, cents: orders.reduce((a, o) => a + o.cents, 0), checks: orders.length, orders, staff: people, lastWeek });
   });
 
   /* ===== Each person's Today page in the Command Center: which widgets show, and in what order ===== */
-  const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
-  const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot']); // the standard layout; the rest start hidden
+  const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'inspect', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
+  const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot', 'inspect']); // the standard layout; the rest start hidden
   // The owner can set a standard layout for the team (kept as user 0); a person's own layout wins over it.
   const TEAM = 0;
   const layoutOf = (userId) => {
