@@ -54,6 +54,7 @@ export function registerSafety({ staff, h }) {
     const today = localToday();
     return db.prepare('SELECT * FROM safety_gear WHERE active = 1').all().sort((a, b) => cmp(a.kind, b.kind) || cmp(a.location, b.location) || cmp(a.name, b.name) || a.id - b.id).map((g) => gearView(g, today));
   };
+  h.safetyGearList = allGear; // the inspector binder reads this too
   staff.get('/safety-gear', (req, res) => {
     const list = allGear();
     res.json({ list, counts: { overdue: list.filter((g) => g.status === 'overdue' || g.status === 'never').length, due: list.filter((g) => g.status === 'due').length,

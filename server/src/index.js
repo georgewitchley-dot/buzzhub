@@ -74,6 +74,8 @@ import { registerCrewPath } from './crewpath.js';
 import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
+import { registerBinder } from './binder.js';
+import { registerKeyCheck } from './keycheck.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
@@ -739,6 +741,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     fair_premium_cents: z.coerce.number().int().min(0).max(100_000),
     pay_review_months: z.coerce.number().int().min(0).max(36),
     noshow_flag_count: z.coerce.number().int().min(0).max(10),
+    gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
     noshow_block: z.enum(['0', '1']),
     donation_budget_cents: z.coerce.number().int().min(0).max(100_000_000),
@@ -1447,6 +1450,8 @@ registerCrewPath({ app, staff, io, h: G });
 registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
+registerBinder({ app, staff, io, h: G });
+registerKeyCheck({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });

@@ -274,6 +274,7 @@ export function registerOwner({ app, staff, io, h }) {
     const order = Object.keys(REQUIRED_KINDS);
     return db.prepare('SELECT * FROM equipment WHERE active = 1 AND required_kind IS NOT NULL ORDER BY id').all().map(reqView).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.id - b.id);
   };
+  h.requiredServicesList = requiredList; // the inspector binder reads this too
   staff.get('/required-services', (req, res) => {
     const list = requiredList();
     res.json({ services: list, overdue: list.filter((x) => x.status === 'overdue').length, dueSoon: list.filter((x) => x.status === 'due_soon').length, never: list.filter((x) => x.status === 'never').length,

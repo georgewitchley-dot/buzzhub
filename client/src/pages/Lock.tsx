@@ -184,6 +184,19 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
         )}
         {x.timesheet && <section className="tc-box"><LockTimesheet sheet={x.timesheet} onSend={(body) => ask('timesheet', body, body.ok ? 'Thanks. Your hours are confirmed.' : 'Sent. A manager will look at it before payroll.')} /></section>}
         {x.pto && <section className="tc-box"><LockPto pto={x.pto} /></section>}
+        {x.gearCheck?.length > 0 && (
+          <section className="tc-box">
+            <h3>Key check-in</h3>
+            <p>Do you still have:</p>
+            {x.gearCheck.map((g: any) => (
+              <div key={g.loanId} className="row" style={{ gap: 8, alignItems: 'center', margin: '6px 0' }}>
+                <b className="grow">{g.kind === 'alarm_code' ? `The code for ${g.name}` : g.name}{g.tag ? <span className="muted" style={{ fontWeight: 500 }}> · {g.tag}</span> : null}</b>
+                <button type="button" className="btn primary sm" disabled={busy} onClick={() => ask('gear_check', { id: g.loanId, have: true }, 'Thanks. Noted that you still have it.')}>Yes</button>
+                <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ask('gear_check', { id: g.loanId, have: false }, 'Thanks. A manager will follow up.')}>Not anymore</button>
+              </div>
+            ))}
+          </section>
+        )}
         {x.policies?.length > 0 && <section className="tc-box"><LockPolicies list={x.policies} busy={busy} onSign={(id) => ask('policy_sign', { id }, 'Signed. Thank you.')} /></section>}
         {x.openShifts?.some((o: any) => !o.clash) && <section className="tc-box"><LockOpenShifts list={x.openShifts} busy={busy} onClaim={(id) => ask('open_claim', { id }, "It's yours. It's on your schedule now.")} /></section>}
         {x.survey && <section className="tc-box"><LockSurvey survey={x.survey} onSend={(body) => ask('survey', body, body.skip ? 'Skipped until next month' : 'Thanks. Your answers are anonymous.')} /></section>}

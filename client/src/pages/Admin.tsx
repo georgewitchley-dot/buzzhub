@@ -263,7 +263,7 @@ const SECTIONS: SettingsSection[] = [
         </div></section>
       ) },
   { id: 'hours', group: 'business', title: 'Opening hours', words: 'open close week holidays closed', render: ({ f, setF }) => <HoursPanel f={f} setF={setF} /> },
-  { id: 'office', group: 'business', title: 'Back office', words: 'permits licenses lost found renew', render: ({ f, setF }) => <OfficePanel f={f} setF={setF} /> },
+  { id: 'office', group: 'business', title: 'Back office', words: 'permits licenses lost found renew keys check-in', render: ({ f, setF }) => <OfficePanel f={f} setF={setF} /> },
   { id: 'owner', group: 'business', title: 'Languages, member levels, reports and reorders', words: 'spanish tiers weekly report email reorder call server', render: ({ f, setF }) => <OwnerPanel f={f} setF={setF} /> },
   { id: 'security', group: 'business', title: 'Security and alerts', words: 'lock idle email notifications', render: ({ f, set, settings }) => (
         <section className="panel"><div className="panel-h"><h3>Security and alerts</h3></div><div className="panel-b stack">

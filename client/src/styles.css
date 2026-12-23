@@ -1135,3 +1135,25 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .prep-print .chip { border: 1px solid #999; background: #fff !important; color: #111 !important; }
   .prep-print .scale-dish { break-inside: avoid; }
 }
+
+/* Inspector binder: the page prints on its own, in black on white; out-of-range and overdue rows stay marked. */
+.binder-top h1 { margin: 0; }
+.binder-sum { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }
+.binder-photo { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.binder-bad td { background: rgba(225, 29, 72, .07); }
+.binder-out { color: var(--dirty, #e11d48); font-weight: 700; }
+.binder-print { display: none; }
+@media print {
+  body.printing-binder > *:not(.binder-print) { display: none !important; }
+  body.printing-binder .binder-print { display: block; color: #111; background: #fff; font-size: 12px; }
+  .binder-print .panel { background: #fff !important; border-color: #bbb !important; color: #111 !important; box-shadow: none !important; break-inside: auto; }
+  .binder-print .panel-h h3 { color: #111 !important; }
+  .binder-print .muted, .binder-print .dim { color: #555 !important; }
+  .binder-print .chip { border: 1px solid #999; background: #fff !important; color: #111 !important; }
+  .binder-print table.list th, .binder-print table.list td { color: #111 !important; border-color: #ccc !important; padding: 4px 6px; }
+  .binder-print tr { break-inside: avoid; }
+  .binder-print .binder-bad td { background: #fde8ec !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .binder-print .binder-out { color: #b00020 !important; }
+  .binder-print .binder-photo { width: 64px; height: 64px; border-color: #999; }
+  .binder-print .binder-sec { margin-top: 10px; }
+}

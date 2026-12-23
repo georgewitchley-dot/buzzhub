@@ -459,6 +459,15 @@
   "scope": "account"
  },
  {
+  "run": "gear check-in",
+  "key": "gear-checkin",
+  "name": "Key check-in",
+  "desc": "Every 3 months, asks each person to confirm the keys, fobs and codes they hold, and reminds managers about anyone who hasn't answered after a week.",
+  "every": "1h",
+  "group": "Safety and upkeep",
+  "scope": "account"
+ },
+ {
   "run": "print.cleanup",
   "key": "print-cleanup",
   "name": "Printer queue",

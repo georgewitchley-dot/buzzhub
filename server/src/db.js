@@ -333,6 +333,7 @@ const DEFAULTS = {
   ot_weekly_hours: '40', payroll_week_start: '1', ot_alerts: '1', break_after_hours: '6', food_cost_target: '30',
   insights_summary: '1', insights_hour: '22', insights_alerts: '1', insights_void_limit: '3', insights_refund_cents: '10000',
   forecast_city: '', forecast_rain_pct: '-10', staff_sales_per_hour_cents: '15000', staff_min: '1',
+  gear_checkin: '1',
 };
 
 /* ---------- business-local dates (per location) ---------- */
