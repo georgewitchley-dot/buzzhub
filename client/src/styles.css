@@ -1160,4 +1160,6 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .binder-print .binder-out { color: #b00020 !important; }
   .binder-print .binder-photo { width: 64px; height: 64px; border-color: #999; }
   .binder-print .binder-sec { margin-top: 10px; }
+  .binder-print .binder-pest, .inspect-page .binder-pest { font-size: 12px !important; break-inside: avoid; }
+  .inspect-page .binder-out { color: #b00020 !important; }
 }

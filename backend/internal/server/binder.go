@@ -167,6 +167,17 @@ func (c *C) binderBuild(days int, pub string) (M, error) {
 				"status": status, "verified": r["verified_by"] != nil, "photo": photo})
 		}
 
+		// Round 45: pest control. Sightings in the period plus any older one still open, and the pest control company's visits.
+		pest, err := c.binderPest(from, to)
+		if err != nil {
+			return nil, err
+		}
+		pestStatus, err := c.backroomPestStatus()
+		if err != nil {
+			return nil, err
+		}
+		pest["nextDue"], pest["overdue"], pest["daysToNext"] = pestStatus["nextDue"], pestStatus["overdue"], pestStatus["daysToNext"]
+
 		servicesDue, permitsExpired, safetyProblems := 0, 0, 0
 		for _, x := range services {
 			if st := x["status"]; st == "overdue" || st == "never" {
@@ -186,10 +197,11 @@ func (c *C) binderBuild(days int, pub string) (M, error) {
 		body := M{
 			"business": s["business_name"], "address": s["business_address"], "phone": s["business_phone"], "from": from, "to": to, "days": days,
 			"summary": M{"servicesDue": servicesDue, "permitsExpired": permitsExpired, "safetyProblems": safetyProblems, "tempReadings": len(readings), "tempsOut": out,
-				"tempsOutNoAction": noAction, "certsExpired": certsExpired},
+				"tempsOutNoAction": noAction, "certsExpired": certsExpired, "pestOpen": pestStatus["open"]},
 			"services": services, "permits": permits, "safety": safety,
 			"temps":        M{"units": unitList, "readings": readings},
 			"certificates": certs,
+			"pest":         pest,
 		}
 		if pub == "" {
 			return body, nil
@@ -247,8 +259,73 @@ func (c *C) binderBuild(days int, pub string) (M, error) {
 		body["services"], body["permits"], body["safety"] = psvc, pperm, psafe
 		body["temps"] = M{"units": unitList, "readings": pread}
 		body["certificates"] = pcert
+		psight := []M{}
+		for _, x := range pest["sightings"].([]M) {
+			y := binderCopy(x)
+			y["by"], y["resolvedBy"] = binderShortName(x["by"]), binderShortName(x["resolvedBy"])
+			psight = append(psight, y)
+		}
+		pvis := []M{}
+		for _, v := range pest["visits"].([]M) {
+			y := binderCopy(v)
+			y["technician"] = binderShortName(v["technician"])
+			pvis = append(pvis, y)
+		}
+		ppest := binderCopy(pest)
+		ppest["sightings"], ppest["visits"] = psight, pvis
+		if lv, ok := pest["lastVisit"].(M); ok {
+			y := binderCopy(lv)
+			y["technician"] = binderShortName(lv["technician"])
+			ppest["lastVisit"] = y
+		}
+		body["pest"] = ppest
 		return body, nil
 	}
+}
+
+func binderCopy(m M) M {
+	x := M{}
+	for k, v := range m {
+		x[k] = v
+	}
+	return x
+}
+
+func binderPestVisit(v M) M {
+	return M{"day": v["day"], "company": v["company"], "technician": orNil(v["technician"]), "reportNo": orNil(v["report_no"]), "findings": orNil(v["findings"]),
+		"treatments": orNil(v["treatments"]), "areas": orNil(v["areas"]), "nextDue": orNil(v["next_due"])}
+}
+
+// binderPest is the pest control part of the binder: sightings in the period (and any older one still open), the
+// company's visits in the period and its last visit ever.
+func (c *C) binderPest(from, to string) (M, error) {
+	rows, err := c.All(`SELECT s.day, s.area, s.pest, s.severity, s.note, s.resolution, s.resolved_at, u.name by_name, r.name resolved_by_name FROM pest_sightings s
+        LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.resolved_by WHERE (s.day >= ? AND s.day <= ?) OR s.resolved_at IS NULL ORDER BY s.day, s.id`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	sightings := []M{}
+	for _, x := range rows {
+		sightings = append(sightings, M{"day": x["day"], "area": x["area"], "pest": x["pest"], "severity": x["severity"], "note": orNil(x["note"]), "resolved": x["resolved_at"] != nil,
+			"resolvedAt": orNil(x["resolved_at"]), "resolution": orNil(x["resolution"]), "by": orNil(x["by_name"]), "resolvedBy": orNil(x["resolved_by_name"])})
+	}
+	vrows, err := c.All(`SELECT * FROM pest_visits WHERE day >= ? AND day <= ? ORDER BY day, id`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	visits := []M{}
+	for _, v := range vrows {
+		visits = append(visits, binderPestVisit(v))
+	}
+	last, err := c.One(`SELECT * FROM pest_visits ORDER BY day DESC, id DESC LIMIT 1`)
+	if err != nil {
+		return nil, err
+	}
+	var lastVisit any
+	if last != nil {
+		lastVisit = binderPestVisit(last)
+	}
+	return M{"sightings": sightings, "visits": visits, "lastVisit": lastVisit}, nil
 }
 
 func (a *App) registerBinder(rt *router) {
