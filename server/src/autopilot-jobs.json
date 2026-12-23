@@ -306,6 +306,15 @@
   "scope": "account"
  },
  {
+  "run": "staff note follow-ups",
+  "key": "staff-note-follow-ups",
+  "name": "Staff note follow-ups",
+  "desc": "Reminds the manager who wrote a staff note on the day they planned to check in again (owners, if that manager has left).",
+  "every": "1h",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
   "run": "owner",
   "key": "owner-reminders",
   "name": "Owner reminders and reports",
@@ -490,6 +499,15 @@
   "key": "permits",
   "name": "Licenses and permits",
   "desc": "Alerts owners before a license or permit expires.",
+  "every": "1h",
+  "group": "Safety and upkeep",
+  "scope": "account"
+ },
+ {
+  "run": "pest visit reminders",
+  "key": "pest-visit-reminders",
+  "name": "Pest control visits",
+  "desc": "Reminds managers and owners 7 days before the next pest control visit is due, and each week while it is overdue.",
   "every": "1h",
   "group": "Safety and upkeep",
   "scope": "account"

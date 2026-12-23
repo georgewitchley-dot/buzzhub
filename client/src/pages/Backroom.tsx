@@ -54,6 +54,9 @@ export function PestLog() {
       {!mgr ? <Empty title="Seen something?">Report it straight away with where you saw it. A manager follows up, and high-severity sightings alert them on their phone.</Empty> : (
         <>
           <Stats items={[[st.open, 'open sightings'], [st.lastVisit ? nice(st.lastVisit) : 'none', 'last service'], [st.nextDue ? (st.overdue ? <span style={{ color: 'var(--rose, #c0392b)' }}>{`${-st.daysToNext} days overdue`}</span> : st.daysToNext === 0 ? 'today' : `in ${st.daysToNext} days`) : 'not set', 'next service']]} />
+          <p className="muted" style={{ fontSize: 13, margin: '0 0 12px' }}>
+            {st.nextDue ? 'Managers and owners get a phone reminder 7 days before the next visit is due, and once a week if it becomes overdue.' : 'Set "Next visit due" when you log a visit, and managers and owners get a phone reminder 7 days before it.'}
+          </p>
           <div className="grid-2">
             <section className="panel"><div className="panel-h"><h3>Sightings, last 90 days</h3></div>
               {!d.sightings.length ? <div className="panel-b muted">No sightings. Good.</div> : (
