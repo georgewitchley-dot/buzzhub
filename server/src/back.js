@@ -6,6 +6,7 @@ import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { premiumDaysIn } from './backroom.js';
 import { every } from './autopilot.js';
+import { heldMap, heldQty } from './caterhold.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -41,13 +42,25 @@ export const recipeHooks = [];
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 /* ---------- ingredient stock follows sales ---------- */
+// Low means what is available (stock less what catering holds set aside, caterhold.js) is at or under the low mark.
 function lowCheck(ingId) {
   const g = db.prepare('SELECT * FROM ingredients WHERE id = ?').get(ingId);
   if (!g || g.stock === null) return;
-  if (g.stock <= g.low && !g.low_alerted) {
+  const held = heldQty(g.id); const avail = g.stock - held;
+  if (avail <= g.low && !g.low_alerted) {
     db.prepare('UPDATE ingredients SET low_alerted = 1 WHERE id = ?').run(g.id);
-    pushToUsers(['manager', 'owner'], { title: `${getSettings().business_name}: running low`, body: `${g.name} is down to ${round(g.stock)} ${g.unit}. Add it to a supplier order.`, tag: `ing-${g.id}`, url: '/purchasing' }).catch(() => {});
-  } else if (g.stock > g.low && g.low_alerted) db.prepare('UPDATE ingredients SET low_alerted = 0 WHERE id = ?').run(g.id);
+    const body = held > 0 ? `${g.name} is down to ${round(avail)} ${g.unit} after what is set aside for catering. Add it to a supplier order.` : `${g.name} is down to ${round(g.stock)} ${g.unit}. Add it to a supplier order.`;
+    pushToUsers(['manager', 'owner'], { title: `${getSettings().business_name}: running low`, body, tag: `ing-${g.id}`, url: '/purchasing' }).catch(() => {});
+  } else if (avail > g.low && g.low_alerted) db.prepare('UPDATE ingredients SET low_alerted = 0 WHERE id = ?').run(g.id);
+}
+/** A stock adjustment: sets an ingredient's stock to next, with its move, low check and audit. Used by stock counts and
+ * by catering holds marked used (caterhold.js). Gives the new stock, rounded. */
+function adjustStock(g, next, reason, action, user, ip, note = '') {
+  const cur = g.stock ?? 0;
+  db.prepare('UPDATE ingredients SET stock = ? WHERE id = ?').run(next, g.id);
+  db.prepare('INSERT INTO ingredient_moves (ingredient_id, delta, reason, user_id) VALUES (?, ?, ?, ?)').run(g.id, next - cur, reason, user.id);
+  lowCheck(g.id); audit(user, action, `${g.name}: ${round(cur)} → ${round(next)} ${g.unit}${note}`, ip);
+  return round(next);
 }
 orderHooks.inserted.push((orderId, lines, userId) => {
   const rec = db.prepare('SELECT r.ingredient_id, r.qty FROM item_recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id = ? AND g.stock IS NOT NULL');
@@ -129,6 +142,7 @@ async function laborAlerts() {
 export function registerBack({ app, staff, h }) {
   const { wrap, parse, idParam, clientIp, requireAuth, notifyStaff } = h;
   const mgr = requireAuth('manager');
+  h.lowCheck = lowCheck; h.adjustStock = adjustStock;
 
   /* ================= Ingredients and recipes ================= */
   const ingSchema = z.object({
@@ -137,9 +151,11 @@ export function registerBack({ app, staff, h }) {
   });
   function ingRows() {
     const used7 = Object.fromEntries(db.prepare("SELECT ingredient_id, -SUM(delta) u FROM ingredient_moves WHERE reason = 'sale' AND at > datetime('now','-7 days') GROUP BY ingredient_id").all().map((r) => [r.ingredient_id, r.u]));
+    const held = heldMap();
     return db.prepare('SELECT g.*, s.name supplier FROM ingredients g LEFT JOIN suppliers s ON s.id = g.supplier_id WHERE g.active = 1 ORDER BY g.name').all().map((g) => {
-      const per = (used7[g.id] || 0) / 7;
-      return { ...g, lowMark: g.low, stock: g.stock === null ? null : round(g.stock), used7: round(used7[g.id] || 0), daysLeft: g.stock !== null && per > 0 ? Math.max(0, Math.floor(g.stock / per)) : null, low: g.stock !== null && g.stock <= g.low };
+      const per = (used7[g.id] || 0) / 7; const hd = held.get(g.id);
+      return { ...g, lowMark: g.low, stock: g.stock === null ? null : round(g.stock), used7: round(used7[g.id] || 0), daysLeft: g.stock !== null && per > 0 ? Math.max(0, Math.floor(g.stock / per)) : null,
+        low: g.stock !== null && g.stock - (hd?.qty || 0) <= g.low, held: round(hd?.qty || 0), heldFor: hd ? hd.holds : [], available: g.stock === null ? null : round(g.stock - (hd?.qty || 0)) };
     });
   }
   function costing() {
@@ -176,10 +192,8 @@ export function registerBack({ app, staff, h }) {
     const { qty, mode } = parse(z.object({ qty: z.number().min(-1e6).max(1e6), mode: z.enum(['set', 'add', 'waste']) }), req.body);
     const g = db.prepare('SELECT * FROM ingredients WHERE id = ?').get(idParam(req)); if (!g) throw err('Not found', 404);
     const cur = g.stock ?? 0; const next = mode === 'set' ? qty : mode === 'add' ? cur + qty : cur - Math.abs(qty);
-    db.prepare('UPDATE ingredients SET stock = ? WHERE id = ?').run(next, g.id);
-    db.prepare('INSERT INTO ingredient_moves (ingredient_id, delta, reason, user_id) VALUES (?, ?, ?, ?)').run(g.id, next - cur, mode === 'set' ? 'count' : mode === 'waste' ? 'waste' : 'added', req.user.id);
-    lowCheck(g.id); audit(req.user, `ingredient.${mode}`, `${g.name}: ${round(cur)} → ${round(next)} ${g.unit}`, clientIp(req));
-    notifyStaff('menu'); res.json({ ok: true, stock: round(next) });
+    const stock = adjustStock(g, next, mode === 'set' ? 'count' : mode === 'waste' ? 'waste' : 'added', `ingredient.${mode}`, req.user, clientIp(req));
+    notifyStaff('menu'); res.json({ ok: true, stock });
   });
   staff.put('/recipes/:itemId', mgr, (req, res) => {
     const itemId = Number(req.params.itemId); if (!Number.isInteger(itemId)) throw err('Bad item');
@@ -220,8 +234,12 @@ export function registerBack({ app, staff, h }) {
   h.createDraftPo = createDraftPo;
   staff.get('/purchase-orders', mgr, (req, res) => {
     const list = db.prepare('SELECT * FROM purchase_orders ORDER BY id DESC LIMIT 50').all().map(poView);
-    // suggestion: everything at or under its low mark, ordered up to par (or 3× low)
-    const sugg = db.prepare('SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL AND stock <= low').all().map((g) => ({ ingredientId: g.id, name: g.name, unit: g.unit, supplierId: g.supplier_id, stock: round(g.stock), qty: round(Math.max(1, (g.par ?? g.low * 3) - g.stock)), costCents: g.cost_cents }));
+    // suggestion: everything at or under its low mark, ordered up to par (or 3× low); what catering holds set aside is not available
+    const held = heldMap();
+    const sugg = db.prepare('SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL').all().filter((g) => g.stock - (held.get(g.id)?.qty || 0) <= g.low).map((g) => {
+      const hq = held.get(g.id)?.qty || 0;
+      return { ingredientId: g.id, name: g.name, unit: g.unit, supplierId: g.supplier_id, stock: round(g.stock), held: round(hq), qty: round(Math.max(1, (g.par ?? g.low * 3) - (g.stock - hq))), costCents: g.cost_cents };
+    });
     res.json({ orders: list, suggested: sugg, emailEnabled: emailEnabled() });
   });
   staff.post('/purchase-orders', mgr, (req, res) => {

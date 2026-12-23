@@ -25,6 +25,8 @@ registerSchema((db) => {
   CREATE TABLE IF NOT EXISTS google_rating_days (day TEXT PRIMARY KEY, rating REAL NOT NULL, count INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS google_reviews_seen (review_key TEXT PRIMARY KEY, author TEXT NOT NULL DEFAULT '', rating INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL DEFAULT '',
     posted_at TEXT NOT NULL, first_seen TEXT NOT NULL, reminded_at TEXT);`);
+  // Round 45: when a new 1 or 2 star review was pushed right away
+  if (!db.prepare('PRAGMA table_info(google_reviews_seen)').all().some((c) => c.name === 'alerted_at')) db.exec('ALTER TABLE google_reviews_seen ADD COLUMN alerted_at TEXT');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -55,7 +57,7 @@ const planSchema = z.object({
   round: z.enum(ROUNDS).default('none'),
 });
 
-function readPlan(body, parse) {
+export function readPlan(body, parse) {
   const b = parse(planSchema, body);
   if (b.mode === 'pct' && (b.amount < -50 || b.amount > 50)) throw err('Keep the change between -50% and +50%');
   if (b.mode === 'cents' && (!Number.isInteger(b.amount) || b.amount < -1000 || b.amount > 1000)) throw err('Keep the change between -$10.00 and +$10.00');
@@ -139,7 +141,23 @@ export function priceResults(days, nowMs = Date.now()) {
   return out;
 }
 
-const describe = (b) => `${b.mode === 'pct' ? `${b.amount > 0 ? '+' : ''}${b.amount}%` : `${b.amount > 0 ? '+' : '-'}$${(Math.abs(b.amount) / 100).toFixed(2)}`} on ${b.scope === 'all' ? 'the whole menu' : b.scope === 'category' ? b.category : `${b.itemIds.length} picked dishes`}${b.round === 'none' ? '' : `, rounded to ${b.round}`}`;
+/** Changes menu prices as one batch ({id, name, currentCents, newCents} each): the new price, a price_changes row with the
+ * batch id (so it shows in history, can be undone and gets its "Did it work?" result), price_seen, the audit and the menu
+ * refresh. Used by the planner's apply and by planned price changes when they come due (priceschedule.js). Gives the batch id. */
+export function applyPrices(change, user, ip, summary, notifyStaff) {
+  const batch = crypto.randomBytes(6).toString('hex'); const at = nowSql();
+  db.transaction(() => {
+    for (const r of change) {
+      db.prepare('UPDATE menu_items SET price_cents = ? WHERE id = ?').run(r.newCents, r.id);
+      db.prepare('INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, batch, user_id) VALUES (?,?,?,?,?,?,?)').run(r.id, r.name, r.currentCents, r.newCents, at, batch, user?.id ?? null);
+      db.prepare('INSERT INTO price_seen (item_id, cents) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET cents = excluded.cents').run(r.id, r.newCents);
+    }
+  })();
+  audit(user, 'menu.price_plan', `${change.length} prices: ${summary}`, ip); notifyStaff('menu');
+  return batch;
+}
+
+export const describe = (b) => `${b.mode === 'pct' ? `${b.amount > 0 ? '+' : ''}${b.amount}%` : `${b.amount > 0 ? '+' : '-'}$${(Math.abs(b.amount) / 100).toFixed(2)}`} on ${b.scope === 'all' ? 'the whole menu' : b.scope === 'category' ? b.category : `${b.itemIds.length} picked dishes`}${b.round === 'none' ? '' : `, rounded to ${b.round}`}`;
 
 /* ================= Google reviews ================= */
 const PLACES_BASE = () => (process.env.PLACES_API_BASE || 'https://places.googleapis.com/v1').replace(/\/$/, '');
@@ -197,18 +215,54 @@ export const REMIND_MAX_DAYS = 30;
 export const LOW_STARS = 3;
 /** Google's publishTime ("2026-12-01T18:04:05.123456Z") as a UTC database time, or null. */
 export const postedAtOf = (t) => { const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(String(t || '')); return m ? `${m[1]} ${m[2]}` : null; };
-function saveSeenReviews(list) {
+// A review seen for the first time, posted in the last ALERT_MAX_DAYS days, with ALERT_STARS stars or fewer is pushed to
+// managers and owners right away, once (alerted_at; setting review_alert_instant). The 2-day reminder still comes later
+// if no reply is marked, and then says "Still no reply".
+export const ALERT_STARS = 2;
+export const ALERT_MAX_DAYS = 7;
+export const ALERT_TEXT_MAX = 80;
+/** The review text on one line, cut to about ALERT_TEXT_MAX characters (at a word end when it can) with "…". */
+export const alertSnippet = (t) => {
+  const one = String(t || '').split(/\s+/).filter(Boolean).join(' ');
+  const cp = [...one];
+  if (cp.length <= ALERT_TEXT_MAX) return one;
+  let cut = cp.slice(0, ALERT_TEXT_MAX - 1);
+  const sp = cut.lastIndexOf(' ');
+  if (sp >= ALERT_TEXT_MAX / 2) cut = cut.slice(0, sp); // end on a whole word when there is one
+  return `${cut.join('').trimEnd()}…`;
+};
+export function reviewAlertText(author, rating, text) {
+  const who = String(author || '').trim().split(/\s+/)[0] || 'a Google user';
+  const snip = alertSnippet(text);
+  return `New ${rating}-star Google review from ${who}${snip ? `: '${snip}'` : '.'} Tap to reply.`;
+}
+function saveSeenReviews(list, nowMs = Date.now()) {
   const now = nowSql();
+  const had = db.prepare('SELECT 1 x FROM google_reviews_seen WHERE review_key = ?');
   const put = db.prepare(`INSERT INTO google_reviews_seen (review_key, author, rating, text, posted_at, first_seen) VALUES (?,?,?,?,?,?)
     ON CONFLICT(review_key) DO UPDATE SET author = excluded.author, rating = excluded.rating, text = excluded.text`);
-  for (const rv of list) put.run(rv.key, rv.author, rv.rating, rv.text, postedAtOf(rv.time) || now, now);
+  const fresh = [];
+  for (const rv of list) {
+    const isNew = !had.get(rv.key);
+    const posted = postedAtOf(rv.time) || now;
+    put.run(rv.key, rv.author, rv.rating, rv.text, posted, now);
+    if (isNew) fresh.push({ ...rv, posted });
+  }
+  const s = getSettings();
+  if (s.review_alert_instant === '0') return;
+  const since = sqlAt(nowMs - ALERT_MAX_DAYS * DAY_MS);
+  for (const rv of fresh) {
+    if (!(rv.rating >= 1 && rv.rating <= ALERT_STARS) || rv.posted < since) continue;
+    if (!db.prepare('UPDATE google_reviews_seen SET alerted_at = ? WHERE review_key = ? AND alerted_at IS NULL').run(now, rv.key).changes) continue;
+    pushToUsers(['manager', 'owner'], { title: `${s.business_name}: new ${rv.rating}-star review`, body: reviewAlertText(rv.author, rv.rating, rv.text), tag: `review-${rv.key}`, url: '/price-desk' }).catch(() => {});
+  }
 }
 const WAITING = `FROM google_reviews_seen s WHERE s.rating BETWEEN 1 AND ${LOW_STARS} AND NOT EXISTS (SELECT 1 FROM google_review_replies r WHERE r.review_key = s.review_key)`;
 const daysSince = (at, nowMs) => Math.max(0, Math.floor((nowMs - Date.parse(`${String(at).replace(' ', 'T').slice(0, 19)}Z`)) / DAY_MS));
 export function waitingReviews(nowMs = Date.now()) {
   const count = db.prepare(`SELECT COUNT(*) n ${WAITING}`).get().n;
   const reviews = db.prepare(`SELECT s.* ${WAITING} ORDER BY s.posted_at DESC, s.review_key LIMIT 50`).all().map((r) => ({
-    key: r.review_key, author: r.author || 'A Google user', rating: r.rating, text: r.text, postedAt: r.posted_at, days: daysSince(r.posted_at, nowMs), remindedAt: r.reminded_at || null }));
+    key: r.review_key, author: r.author || 'A Google user', rating: r.rating, text: r.text, postedAt: r.posted_at, days: daysSince(r.posted_at, nowMs), remindedAt: r.reminded_at || null, alertedAt: r.alerted_at || null }));
   return { count, afterDays: REMIND_AFTER_DAYS, stars: LOW_STARS, reviews };
 }
 /** Reminds managers and owners once about each low review that has waited long enough. Returns how many. */
@@ -219,9 +273,11 @@ export function reviewReminderSweep(nowMs = Date.now()) {
   const at = nowSql();
   for (const r of due) db.prepare('UPDATE google_reviews_seen SET reminded_at = ? WHERE review_key = ?').run(at, r.review_key);
   const biz = getSettings().business_name; const one = due[0];
+  // after an instant alert, the reminder says so: the team already heard about it once
+  const still = due.some((r) => r.alerted_at) ? 'Still no reply. ' : '';
   const msg = due.length === 1
-    ? { title: `${biz}: a review is waiting for a reply`, body: `${one.author || 'A Google user'} gave ${one.rating} ${one.rating === 1 ? 'star' : 'stars'} ${daysSince(one.posted_at, nowMs)} days ago and nobody has replied yet.` }
-    : { title: `${biz}: reviews waiting for a reply`, body: `${due.length} reviews of ${LOW_STARS} stars or fewer have waited over ${REMIND_AFTER_DAYS} days for a reply.` };
+    ? { title: `${biz}: a review is waiting for a reply`, body: `${still}${one.author || 'A Google user'} gave ${one.rating} ${one.rating === 1 ? 'star' : 'stars'} ${daysSince(one.posted_at, nowMs)} days ago and nobody has replied yet.` }
+    : { title: `${biz}: reviews waiting for a reply`, body: `${still}${due.length} reviews of ${LOW_STARS} stars or fewer have waited over ${REMIND_AFTER_DAYS} days for a reply.` };
   pushToUsers(['manager', 'owner'], { ...msg, tag: 'review-reminder', url: '/price-desk' }).catch(() => {});
   return due.length;
 }
@@ -242,15 +298,7 @@ export function registerPriceDesk({ staff, h }) {
     const plan = pricePlan(b);
     const change = plan.items.filter((r) => r.changeCents !== 0);
     if (!change.length) throw err('None of these prices would change');
-    const batch = crypto.randomBytes(6).toString('hex'); const at = nowSql();
-    db.transaction(() => {
-      for (const r of change) {
-        db.prepare('UPDATE menu_items SET price_cents = ? WHERE id = ?').run(r.newCents, r.id);
-        db.prepare('INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, batch, user_id) VALUES (?,?,?,?,?,?,?)').run(r.id, r.name, r.currentCents, r.newCents, at, batch, req.user.id);
-        db.prepare('INSERT INTO price_seen (item_id, cents) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET cents = excluded.cents').run(r.id, r.newCents);
-      }
-    })();
-    audit(req.user, 'menu.price_plan', `${change.length} prices: ${describe(b)}`, clientIp(req)); notifyStaff('menu');
+    const batch = applyPrices(change, req.user, clientIp(req), describe(b), notifyStaff);
     res.json({ batch, changed: change.length, unchanged: plan.items.length - change.length });
   });
   staff.get('/price-plan/history', mgr, (req, res) => {

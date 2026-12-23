@@ -300,11 +300,11 @@ func (a *App) registerRecipeScale(rt *router) {
 	})
 
 	// Turn the catering shopping list into draft supplier orders: one draft per supplier, made the same way as a draft made
-	// in Purchasing (createDraftPo in back.go). Optionally uses what is on hand first (only ingredients that track stock),
-	// and what is already on order (sent to the supplier, not received yet).
+	// in Purchasing (createDraftPo in back.go). Optionally uses what is on hand first (only ingredients that track stock, less
+	// what other catering events' holds set aside), and what is already on order (sent to the supplier, not received yet).
 	rt.staff("POST /recipes/scale/order", "manager", func(c *C) error {
 		b, err := c.Body(valid.Ordered("lines", linesSchema(), "name", valid.String().Trim().Max(80).Optional(), "subtractOnHand", valid.Bool().Optional(),
-			"subtractOnOrder", valid.Bool().Optional()))
+			"subtractOnOrder", valid.Bool().Optional(), "holdId", valid.Int().Optional()))
 		if err != nil {
 			return err
 		}
@@ -314,6 +314,13 @@ func (a *App) registerRecipeScale(rt *router) {
 		}
 		subtract := truthy(b["subtractOnHand"])
 		subtractOrder := truthy(b["subtractOnOrder"])
+		// what other catering events' holds set aside is not on hand for this one (holdId is this event's own hold)
+		held := map[int64]*caterholdEntry{}
+		if subtract {
+			if held, err = c.caterholdHeld(i64(b["holdId"])); err != nil {
+				return err
+			}
+		}
 		counted := map[int64]bool{}
 		type group struct {
 			id       int64
@@ -329,11 +336,15 @@ func (a *App) registerRecipeScale(rt *router) {
 			if err != nil {
 				return err
 			}
-			var onHand, onOrder any
+			var onHand, onOrder, heldOthers any
 			need := s.qty
 			if subtract && g["stock"] != nil {
-				oh := math.Max(0, f64(g["stock"]))
-				onHand, need = scaleNice(oh), need-oh
+				hq := 0.0
+				if e := held[s.id]; e != nil {
+					hq = e.qty
+				}
+				oh := math.Max(0, f64(g["stock"])-hq)
+				onHand, heldOthers, need = scaleNice(oh), scaleNice(hq), need-oh
 			}
 			if subtractOrder {
 				oo := open.byIng[s.id]
@@ -345,7 +356,7 @@ func (a *App) registerRecipeScale(rt *router) {
 				}
 			}
 			base := func() M {
-				return M{"ingredientId": s.id, "name": s.name, "unit": s.unit, "needed": scaleNice(s.qty), "onHand": onHand, "onOrder": onOrder}
+				return M{"ingredientId": s.id, "name": s.name, "unit": s.unit, "needed": scaleNice(s.qty), "onHand": onHand, "heldForOthers": heldOthers, "onOrder": onOrder}
 			}
 			if need <= 1e-9 {
 				covered = append(covered, base())

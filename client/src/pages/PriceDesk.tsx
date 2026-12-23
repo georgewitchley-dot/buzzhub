@@ -23,7 +23,7 @@ export function PriceDesk() {
           <button className={`btn sm${tab === 'reviews' ? ' primary' : ''}`} onClick={() => setTab('reviews')}>Google reviews</button>
         </div>
       </PageHead>
-      {tab === 'prices' ? <><PricePlanner /><PriceResults /><PriceHistory /></> : <ReviewsDesk />}
+      {tab === 'prices' ? <><PricePlanner /><PlannedPrices /><PriceResults /><PriceHistory /></> : <ReviewsDesk />}
     </>
   );
 }
@@ -41,6 +41,7 @@ function PricePlanner() {
   const [round, setRound] = useState('none');
   const [plan, setPlan] = useState<any>(null);
   const [confirm, setConfirm] = useState(false);
+  const [later, setLater] = useState<{ date: string; time: string } | null>(null);
   const active = (menu || []).filter((m: any) => m.active);
   const cats = [...new Set(active.map((m: any) => m.category || ''))].filter(Boolean).sort() as string[];
   const body = () => ({ scope, category, itemIds: picked, mode, amount: mode === 'pct' ? Number(amount) : Math.round(Number(amount) * 100), round });
@@ -54,6 +55,11 @@ function PricePlanner() {
     const r = await run(toast, api('/staff/price-plan/apply', { method: 'POST', body: body() }));
     setConfirm(false);
     if (r) { toast(`${r.changed} prices updated`, 'ok'); setPlan(null); }
+  };
+  const schedule = async () => {
+    if (!later) return;
+    const r = await run(toast, api('/staff/price-schedule', { method: 'POST', body: { ...body(), date: later.date, time: later.time } }));
+    if (r) { toast(`Planned for ${startsAt(r.startLocal)}`, 'ok'); setLater(null); }
   };
   const t = plan?.totals;
   return (
@@ -88,7 +94,10 @@ function PricePlanner() {
                 <td className="num">{i.costCents === null ? <span className="dim">No recipe</span> : <>{pct(i.foodCostPct)} → <b>{pct(i.newFoodCostPct)}</b></>}</td></tr>
             ))}</tbody></table>
           <div className="row"><span className="dim grow" style={{ fontSize: 12.5 }}>This assumes you sell the same amount. Raising prices can lower sales a little, so start small.</span>
-            {can('owner') ? <button className="btn primary" disabled={!t.changing} onClick={() => setConfirm(true)}>Apply {t.changing} new prices</button> : <span className="dim" style={{ fontSize: 12.5 }}>Only the owner can apply prices.</span>}
+            {can('owner') ? <>
+              <button className="btn" disabled={!t.changing} onClick={() => setLater({ date: tomorrow(), time: '06:00' })}>Start later…</button>
+              <button className="btn primary" disabled={!t.changing} onClick={() => setConfirm(true)}>Apply {t.changing} new prices</button>
+            </> : <span className="dim" style={{ fontSize: 12.5 }}>Only the owner can apply prices.</span>}
           </div>
         </>
       )}
@@ -99,7 +108,76 @@ function PricePlanner() {
           <div className="row"><span className="grow" /><button className="btn" onClick={() => setConfirm(false)}>Cancel</button><button className="btn primary" onClick={apply}>Change prices</button></div>
         </Modal>
       )}
+      {later && t && (
+        <Modal title="When should the new prices start?" onClose={() => setLater(null)} width={460}>
+          <p>{plan.summary}. {t.changing} prices will change on their own at the time you pick (your business's time).</p>
+          <div className="row wrap"><F label="Date" grow={false}><input className="input" type="date" value={later.date} onChange={(e) => setLater({ ...later, date: e.target.value })} /></F>
+            <F label="Time" grow={false}><input className="input" type="time" value={later.time} onChange={(e) => setLater({ ...later, time: e.target.value })} /></F></div>
+          <p className="dim" style={{ fontSize: 13 }}>If someone changes one of these prices by hand before then, that dish is left as it is and you get a message.</p>
+          <div className="row"><span className="grow" /><button className="btn" onClick={() => setLater(null)}>Cancel</button><button className="btn primary" onClick={schedule}>Plan it</button></div>
+        </Modal>
+      )}
     </div></section>
+  );
+}
+
+/* ================= planned price changes ================= */
+const pad = (n: number) => String(n).padStart(2, '0');
+const tomorrow = () => { const d = new Date(Date.now() + 86400000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const startsAt = (s: string) => (s ? new Date(`${s.replace(' ', 'T')}:00`).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+const STATUS: Record<string, [string, string]> = { applied: ['Done', 'teal'], skipped: ['Skipped', 'amber'], cancelled: ['Cancelled', ''] };
+function PlannedPrices() {
+  const toast = useToast();
+  const { can } = useCC();
+  const [d, reload] = useLive(['menu'], () => api('/staff/price-schedule'), []);
+  const [menu] = useLive(['menu'], () => api('/staff/menu'), []);
+  const [f, setF] = useState({ itemId: '', price: '', date: tomorrow(), time: '06:00' });
+  const [showDone, setShowDone] = useState(false);
+  if (!d) return null;
+  const active = (menu || []).filter((m: any) => m.active);
+  const dish = active.find((m: any) => String(m.id) === f.itemId);
+  const add = async () => {
+    const cents = Math.round(Number(f.price) * 100);
+    if (!f.itemId || !(cents >= 0) || f.price.trim() === '') { toast('Pick a dish and enter its new price.', 'err'); return; }
+    const r = await run(toast, api('/staff/price-schedule', { method: 'POST', body: { itemId: Number(f.itemId), newCents: cents, date: f.date, time: f.time } }));
+    if (r) { toast(`Planned for ${startsAt(r.startLocal)}`, 'ok'); setF({ ...f, itemId: '', price: '' }); reload(); }
+  };
+  const cancel = async (s: any) => {
+    if (!confirm(`Cancel the price change planned for ${startsAt(s.startLocal)}?`)) return;
+    if (await run(toast, api(`/staff/price-schedule/${s.id}/cancel`, { method: 'POST', body: {} }), 'Cancelled. Prices stay as they are.')) reload();
+  };
+  const Items = ({ s }: { s: any }) => (
+    <div className="dim" style={{ fontSize: 12.5 }}>{s.items.map((i: any) => `${i.name} ${money(i.oldCents)} → ${money(i.newCents)}`).join(', ')}
+      {s.items.filter((i: any) => i.note).map((i: any) => <div key={i.itemId} style={{ color: 'var(--dirty)' }}>{i.name}: {i.note}</div>)}</div>
+  );
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3 className="grow">Planned price changes</h3>
+      {d.done.length > 0 && <button className="btn ghost sm" onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide past ones' : 'Show past ones'}</button>}</div>
+      <div className="panel-b stack">
+        {can('owner') && (
+          <div className="row wrap" style={{ alignItems: 'flex-end' }}>
+            <F label="Dish"><select className="input" value={f.itemId} onChange={(e) => setF({ ...f, itemId: e.target.value })}><option value="">Pick a dish</option>{active.map((m: any) => <option key={m.id} value={m.id}>{m.name} ({money(m.price_cents)})</option>)}</select></F>
+            <F label="New price" grow={false}><input className="input" style={{ width: 110 }} inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} placeholder={dish ? (dish.price_cents / 100).toFixed(2) : '0.00'} /></F>
+            <F label="Date" grow={false}><input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></F>
+            <F label="Time" grow={false}><input className="input" type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></F>
+            <button className="btn primary" onClick={add}>Plan new price</button>
+          </div>
+        )}
+        {d.pending.length === 0 ? <div className="muted">Nothing planned. Set a new price for one dish here, or use "Start later" in the planner above for a bigger change.</div> : (
+          <table className="list"><tbody>{d.pending.map((s: any) => (
+            <tr key={s.id}><td style={{ width: 180 }}><b>{startsAt(s.startLocal)}</b><div className="dim" style={{ fontSize: 12 }}>{s.by || 'Someone'} planned it</div></td>
+              <td><b>{s.summary}</b><Items s={s} /></td>
+              <td className="num">{can('owner') && <button className="btn sm" onClick={() => cancel(s)}>Cancel</button>}</td></tr>
+          ))}</tbody></table>
+        )}
+        {showDone && d.done.length > 0 && (
+          <table className="list"><tbody>{d.done.map((s: any) => (
+            <tr key={s.id}><td style={{ width: 180 }}>{startsAt(s.startLocal)}</td><td>{s.summary}{s.note && <span className="dim"> · {s.note}</span>}<Items s={s} /></td>
+              <td className="num"><span className={`chip ${STATUS[s.status]?.[1] || ''}`}>{STATUS[s.status]?.[0] || s.status}</span></td></tr>
+          ))}</tbody></table>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -322,7 +400,7 @@ function ReviewsDesk() {
           <div className="panel-b dim" style={{ fontSize: 12.5 }}>Reviews of {w.stars} stars or fewer that nobody has marked as answered. Managers get one reminder about each after {w.afterDays} days.</div>
           <table className="list"><tbody>{w.reviews.map((rv: any) => (
             <tr key={rv.key}><td><b>{rv.author}</b> <span style={{ color: '#e0a400' }}>{stars(rv.rating)}</span>
-              <div className="dim" style={{ fontSize: 12 }}>{rv.days === 0 ? 'Today' : `${rv.days} ${rv.days === 1 ? 'day' : 'days'} ago`}{rv.remindedAt ? ' · reminder sent' : ''}</div>
+              <div className="dim" style={{ fontSize: 12 }}>{rv.days === 0 ? 'Today' : `${rv.days} ${rv.days === 1 ? 'day' : 'days'} ago`}{rv.alertedAt ? ' · alert sent' : ''}{rv.remindedAt ? ' · reminder sent' : ''}</div>
               {rv.text && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{rv.text}</div>}</td>
               <td className="num" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" onClick={() => getDraft(rv)}>Write a reply</button>
                 <div style={{ marginTop: 6 }}><button className="btn ghost sm" onClick={() => mark(rv, '')}>Mark replied</button></div></td></tr>
@@ -386,6 +464,9 @@ export function GoogleReviewsPanel({ f, setF }: { f: any; setF: any }) {
         </div>
       ) : <span className="dim" style={{ fontSize: 12.5 }}>Places API key: {setup?.keySet ? 'added by the owner' : 'not added yet (the owner adds it)'}.</span>}
       <span className="dim" style={{ fontSize: 12.5 }}>Used on Prices and reviews to show your latest Google reviews. The key is kept private and never shown again. Save the place ID with the Save button below.</span>
+      <label className="row" style={{ gap: 8, fontSize: 14 }}><input type="checkbox" checked={f.review_alert_instant !== '0'} onChange={(e) => setF({ ...f, review_alert_instant: e.target.checked ? '1' : '0' })} />
+        Tell managers and owners right away about a new 1 or 2 star review</label>
+      <span className="dim" style={{ fontSize: 12.5 }}>One push per review, as soon as we see it on Google. If nobody marks it replied, a second reminder still comes after 2 days.</span>
     </div></section>
   );
 }

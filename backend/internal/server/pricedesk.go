@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
 )
@@ -354,6 +355,33 @@ func (c *C) pricedeskUpsertSeen(id, cents int64) error {
 	return err
 }
 
+// pricedeskApply is applyPrices: changes menu prices as one batch (the new price, a price_changes row with the batch id,
+// price_seen, the audit and the menu refresh). Used by the planner's apply and by planned price changes when they come
+// due (priceschedule.go). Only id, name, current and newC of each row are used. Gives the batch id.
+func (c *C) pricedeskApply(change []pricedeskRow, u *auth.User, ip, summary string) (string, error) {
+	batch, at := pricedeskBatchID(), store.Now()
+	var uid any
+	if u != nil {
+		uid = u.ID
+	}
+	for _, r := range change {
+		if _, err := c.Run(`UPDATE menu_items SET price_cents = ? WHERE id = ?`, r.newC, r.id); err != nil {
+			return "", err
+		}
+		if _, err := c.Run(`INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, batch, user_id) VALUES (?,?,?,?,?,?,?)`, r.id, r.name, r.current, r.newC, at, batch, uid); err != nil {
+			return "", err
+		}
+		if err := c.pricedeskUpsertSeen(r.id, r.newC); err != nil {
+			return "", err
+		}
+	}
+	if err := c.AuditAs(u, "menu.price_plan", fmt.Sprintf("%d prices: %s", len(change), summary), ip); err != nil {
+		return "", err
+	}
+	c.Notify("menu")
+	return batch, nil
+}
+
 func (a *App) registerPriceDesk(rt *router) {
 	/* ----- planner ----- */
 	rt.staff("POST /price-plan/preview", "manager", func(c *C) error {
@@ -392,22 +420,10 @@ func (a *App) registerPriceDesk(rt *router) {
 		if len(change) == 0 {
 			return bad("None of these prices would change")
 		}
-		batch, at := pricedeskBatchID(), store.Now()
-		for _, r := range change {
-			if _, err := c.Run(`UPDATE menu_items SET price_cents = ? WHERE id = ?`, r.newC, r.id); err != nil {
-				return err
-			}
-			if _, err := c.Run(`INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, batch, user_id) VALUES (?,?,?,?,?,?,?)`, r.id, r.name, r.current, r.newC, at, batch, c.U.ID); err != nil {
-				return err
-			}
-			if err := c.pricedeskUpsertSeen(r.id, r.newC); err != nil {
-				return err
-			}
-		}
-		if err := c.Audit("menu.price_plan", fmt.Sprintf("%d prices: %s", len(change), pricedeskDescribe(b))); err != nil {
+		batch, err := c.pricedeskApply(change, c.U, c.IP(), pricedeskDescribe(b))
+		if err != nil {
 			return err
 		}
-		c.Notify("menu")
 		return c.JSON(M{"batch": batch, "changed": len(change), "unchanged": len(rows) - len(change)})
 	})
 	rt.staff("GET /price-plan/history", "manager", func(c *C) error {

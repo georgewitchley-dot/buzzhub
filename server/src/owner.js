@@ -7,6 +7,7 @@ import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { customerFromReq } from './security.js';
 import { every } from './autopilot.js';
+import { heldMap } from './caterhold.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -159,10 +160,12 @@ function poTotal(poId) { return Math.round(db.prepare('SELECT COALESCE(SUM(COALE
 /* ---------- auto reorder ---------- */
 export function autoReorder(userId = null) {
   const s = getSettings(); const made = [];
-  const low = db.prepare('SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL AND stock <= low AND supplier_id IS NOT NULL').all();
+  // what is available: stock less what catering holds set aside (caterhold.js)
+  const held = heldMap(); const avail = (g) => g.stock - (held.get(g.id)?.qty || 0);
+  const low = db.prepare('SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL AND supplier_id IS NOT NULL').all().filter((g) => avail(g) <= g.low);
   const openIds = new Set(db.prepare("SELECT l.ingredient_id FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id WHERE p.status IN ('draft','sent')").all().map((r) => r.ingredient_id));
   const bySup = {};
-  for (const g of low) { if (openIds.has(g.id)) continue; const qty = Math.max(1, Math.round(((g.par ?? g.low * 3) - g.stock) * 100) / 100); (bySup[g.supplier_id] = bySup[g.supplier_id] || []).push({ g, qty }); }
+  for (const g of low) { if (openIds.has(g.id)) continue; const qty = Math.max(1, Math.round(((g.par ?? g.low * 3) - avail(g)) * 100) / 100); (bySup[g.supplier_id] = bySup[g.supplier_id] || []).push({ g, qty }); }
   for (const [sid, lines] of Object.entries(bySup)) {
     if (!db.prepare('SELECT 1 FROM suppliers WHERE id = ? AND active = 1').get(sid)) continue;
     const pid = db.transaction(() => {

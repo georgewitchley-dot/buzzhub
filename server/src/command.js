@@ -15,6 +15,8 @@ registerSchema((db) => {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_login_email ON users(login_email) WHERE login_email IS NOT NULL');
   // Each person's own Command Center layout: which sections show, in what order.
   db.exec('CREATE TABLE IF NOT EXISTS command_layouts (user_id INTEGER PRIMARY KEY, sections TEXT NOT NULL, updated_at TEXT NOT NULL)');
+  // The owner's sales goal for each weekday (0 = Sunday), for the goal line on Sales by the hour.
+  db.exec('CREATE TABLE IF NOT EXISTS command_goals (wd INTEGER PRIMARY KEY, cents INTEGER NOT NULL)');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -184,6 +186,7 @@ export function registerCommand({ app, staff, h }) {
   const hourOf = (ts) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`)));
   // "13:05": the time of a timestamp in the business's time zone
   const clockOf = (ts) => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`));
+  const localDayOfTs = (ts) => new Intl.DateTimeFormat('en-CA', { timeZone: currentTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`));
   const weekdayOf = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
   staff.get('/command/hours', mgr, (req, res) => {
     const today = localToday(); const hourNow = hourOf(new Date().toISOString().replace('T', ' ').slice(0, 19));
@@ -202,9 +205,54 @@ export function registerCommand({ app, staff, h }) {
     const upTo = hours.filter((x) => x.h <= hourNow);
     let peak = null;
     for (const x of hours) if (x.usual > 0 && (!peak || x.usual > peak.usual)) peak = x;
+    // The owner's sales goal for this weekday, spread over the hours the way a normal day sells.
+    const usualDay = hours.reduce((a, x) => a + x.usual, 0);
+    const goalDay = goalFor(wdOf(today));
+    for (const x of hours) x.goal = goalDay > 0 && usualDay > 0 ? Math.floor((goalDay * x.usual) / usualDay + 0.5) : 0;
     res.json({ today, weekday: weekdayOf(today), hourNow, weeks, hours,
-      soFar: { cents: upTo.reduce((a, x) => a + x.cents, 0), usual: upTo.reduce((a, x) => a + x.usual, 0) },
-      usualDay: hours.reduce((a, x) => a + x.usual, 0), peakHour: peak ? peak.h : null });
+      soFar: { cents: upTo.reduce((a, x) => a + x.cents, 0), usual: upTo.reduce((a, x) => a + x.usual, 0), goal: upTo.reduce((a, x) => a + x.goal, 0) },
+      usualDay, peakHour: peak ? peak.h : null, goalDay });
+  });
+
+  /* ===== Sales goal per weekday (owner); Sunday is 0 ===== */
+  const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const wdOf = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
+  const goalFor = (wd) => db.prepare('SELECT cents FROM command_goals WHERE wd = ?').get(wd)?.cents || 0;
+  const goalsView = () => ({ goals: WD.map((name, wd) => ({ wd, name, cents: goalFor(wd) })) });
+  staff.get('/command/goals', mgr, (req, res) => res.json(goalsView()));
+  staff.put('/command/goals', owner, (req, res) => {
+    const b = parse(z.object({ goals: z.array(z.object({ wd: z.number().int().min(0).max(6), cents: z.number().int().min(0).max(100_000_000) })).min(1).max(7) }), req.body);
+    if (new Set(b.goals.map((g) => g.wd)).size !== b.goals.length) throw err('Each day can be listed once');
+    for (const g of b.goals) {
+      if (g.cents > 0) db.prepare('INSERT INTO command_goals (wd, cents) VALUES (?, ?) ON CONFLICT (wd) DO UPDATE SET cents = excluded.cents').run(g.wd, g.cents);
+      else db.prepare('DELETE FROM command_goals WHERE wd = ?').run(g.wd);
+    }
+    audit(req.user, 'command.goals', 'Changed the daily sales goals', clientIp(req));
+    res.json(goalsView());
+  });
+
+  /* ===== When the store sells: average sales and people on the clock by weekday and hour ===== */
+  staff.get('/command/heatmap', mgr, (req, res) => {
+    const raw = String(req.query.weeks ?? '');
+    const weeks = /^\d{1,2}$/.test(raw) && Number(raw) >= 1 ? Math.min(26, Number(raw)) : 8;
+    const today = localToday(); const to = shift(today, -1); const from = shift(today, -7 * weeks);
+    const sums = Array.from({ length: 7 }, () => Array(24).fill(0)); const staffSum = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const days = Array(7).fill(0);
+    for (let d = from; d <= to; d = shift(d, 1)) {
+      const wd = wdOf(d); days[wd] += 1;
+      const clock = staffByHour(d);
+      for (let hr = 0; hr < 24; hr += 1) staffSum[wd][hr] += clock[hr].size;
+    }
+    for (const r of db.prepare(`SELECT paid_at, total_cents FROM orders WHERE ${PAID} AND localdate(paid_at) BETWEEN ? AND ?`).all(from, to)) {
+      const d = localDayOfTs(r.paid_at); sums[wdOf(d)][hourOf(r.paid_at)] += r.total_cents;
+    }
+    const cells = []; let max = 0;
+    for (let wd = 0; wd < 7; wd += 1) for (let hr = 0; hr < 24; hr += 1) {
+      const n = days[wd]; const cents = n ? Math.floor(sums[wd][hr] / n + 0.5) : 0; const staffAvg = n ? Math.round((staffSum[wd][hr] * 10) / n) / 10 : 0;
+      if (cents > max) max = cents;
+      if (cents > 0 || staffAvg > 0) cells.push({ wd, h: hr, cents, staff: staffAvg, perPerson: staffAvg > 0 ? Math.floor(cents / staffAvg + 0.5) : null });
+    }
+    res.json({ weeks, from, to, days: WD.map((name, wd) => ({ wd, name, count: days[wd] })), cells, max });
   });
 
   // One hour of today: the checks paid in it and who was on the clock.

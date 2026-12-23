@@ -283,3 +283,19 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
 .chart.hours .staff-n { color: var(--slate); font-variant-numeric: tabular-nums; min-height: 1em; }
 .hours-key { margin-top: 4px; font-size: 12px; }
 .hour-detail { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule-2); }
+
+/* Round 45: goal line, When you sell heatmap, daily goals */
+.chart.hours .goal { position: absolute; left: 8%; right: 8%; height: 0; border-top: 2px solid var(--warn); pointer-events: none; }
+.key-goal, .key-usual { display: inline-block; width: 14px; height: 0; vertical-align: middle; border-top: 2px solid var(--warn); }
+.key-usual { border-top: 2px dashed var(--slate); }
+.heat { display: grid; gap: 3px; align-items: center; margin-top: 8px; }
+.heat-h, .heat-d { color: var(--slate); font-size: 11px; text-align: center; }
+.heat-d { text-align: left; }
+.heat-c { all: unset; aspect-ratio: 1 / 1; min-height: 14px; border-radius: 3px; cursor: pointer; background: color-mix(in srgb, var(--teal) calc(var(--v) * 100%), rgba(255,255,255,.04)); }
+.heat-c:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+.heat-c.picked { outline: 2px solid var(--ink); }
+.goal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.goal-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--slate); }
+.goal-grid input { width: 100%; min-width: 0; }
+@media (max-width: 640px) { .goal-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media print { .heat-c { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }

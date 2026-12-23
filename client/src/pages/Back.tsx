@@ -194,7 +194,9 @@ export function Purchasing() {
             <table className="list"><thead><tr><th>Ingredient</th><th>On hand</th><th>Cost</th><th>Used, 7 days</th><th>Lasts about</th><th>Supplier</th><th>Count, add or waste</th><th /></tr></thead>
               <tbody>{d.ingredients.map((g) => (
                 <tr key={g.id}><td><b>{g.name}</b></td>
-                  <td>{g.stock === null ? <span className="dim">Not tracked</span> : <span className={`chip ${g.low ? 'rose' : 'teal'}`}>{g.stock} {g.unit}</span>}</td>
+                  <td>{g.stock === null ? <span className="dim">Not tracked</span> : <span className={`chip ${g.low ? 'rose' : 'teal'}`}>{g.stock} {g.unit}</span>}
+                    {g.heldFor?.map((x: any) => <div key={x.holdId} className="dim" style={{ fontSize: 12 }} title="Set aside for a catering event. It is not counted as available until the event is over or the hold is released.">Held for {x.name}: {x.qty} {g.unit} ({x.eventDate})</div>)}
+                    {g.held > 0 && g.available !== null && <div className="dim" style={{ fontSize: 12 }}>{g.available} {g.unit} free to use</div>}</td>
                   <td className="num muted">{money(Math.round(g.cost_cents), cur)} / {g.unit}</td><td className="num">{g.used7}</td>
                   <td className="muted">{g.daysLeft === null ? '' : `${g.daysLeft} day${g.daysLeft === 1 ? '' : 's'}`}</td><td className="muted">{g.supplier || ''}</td>
                   <td>{g.stock !== null && <div className="row" style={{ gap: 4 }}><input className="input" style={{ width: 70, height: 32 }} inputMode="decimal" value={qty[g.id] || ''} onChange={(e) => setQty({ ...qty, [g.id]: e.target.value })} placeholder="Qty" aria-label={`Quantity of ${g.name}`} />
@@ -225,7 +227,7 @@ export function Purchasing() {
         <>
           {pos.suggested.length > 0 && (
             <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3 className="grow">Suggested order</h3><button className="btn sm primary" disabled={!d.suppliers.length} onClick={() => setModal({ kind: 'po', po: fromSuggested(pos.suggested[0].supplierId || d.suppliers[0]?.id) })}>Start an order from this</button></div>
-              <div className="panel-b muted" style={{ fontSize: 14 }}>{pos.suggested.map((s) => `${s.qty} ${s.unit} ${s.name} (have ${s.stock})`).join(', ')}</div></section>
+              <div className="panel-b muted" style={{ fontSize: 14 }}>{pos.suggested.map((s) => `${s.qty} ${s.unit} ${s.name} (have ${s.stock}${s.held ? `, ${s.held} held for catering` : ''})`).join(', ')}</div></section>
           )}
           <section className="panel"><div className="panel-h"><h3 className="grow">Supplier orders</h3><button className="btn sm primary" disabled={!d.suppliers.length} onClick={() => setModal({ kind: 'po' })}>New order</button></div>
             {pos.orders.length === 0 ? <div className="panel-b muted">{d.suppliers.length ? 'No orders yet.' : 'Add a supplier first, from the Ingredients tab.'}</div> : (

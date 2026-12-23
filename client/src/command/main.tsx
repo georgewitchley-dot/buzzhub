@@ -1,7 +1,7 @@
 // BuzzHub Command Center (/command/): the owner's console, separate from the store app and the guest pages.
 // Owners and managers sign in with their own email and password. Six areas, Today first. Today, the Autopilot
 // switches and the "Handled for you" feed use the same data the Watchkeel link sends (/api/staff/command/autopilot).
-import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './cc.css';
 
@@ -60,7 +60,7 @@ const ICON: Record<string, string> = {
 type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
-  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules']] },
   { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
@@ -521,7 +521,8 @@ function HourCurve({ hc }: { hc: any }) {
   const from = used.length ? Math.min(...used, hc.hourNow) : Math.max(0, hc.hourNow - 6);
   const to = used.length ? Math.max(...used, hc.hourNow) : Math.min(23, hc.hourNow + 6);
   const rows = hc.hours.filter((x: any) => x.h >= from && x.h <= to);
-  const top = Math.max(1, ...rows.map((x: any) => Math.max(x.cents, x.usual)));
+  const top = Math.max(1, ...rows.map((x: any) => Math.max(x.cents, x.usual, x.goal || 0)));
+  const goalPc = hc.soFar.goal ? Math.round(((hc.soFar.cents - hc.soFar.goal) * 100) / hc.soFar.goal) : null;
   const pc = hc.soFar.usual ? Math.round(((hc.soFar.cents - hc.soFar.usual) * 100) / hc.soFar.usual) : null;
   const anyStaff = rows.some((x: any) => x.staff > 0);
   const open = async (h: number) => {
@@ -535,18 +536,20 @@ function HourCurve({ hc }: { hc: any }) {
       <div className="chart hours" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }} role="group" aria-label="Sales by the hour today against a normal day. Tap an hour for its checks.">
         {rows.map((x: any) => (
           <button type="button" key={x.h} className={`${x.h === hc.hourNow ? 'today' : ''} ${pick === x.h ? 'picked' : ''}`} aria-pressed={pick === x.h}
-            title={`${hourLong(x.h)}: ${money(x.cents)} today${hc.weeks ? `, usually ${money(x.usual)}` : ''}${x.staff ? `; ${x.staff} on the clock, ${per(x.cents, x.staff)} a person` : ''}`}
+            title={`${hourLong(x.h)}: ${money(x.cents)} today${hc.weeks ? `, usually ${money(x.usual)}` : ''}${x.goal ? `, goal ${money(x.goal)}` : ''}${x.staff ? `; ${x.staff} on the clock, ${per(x.cents, x.staff)} a person` : ''}`}
             onClick={() => open(x.h)}>
             <span className="col">
               <span className="bar" style={{ height: `${x.h > hc.hourNow ? 0 : Math.max(x.cents ? 3 : 0, (x.cents / top) * 100)}%` }} />
               {hc.weeks > 0 && x.usual > 0 && <i className="usual" style={{ bottom: `${(x.usual / top) * 100}%` }} />}
+              {x.goal > 0 && <i className="goal" style={{ bottom: `${(x.goal / top) * 100}%` }} />}
             </span>
             <small>{hourShort(x.h)}</small>
             {anyStaff && <small className="staff-n" aria-label={`${x.staff} on the clock`}>{x.h > hc.hourNow ? '' : x.staff}</small>}
           </button>
         ))}
       </div>
-      {anyStaff && <p className="row-m hours-key">Bottom row: people on the clock in each hour.</p>}
+      {(anyStaff || hc.goalDay > 0) && <p className="row-m hours-key">{hc.goalDay > 0 ? <><i className="key-goal" /> goal{hc.weeks > 0 ? <>, <i className="key-usual" /> normal day</> : ''}. </> : ''}{anyStaff ? 'Bottom row: people on the clock in each hour.' : ''}</p>}
+      {hc.goalDay > 0 && <p className="row-m">Today's goal is {money(hc.goalDay)}. By now the goal is {money(hc.soFar.goal)}: {goalPc === null ? '' : goalPc >= 0 ? `ahead by ${money(hc.soFar.cents - hc.soFar.goal)}` : `behind by ${money(hc.soFar.goal - hc.soFar.cents)} (▼ ${Math.abs(goalPc)}%)`}.</p>}
       <p className="row-m" style={{ marginTop: 10 }}>
         So far {money(hc.soFar.cents)}{hc.weeks > 0 ? `; a normal ${hc.weekday} has ${money(hc.soFar.usual)} by now${pc !== null ? ` (${pc >= 0 ? '▲' : '▼'} ${Math.abs(pc)}%)` : ''} and ${money(hc.usualDay)} for the day` : '. A normal day shows here once there are past weeks to compare'}{hc.peakHour !== null ? `. Busiest around ${hourLong(hc.peakHour)}.` : '.'}
       </p>
@@ -592,7 +595,83 @@ function DaysChart({ ov }: { ov: any }) {
 }
 
 const SOURCE: Record<string, string> = { staff: 'In store', table: 'Table QR', guest: 'Waitlist pre-order', online: 'Online', delivery: 'Delivery', kiosk: 'Kiosk' };
-function Sales({ d, section, busy, act }: any) {
+const WD_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// Average sales by weekday and hour, with people on the clock, and the owner's goal for each weekday.
+function WhenYouSell({ isOwner, busy, act }: any) {
+  const [weeks, setWeeks] = useState(8);
+  const [hm, setHm] = useState<any>(null);
+  const [goals, setGoals] = useState<any[] | null>(null);
+  const [draft, setDraft] = useState<string[]>([]);
+  const [msg, setMsg] = useState('');
+  const [pick, setPick] = useState<any>(null);
+  useEffect(() => {
+    let live = true; setHm(null); setMsg('');
+    api(`/staff/command/heatmap?weeks=${weeks}`).then((r) => { if (live) setHm(r); }).catch((e: any) => { if (live) setMsg(e?.message || 'Could not load sales by hour'); });
+    return () => { live = false; };
+  }, [weeks]);
+  useEffect(() => { api('/staff/command/goals').then((r: any) => { setGoals(r.goals); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); }).catch(() => setGoals([])); }, []);
+  const cells = new Map<string, any>((hm?.cells || []).map((c: any) => [`${c.wd}-${c.h}`, c]));
+  const used = (hm?.cells || []).filter((c: any) => c.cents > 0).map((c: any) => c.h);
+  const from = used.length ? Math.min(...used) : 6; const to = used.length ? Math.max(...used) : 22;
+  const hrs = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const save = () => act('goals', async () => {
+    const list = draft.map((v, wd) => ({ wd, cents: Math.max(0, Math.round(Number(v || 0) * 100)) }));
+    if (list.some((g) => !Number.isFinite(g.cents))) throw new Error('Goals must be numbers');
+    const r: any = await api('/staff/command/goals', { method: 'PUT', body: { goals: list } });
+    setGoals(r.goals);
+  }, 'Goals saved');
+  return (
+    <>
+      <section className="card">
+        <div className="w-bar"><h2>When you sell <small>average per day, {hm ? `${hm.from} to ${hm.to}` : `last ${weeks} weeks`}</small></h2>
+          <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="How many weeks">
+            {[4, 8, 13, 26].map((n) => <option key={n} value={n}>Last {n} weeks</option>)}
+          </select>
+        </div>
+        {msg && <p className="err" role="alert">{msg}</p>}
+        {!hm && !msg && <p className="row-m">Loading…</p>}
+        {hm && (!hm.cells.length ? <p className="empty">No sales in these weeks yet.</p> : (
+          <>
+            <div className="heat" style={{ gridTemplateColumns: `3.2em repeat(${hrs.length}, minmax(0, 1fr))` }} role="table" aria-label="Average sales by weekday and hour">
+              <span />
+              {hrs.map((h) => <small key={h} className="heat-h">{hourShort(h)}</small>)}
+              {order.map((wd) => (
+                <Fragment key={wd}>
+                  <small className="heat-d">{WD_SHORT[wd]}</small>
+                  {hrs.map((h) => {
+                    const c = cells.get(`${wd}-${h}`); const v = c ? c.cents / Math.max(1, hm.max) : 0;
+                    return <button type="button" key={h} className={`heat-c ${pick && pick.wd === wd && pick.h === h ? 'picked' : ''}`} style={{ ['--v' as any]: v.toFixed(3) }}
+                      aria-label={`${WD_SHORT[wd]} ${hourLong(h)}: ${money(c?.cents || 0)}${c?.staff ? `, ${c.staff} on the clock` : ''}`}
+                      title={`${WD_SHORT[wd]} ${hourLong(h)}: ${money(c?.cents || 0)}${c?.staff ? `, ${c.staff} on the clock, ${money(c.perPerson)} a person` : ''}`}
+                      onClick={() => setPick(c ? { ...c } : { wd, h, cents: 0, staff: 0, perPerson: null })} />;
+                  })}
+                </Fragment>
+              ))}
+            </div>
+            <p className="row-m hours-key">Darker means more sales. Tap a square for the numbers.</p>
+            {pick && <p className="row-m"><strong>{['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][pick.wd]}, {hourLong(pick.h)} to {hourLong((pick.h + 1) % 24)}:</strong> {money(pick.cents)} on average{pick.staff ? ` · ${pick.staff} on the clock · ${money(pick.perPerson)} a person` : ' · nobody on the clock'}.</p>}
+          </>
+        ))}
+      </section>
+      <section className="card"><h2>Daily sales goal <small>shows as a line on Sales by the hour</small></h2>
+        {!goals ? <p className="row-m">Loading…</p> : (
+          <>
+            <div className="goal-grid">{order.map((wd) => (
+              <label key={wd}><span>{WD_SHORT[wd]}</span>
+                {isOwner ? <input inputMode="decimal" value={draft[wd] ?? ''} placeholder="None" onChange={(e) => setDraft((x) => x.map((v, i) => (i === wd ? e.target.value.replace(/[^0-9.]/g, '') : v)))} />
+                  : <b>{goals[wd]?.cents ? money(goals[wd].cents) : 'None'}</b>}
+              </label>
+            ))}</div>
+            {isOwner ? <div className="w-bar" style={{ marginTop: 10 }}><p className="row-m">Leave a day empty for no goal. The goal is spread over the hours the way a normal day sells.</p><button disabled={busy === 'goals'} onClick={save}>Save goals</button></div>
+              : <p className="row-m">Only the owner can change the goals.</p>}
+          </>
+        )}
+      </section>
+    </>
+  );
+}
+function Sales({ d, section, busy, act, isOwner }: any) {
   const ov = d.ov; const S = ov?.sales;
   if (!ov) return <p className="empty">Sales aren't available right now.</p>;
   if (section === 'best') {
@@ -607,6 +686,7 @@ function Sales({ d, section, busy, act }: any) {
       </div>
     );
   }
+  if (section === 'when') return <WhenYouSell isOwner={isOwner} busy={busy} act={act} />;
   if (section === 'locations') {
     return (
       <section className="card"><h2>Your locations <small>today</small></h2>

@@ -429,6 +429,7 @@ var settingsFields = []field{
 	{"donation_budget_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
 	{"pace_alert", valid.Enum("0", "1")},
 	{"staff_watch_monthly", valid.Enum("0", "1")},
+	{"review_alert_instant", valid.Enum("0", "1")},
 	{"pace_alert_pct", valid.Coerce().Int().Min(1).Max(100)},
 	{"pace_alert_hour", valid.Coerce().Int().Min(0).Max(23)},
 	{"sendhome_per_person_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},

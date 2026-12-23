@@ -3,6 +3,7 @@
 // one combined shopping list, friendly units, ingredient cost, total cost and cost per portion. No tables of its own.
 import { z } from 'zod';
 import { db } from './db.js';
+import { heldMap } from './caterhold.js';
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -110,19 +111,24 @@ export function registerRecipeScale({ staff, h }) {
   });
 
   // Turn the catering shopping list into draft supplier orders: one draft per supplier, made the same way as a draft
-  // made in Purchasing (h.createDraftPo in back.js). Optionally uses what is on hand first (only ingredients that track stock),
+  // made in Purchasing (h.createDraftPo in back.js). Optionally uses what is on hand first (only ingredients that track stock;
+  // what other catering events' holds set aside is not on hand for this one, caterhold.js; holdId is this event's own hold),
   // and what is already on order (sent to the supplier, not received yet).
   staff.post('/recipes/scale/order', mgr, (req, res) => {
-    const b = parse(z.object({ lines: linesSchema, name: nameSchema, subtractOnHand: z.boolean().optional(), subtractOnOrder: z.boolean().optional() }), req.body);
+    const b = parse(z.object({ lines: linesSchema, name: nameSchema, subtractOnHand: z.boolean().optional(), subtractOnOrder: z.boolean().optional(),
+      holdId: z.number().int().optional() }), req.body);
     const { sheet, raw, open } = scale(b);
+    const held = b.subtractOnHand ? heldMap(b.holdId ?? null) : new Map();
     const bySup = new Map(); const noSupplier = []; const covered = []; const counted = new Set();
     for (const s of raw) {
       const g = db.prepare('SELECT i.stock, i.supplier_id, s.name supplier FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id AND s.active = 1 WHERE i.id = ?').get(s.ingredientId);
-      const onHand = b.subtractOnHand && g.stock !== null ? Math.max(0, g.stock) : null;
+      const heldOthers = b.subtractOnHand && g.stock !== null ? (held.get(s.ingredientId)?.qty || 0) : null;
+      const onHand = b.subtractOnHand && g.stock !== null ? Math.max(0, g.stock - heldOthers) : null;
       const onOrder = b.subtractOnOrder ? (open.byIng.get(s.ingredientId) || 0) : null;
       if (onOrder) for (const id of open.pos.get(s.ingredientId)) counted.add(id);
       const need = s.qty - (onHand ?? 0) - (onOrder ?? 0);
-      const base = { ingredientId: s.ingredientId, name: s.name, unit: s.unit, needed: nice(s.qty), onHand: onHand === null ? null : nice(onHand), onOrder: onOrder === null ? null : nice(onOrder) };
+      const base = { ingredientId: s.ingredientId, name: s.name, unit: s.unit, needed: nice(s.qty), onHand: onHand === null ? null : nice(onHand),
+        heldForOthers: heldOthers === null ? null : nice(heldOthers), onOrder: onOrder === null ? null : nice(onOrder) };
       if (need <= 1e-9) { covered.push(base); continue; }
       const qty = orderQty(need, s.unit);
       if (!g.supplier) { noSupplier.push({ ...base, qty, costCents: r2(qty * s.cents) }); continue; }

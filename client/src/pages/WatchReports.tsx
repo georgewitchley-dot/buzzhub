@@ -218,7 +218,7 @@ function ShareChart({ rows, k }: { rows: any[]; k: string }) {
 
 function MonthByMonth({ userId, cur }: { userId: number; cur?: string }) {
   const [n, setN] = useState(12);
-  const [t] = useLive(['orders'], () => api(`/staff/watch-reports/staff/${userId}/trend?months=${n}`), [userId, n]);
+  const [t] = useLive(['orders', 'watchreports'], () => api(`/staff/watch-reports/staff/${userId}/trend?months=${n}`), [userId, n]);
   return (
     <div className="stack" style={{ marginTop: 8 }}>
       <div className="row" style={{ gap: 8, alignItems: 'center' }}>
@@ -244,7 +244,7 @@ function MonthByMonth({ userId, cur }: { userId: number; cur?: string }) {
           </div>
           <div style={scroll}>
             <table className="list" style={{ minWidth: 620 }}>
-              <thead><tr><th>Month</th><th className="num">Sales</th>{METRICS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
+              <thead><tr><th>Month</th><th className="num">Sales</th>{METRICS.map(([k, l]) => <th key={k} className="num">{l}</th>)}<th className="num">Notes</th></tr></thead>
               <tbody>{[...t.trend].reverse().map((r: any) => (
                 <tr key={r.month}>
                   <td style={{ whiteSpace: 'nowrap' }}>{monthName(r.month)}{r.partial && <div className="dim" style={{ fontSize: 12 }}>so far</div>}</td>
@@ -254,11 +254,75 @@ function MonthByMonth({ userId, cur }: { userId: number; cur?: string }) {
                       {r[k].count || r.hasSales ? <><b>{pctText(r[k].pct)}</b><div style={{ fontSize: 12 }} className={r[k].flag ? '' : 'dim'}>{r[k].count} · {money(r[k].cents, cur)} · team {pctText(r[k].teamPct)}</div></> : <span className="dim">-</span>}
                     </td>
                   ))}
+                  <td className="num">{r.notes ? <b title="Private manager notes for this month">{r.notes}</b> : <span className="dim">-</span>}</td>
                 </tr>
               ))}</tbody>
             </table>
           </div>
+          <ManagerNotes userId={userId} months={[...t.trend].reverse().map((r: any) => r.month)} />
         </>
+      )}
+    </div>
+  );
+}
+
+const dayText = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+/* Private notes on this person's months, for managers and owners only: the person never sees them. */
+function ManagerNotes({ userId, months }: { userId: number; months: string[] }) {
+  const toast = useToast();
+  const [d, reload] = useLive(['watchreports'], () => api(`/staff/watch-reports/staff/${userId}/notes`), [userId]);
+  const [month, setMonth] = useState(months[0] || '');
+  const [talkedOn, setTalkedOn] = useState('');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!d) return null;
+  const add = () => {
+    if (!text.trim()) { toast('Write a note first', 'err'); return; }
+    setBusy(true);
+    api(`/staff/watch-reports/staff/${userId}/notes`, { method: 'POST', body: { month, text, talkedOn: talkedOn || null } })
+      .then(() => { toast('Note saved', 'ok'); setText(''); setTalkedOn(''); reload(); })
+      .catch((e) => toast(e.message, 'err')).finally(() => setBusy(false));
+  };
+  const remove = (n: any) => {
+    if (!confirm('Delete this note?')) return;
+    api(`/staff/watch-reports/notes/${n.id}`, { method: 'DELETE' }).then(() => { toast('Note deleted', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  };
+  return (
+    <div className="stack" style={{ marginTop: 8 }}>
+      <h4 style={{ margin: 0 }}>Manager notes</h4>
+      <div className="dim" style={{ fontSize: 13 }}>
+        Private notes for managers and owners, for example a talk you had about comps. {d.name} never sees these.
+      </div>
+      {d.canAdd && (
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <label className="stack" style={{ gap: 2, fontSize: 12.5 }}>Month
+              <select className="input" style={{ width: 'auto' }} value={month} onChange={(e) => setMonth(e.target.value)}>
+                {months.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+              </select>
+            </label>
+            <label className="stack" style={{ gap: 2, fontSize: 12.5 }}>Talked on (optional)
+              <input className="input" type="date" style={{ width: 'auto' }} value={talkedOn} onChange={(e) => setTalkedOn(e.target.value)} />
+            </label>
+          </div>
+          <textarea className="input" rows={2} maxLength={1000} placeholder="What you talked about and what you agreed" value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="row"><span className="dim grow" style={{ fontSize: 12 }}>{text.length}/1000</span><button className="btn sm" disabled={busy} onClick={add}>Save note</button></div>
+        </div>
+      )}
+      {!d.notes.length ? <div className="muted" style={{ fontSize: 13 }}>No notes yet.</div> : (
+        <div className="stack" style={{ gap: 6 }}>
+          {d.notes.map((n: any) => (
+            <div key={n.id} className="panel" style={{ padding: 8 }}>
+              <div className="row" style={{ gap: 8, fontSize: 12.5 }}>
+                <b className="grow">{monthName(n.month)}{n.talkedOn ? ` · talked on ${dayText(n.talkedOn)}` : ''}</b>
+                <span className="dim">{n.by || 'Someone'}</span>
+                {n.canDelete && <button className="btn sm ghost" onClick={() => remove(n)}>Delete</button>}
+              </div>
+              <div style={{ fontSize: 14, whiteSpace: 'pre-wrap', marginTop: 4 }}>{n.text}</div>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
