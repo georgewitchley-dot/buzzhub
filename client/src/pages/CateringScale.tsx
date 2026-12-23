@@ -15,6 +15,7 @@ const plural = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
 
 function Sheet({ d, cur, forPrint }: { d: any; cur: string; forPrint?: boolean }) {
   const c = (x: number | null) => (x === null || x === undefined ? '' : money(Math.round(x), cur));
+  const anyOnOrder = d.shopping.some((s: any) => s.onOrder > 0);
   return (
     <div className="scale-sheet">
       {forPrint && <h1 style={{ margin: '0 0 4px' }}>{d.name || 'Catering prep sheet'}</h1>}
@@ -25,11 +26,12 @@ function Sheet({ d, cur, forPrint }: { d: any; cur: string; forPrint?: boolean }
       <section className="panel" style={{ marginBottom: 14 }}>
         <div className="panel-h"><h3>Shopping list</h3></div>
         {d.shopping.length === 0 ? <div className="panel-b muted">Nothing to buy yet: none of these dishes has a recipe.</div> : (
-          <table className="list"><thead><tr><th>Ingredient</th><th className="num">Amount</th><th>For</th><th className="num">Cost</th></tr></thead>
+          <table className="list"><thead><tr><th>Ingredient</th><th className="num">Amount</th>{anyOnOrder && <th className="num">Already on order</th>}<th>For</th><th className="num">Cost</th></tr></thead>
             <tbody>{d.shopping.map((s: any) => (
               <tr key={s.ingredientId}><td><b>{s.name}</b></td><td className="num"><b>{amt(s)}</b>{s.amountUnit !== s.unit && <div className="dim" style={{ fontSize: 12 }}>{num(s.qty)} {s.unit}</div>}</td>
+                {anyOnOrder && <td className="num">{s.onOrder > 0 ? `${num(s.onOrder)} ${s.unit}` : <span className="dim">-</span>}</td>}
                 <td className="muted">{s.usedIn.join(', ')}</td><td className="num">{c(s.costCents)}</td></tr>
-            ))}<tr><td><b>Food cost</b></td><td /><td /><td className="num"><b>{c(d.costCents)}</b></td></tr></tbody></table>
+            ))}<tr><td><b>Food cost</b></td><td />{anyOnOrder && <td />}<td /><td className="num"><b>{c(d.costCents)}</b></td></tr></tbody></table>
         )}
       </section>
       {d.items.map((it: any, i: number) => (
@@ -59,7 +61,7 @@ function Made({ r, cur }: { r: any; cur: string }) {
   const list = (xs: any[]) => xs.map((x) => `${num(x.qty)} ${x.unit} ${x.name}`).join(', ');
   return (
     <div style={{ display: 'grid', gap: 10 }}>
-      {r.orders.length === 0 ? <div className="claim">No supplier orders were needed{r.covered.length ? ': what you have on hand covers it' : ''}.</div> : (
+      {r.orders.length === 0 ? <div className="claim">No supplier orders were needed{r.covered.length ? `: what you have ${r.subtractOnHand && r.subtractOnOrder ? 'on hand and on order' : r.subtractOnOrder ? 'on order' : 'on hand'} covers it` : ''}.</div> : (
         <table className="list"><thead><tr><th>Order</th><th>Supplier</th><th>Items</th><th className="num">Cost</th><th /></tr></thead>
           <tbody>{r.orders.map((o: any) => (
             <tr key={o.poId}><td className="num">#{o.poId} <span className="chip blue">Draft</span></td><td><b>{o.supplier}</b></td>
@@ -70,7 +72,10 @@ function Made({ r, cur }: { r: any; cur: string }) {
       {r.noSupplier.length > 0 && (
         <div className="claim">No supplier set for {list(r.noSupplier)} (about {money(r.noSupplierCents, cur)}). Buy {r.noSupplier.length === 1 ? 'it' : 'them'} yourself, or pick a supplier for {r.noSupplier.length === 1 ? 'that ingredient' : 'those ingredients'} in Purchasing.</div>
       )}
-      {r.covered.length > 0 && <p className="dim" style={{ margin: 0, fontSize: 13 }}>Already on hand, so not ordered: {r.covered.map((x: any) => x.name).join(', ')}.</p>}
+      {r.covered.length > 0 && <p className="dim" style={{ margin: 0, fontSize: 13 }}>Already {r.subtractOnHand && r.subtractOnOrder ? 'on hand or on order' : r.subtractOnOrder ? 'on order' : 'on hand'}, so not ordered: {r.covered.map((x: any) => x.name).join(', ')}.</p>}
+      {r.subtractOnOrder && (r.countedOrders.length > 0
+        ? <p className="dim" style={{ margin: 0, fontSize: 13 }}>Counted what is still to come in on {r.countedOrders.length === 1 ? 'this sent order' : 'these sent orders'}: {r.countedOrders.map((o: any) => `#${o.poId} from ${o.supplier}`).join(', ')}.</p>
+        : <p className="dim" style={{ margin: 0, fontSize: 13 }}>None of these ingredients is on an order that was sent and not received yet.</p>)}
       {r.orders.length > 0 && <p className="dim" style={{ margin: 0, fontSize: 13 }}>Amounts are rounded up, so you never order less than you need.</p>}
     </div>
   );
@@ -89,6 +94,7 @@ export function CateringScale() {
   const [busy, setBusy] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [useStock, setUseStock] = useState(true);
+  const [useOnOrder, setUseOnOrder] = useState(true);
   const [made, setMade] = useState<any>(null);
   const [ordering, setOrdering] = useState(false);
   useEffect(() => {
@@ -127,7 +133,7 @@ export function CateringScale() {
     if (!lines.length) return;
     setOrdering(true);
     try {
-      const r = await api('/staff/recipes/scale/order', { method: 'POST', body: { lines, name: name.trim() || undefined, subtractOnHand: useStock } });
+      const r = await api('/staff/recipes/scale/order', { method: 'POST', body: { lines, name: name.trim() || undefined, subtractOnHand: useStock, subtractOnOrder: useOnOrder } });
       setMade(r);
       toast(r.orders.length ? `${r.orders.length} draft supplier order${r.orders.length === 1 ? '' : 's'} made. Check and send ${r.orders.length === 1 ? 'it' : 'them'} in Purchasing.` : 'No supplier orders needed.', 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
@@ -186,6 +192,7 @@ export function CateringScale() {
                 <p className="muted" style={{ margin: 0 }}>Make one draft order for each supplier from this shopping list. Nothing is sent until you check it and press Send in Purchasing.</p>
                 <div className="row wrap" style={{ gap: 12, alignItems: 'center' }}>
                   <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={useStock} onChange={(e) => { setUseStock(e.target.checked); setMade(null); }} />Use what's on hand first</label>
+                  <label className="row" style={{ gap: 6 }} title="Orders you sent to a supplier that have not come in yet"><input type="checkbox" checked={useOnOrder} onChange={(e) => { setUseOnOrder(e.target.checked); setMade(null); }} />Count what's already on order</label>
                   <span className="grow" />
                   <button className="btn primary" disabled={ordering} onClick={order}><Icon name="bag" size={16} />{ordering ? 'Making orders…' : 'Make supplier orders'}</button>
                 </div>
