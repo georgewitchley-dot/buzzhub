@@ -2,6 +2,7 @@
 // visits with certificates, licenses and permits, fire and safety gear checks, temperature logs for the period and
 // the team's certificates. "Print / save as PDF" prints just the binder, in black on white.
 // Round 45: pest control (sightings in the period, anything still open, and the pest control company's visits).
+// Round 46: the allergens on the menu (every active dish against the allergens that are used).
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams } from 'react-router-dom';
@@ -46,6 +47,7 @@ function Binder({ d, allTemps, pub = false }: { d: any; allTemps: boolean; pub?:
         <span><b>{s.tempReadings}</b> temperature reading{s.tempReadings === 1 ? '' : 's'}, <b>{s.tempsOut}</b> out of range{s.tempsOutNoAction ? `, ${s.tempsOutNoAction} with no action written down` : ''}</span>
         <span><b>{s.certsExpired}</b> expired staff certificate{s.certsExpired === 1 ? '' : 's'}</span>
         {s.pestOpen !== undefined && <span className={s.pestOpen ? 'binder-out' : ''}><b>{s.pestOpen}</b> pest sighting{s.pestOpen === 1 ? '' : 's'} not dealt with yet</span>}
+        {s.allergensNoInfo !== undefined && <span><b>{s.allergensNoInfo}</b> dish{s.allergensNoInfo === 1 ? '' : 'es'} with no allergen info</span>}
       </div>
 
       <Section title="Required service visits" note="Hood cleaning, grease trap, fire suppression and others">
@@ -108,6 +110,8 @@ function Binder({ d, allTemps, pub = false }: { d: any; allTemps: boolean; pub?:
 
       {d.pest && <PestSection p={d.pest} empty={empty} />}
 
+      {d.allergens && <AllergenSection a={d.allergens} empty={empty} />}
+
       <Section title="Staff certificates" note="Food handler, food protection manager, alcohol server and others">
         {!d.certificates.length ? <None>{empty('No staff certificates on file. Staff can add theirs on the Certificates page.')}</None> : (
           <table className="list"><thead><tr><th>Person</th><th>Certificate</th><th>Number</th><th>Issued</th><th>Expires</th><th>Status</th></tr></thead>
@@ -118,6 +122,31 @@ function Binder({ d, allTemps, pub = false }: { d: any; allTemps: boolean; pub?:
         )}
       </Section>
     </div>
+  );
+}
+
+function AllergenSection({ a, empty }: { a: any; empty: (hint: string) => string }) {
+  const note = a.updatedAt ? `Allergen info last changed ${when(a.updatedAt)}` : 'What each dish on the menu contains';
+  return (
+    <Section title="Allergens on the menu" note={note}>
+      {!a.dishes.length ? <None>{empty('No dishes on the menu yet.')}</None> : (
+        <>
+          <div className="panel-b muted" style={{ fontSize: 13.5 }}>
+            {a.used.length ? `A ✓ means the dish contains that allergen. Only allergens used on the menu are shown.` : 'No allergens are marked on any dish.'}
+            {a.noInfo > 0 && <> <b className="binder-out">{a.noInfo} dish{a.noInfo === 1 ? ' has' : 'es have'} no allergen info</b>{empty(' (mark them under Allergens, diets and Spanish names on the Admin page)')}.</>}
+          </div>
+          <div className="binder-allergens" style={{ overflowX: 'auto' }}>
+            <table className="list"><thead><tr><th>Dish</th>{a.used.map((x: string) => <th key={x} className="num" style={{ textAlign: 'center' }}>{cap(x)}</th>)}</tr></thead>
+              <tbody>{a.dishes.map((m: any, i: number) => (
+                <tr key={i} className={m.noInfo ? 'binder-bad' : ''}>
+                  <td><b>{m.name}</b>{m.category && <div className="dim" style={{ fontSize: 12 }}>{m.category}</div>}{m.noInfo && <div className="binder-out" style={{ fontSize: 11.5 }}>No allergen info</div>}</td>
+                  {a.used.map((x: string) => <td key={x} style={{ textAlign: 'center' }}>{m.allergens.includes(x) ? <b aria-label={`Contains ${x}`}>✓</b> : ''}</td>)}
+                </tr>
+              ))}</tbody></table>
+          </div>
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -159,7 +188,7 @@ function PestSection({ p, empty }: { p: any; empty: (hint: string) => string }) 
 export function InspectorBinder() {
   const [days, setDays] = useState(30);
   const [allTemps, setAllTemps] = useState(true);
-  const [d] = useLive(['equipment', 'office', 'safety', 'checklists', 'certs', 'pest'], () => api(`/staff/inspector-binder?days=${days}`), [days]);
+  const [d] = useLive(['equipment', 'office', 'safety', 'checklists', 'certs', 'pest', 'menu'], () => api(`/staff/inspector-binder?days=${days}`), [days]);
   const [printing, setPrinting] = useState(false);
   useEffect(() => {
     if (!printing) return;

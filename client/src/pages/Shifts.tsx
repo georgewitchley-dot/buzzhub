@@ -10,6 +10,7 @@ import { WhosOn } from './Clock';
 import { HandoffNotes, PunchPhotos } from './Crew';
 import { BreakPlanner } from './Pace';
 import { PulsePanel } from './Line';
+import { ScheduleCheck } from './ScheduleCheck';
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const dayName = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -133,6 +134,7 @@ export default function Shifts() {
           )}
         </div>
       </div>
+      {mgr && <ScheduleCheck />}
       {mgr && <Forecast />}
       {adding && <AddSchedule people={(people || []).filter((p) => p.active)} date={adding} onClose={() => setAdding(null)} />}
       {editing && <EditShift shift={editing} onClose={() => setEditing(null)} />}

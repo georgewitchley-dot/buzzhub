@@ -1162,4 +1162,8 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .binder-print .binder-sec { margin-top: 10px; }
   .binder-print .binder-pest, .inspect-page .binder-pest { font-size: 12px !important; break-inside: avoid; }
   .inspect-page .binder-out { color: #b00020 !important; }
+  .binder-print .binder-allergens, .inspect-page .binder-allergens { overflow: visible !important; }
+  .binder-print .binder-allergens table.list th, .binder-print .binder-allergens table.list td,
+  .inspect-page .binder-allergens table.list th, .inspect-page .binder-allergens table.list td { padding: 2px 4px; font-size: 11px; }
+  .binder-print .binder-allergens th, .inspect-page .binder-allergens th { white-space: nowrap; }
 }
