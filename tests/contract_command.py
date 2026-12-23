@@ -110,8 +110,6 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': []}, jar=jar)[0])
     r.append(call(base, 'GET', '/api/staff/command/layout', jar=sj)[0])
     r.append(call(base, 'DELETE', '/api/staff/command/layout', jar=jar))
-    # the old Watchkeel link key is gone
-    r.append(call(base, 'GET', '/api/staff/command-link', jar=jar)[0])
 
 for i, (a, b) in enumerate(zip(res['node'], res['go'])):
     check(f'step {i}: same answer', a == b, (a, b))

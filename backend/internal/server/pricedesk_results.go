@@ -12,7 +12,7 @@ import (
 //     While fewer than N whole days have passed, the after side covers the days so far and the changes are per-day
 //     rates; complete says when the after side is full.
 //   - Rating trend: one snapshot of the Google rating and review count a day (google_rating_days, from
-//     migrations/0026_google_rating.sql), saved whenever the reviews desk fetches from Google.
+//     migrations/0028_google_rating.sql), saved whenever the reviews desk fetches from Google.
 
 func init() { modules = append(modules, (*App).registerPriceDeskResults) }
 

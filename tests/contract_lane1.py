@@ -2,7 +2,7 @@
 discounts, comps, voids and refunds (/watch-reports/staff/:id, which must add up to the per-person totals), and the
 Google rating trend (/reviews-desk/trend). Google itself is never called: rating snapshots are written straight into
 the database, as the other suites do with orders."""
-import re, datetime, uuid
+import json, re, datetime, uuid
 from contractlib import *
 from tablekit import *
 
@@ -99,7 +99,10 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(C('GET', f'/watch-reports/staff/{uids["Ann"]}', j=J['Ann'])[0])   # staff may not look
     for k in ('Ann', 'Bob', 'Cat'):
         st, dd = C('GET', f'/watch-reports/staff/{uids[k]}')
-        r.append((st, strip(dd)))
+        sd = strip(dd)
+        if isinstance(sd, dict) and isinstance(sd.get('events'), list):   # same-second events can sort either way
+            sd['events'] = sorted(sd['events'], key=lambda e: json.dumps(e, sort_keys=True))
+        r.append((st, sd))
         t = tot.get(f'{k} Lane')
         adds = all(dd['totals'][m]['cents'] == (t[m]['cents'] if t else 0) and dd['totals'][m]['count'] == (t[m]['count'] if t else 0) for m in ('discount', 'comp', 'void', 'refund'))
         sums = all(sum(e['amountCents'] for e in dd['events'] if e['kind'] == m) == dd['totals'][m]['cents'] for m in ('discount', 'comp', 'void', 'refund'))
