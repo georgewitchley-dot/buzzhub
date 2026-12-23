@@ -60,6 +60,7 @@ export function registerOffice({ app, staff, h }) {
     return { id: p.id, name: p.name, kind: p.kind, number: p.number, issuer: p.issuer, expires_on: p.expires_on, cost_cents: p.cost_cents, notes: p.notes,
       days_left: left, status: left === null ? 'none' : left < 0 ? 'expired' : left <= soon ? 'soon' : 'ok' };
   };
+  h.permitView = permitView; // the inspector binder reads this too
   const permitSchema = z.object({ name: z.string().trim().min(1).max(80), kind: z.enum(PERMIT_KINDS).default('license'), number: opt(60), issuer: opt(80),
     expiresOn: z.string().regex(DAY, 'Pick the expiry date').nullable().optional(), costCents: z.number().int().min(0).max(10_000_000).default(0), notes: opt(500) });
   const permitArgs = (b) => [b.name, b.kind, blank(b.number), blank(b.issuer), b.expiresOn || null, b.costCents, blank(b.notes)];

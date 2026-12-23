@@ -48,6 +48,7 @@ import { VipCard } from './Station';
 import { BarInventory, BreakCompliance, Breakage, Chemicals, FryerOil, Incidents, Linens, SideworkPage, Tastings, Valet } from './Sidework';
 import { EventSheets, Kegs, ManagerOnDuty, Minors, StandingOrders, Tanks, WineCellar } from './Backbar';
 import { DeliveryPayouts, SafetyGear } from './Safety';
+import { InspectorBinder } from './InspectorBinder';
 import { RestGaps, RestroomRounds, StaffSurvey, TipCredit } from './TeamCare';
 import { LocalEvents, RecurringBills, StorageMap, VoidsComps } from './Books';
 import { Handbook, Leavers, OpenShifts, Timesheets } from './TeamDesk';
@@ -246,6 +247,7 @@ const NAV = [
   { g: 'upkeep', to: '/tanks', icon: 'flame', label: 'Gas tanks' },
   { g: 'upkeep', to: '/rounds', icon: 'check', label: 'Restroom rounds' },
   { g: 'upkeep', to: '/safety-gear', icon: 'shield', label: 'Fire and safety gear' },
+  { g: 'upkeep', to: '/inspector-binder', icon: 'print', label: 'Inspector binder', min: 'manager' },
   { g: 'upkeep', to: '/chemicals', icon: 'shield', label: 'Chemical safety' },
   { g: 'upkeep', to: '/incidents', icon: 'shield', label: 'Incident reports' },
   { g: 'upkeep', to: '/office', icon: 'box', label: 'Back office' },
@@ -651,6 +653,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="event-sheets" element={<EventSheets />} />
                   <Route path="manager-on-duty" element={<ManagerOnDuty />} />
                   <Route path="safety-gear" element={<SafetyGear />} />
+                  {can('manager') && <Route path="inspector-binder" element={<InspectorBinder />} />}
                   <Route path="rounds" element={<RestroomRounds />} />
                   {can('manager') && <Route path="rest-gaps" element={<RestGaps />} />}
                   {can('manager') && <Route path="timesheets" element={<Timesheets />} />}

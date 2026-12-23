@@ -126,6 +126,55 @@ function Lost() {
   );
 }
 
+/* ===== key check-in (every 3 months) ===== */
+const STATE_CHIP = { confirmed: ['teal', 'Confirmed'], waiting: ['blue', 'Waiting for an answer'], late: ['amber', 'No answer after a week'], gone: ['rose', 'Says they don’t have it'], not_asked: ['', 'Not asked yet'] };
+const gearLabel = (g) => (g.kind === 'alarm_code' ? `The code for ${g.name}` : g.name);
+function MyKeyCheck() {
+  const toast = useToast();
+  const [list] = useLive(['office'], () => api('/staff/office/gear/checkin/mine'));
+  if (!list?.length) return null;
+  const answer = (g, have) => run(toast, api(`/staff/office/gear/loans/${g.loanId}/answer`, { method: 'POST', body: { have } }), have ? 'Thanks. Noted that you still have it.' : 'Thanks. A manager will follow up.');
+  return (
+    <section className="panel" style={{ borderColor: 'var(--amber, #f59e0b)' }}><div className="panel-h"><h3 className="grow">Key check-in</h3></div>
+      <div className="panel-b stack" style={{ gap: 8 }}><span className="muted" style={{ fontSize: 14 }}>Do you still have:</span>
+        {list.map((g) => <div key={g.loanId} className="row wrap" style={{ fontSize: 14 }}><b className="grow">{gearLabel(g)}{g.tag && <span className="dim" style={{ fontWeight: 500 }}> · {g.tag}</span>}</b>
+          <button className="btn sm primary" onClick={() => answer(g, true)}>Yes</button><button className="btn sm ghost" onClick={() => answer(g, false)}>Not anymore</button></div>)}
+      </div></section>
+  );
+}
+function KeyCheckManager() {
+  const toast = useToast();
+  const [d] = useLive(['office', 'settings'], () => api('/staff/office/gear/checkin'));
+  const [all, setAll] = useState(false);
+  if (!d || !d.items.length) return null;
+  const attention = d.items.filter((x) => x.state === 'gone' || x.state === 'late');
+  const shown = all ? d.items : attention;
+  const askNow = () => confirm('Ask everyone now to confirm the keys, fobs and codes they hold?') && run(toast, api('/staff/office/gear/checkin', { method: 'POST' }).then((r) => toast(`Asked about ${r.asked} item${r.asked === 1 ? '' : 's'}. People see it after their PIN.`, 'ok')));
+  return (
+    <section className="panel"><div className="panel-h"><h3 className="grow">Key check-in</h3>
+      {d.counts.gone > 0 && <span className="chip rose">{d.counts.gone} not anymore</span>}{d.counts.late > 0 && <span className="chip amber">{d.counts.late} no answer</span>}{d.counts.waiting > 0 && <span className="chip blue">{d.counts.waiting} waiting</span>}</div>
+      <div className="panel-b stack" style={{ gap: 8 }}>
+        <div className="row wrap"><span className="muted grow" style={{ fontSize: 13.5 }}>
+          {d.on ? `Every 3 months, everyone who holds something confirms they still have it after their PIN.` : 'The 3-month check-in is turned off (Settings, Back office).'}
+          {d.lastRound ? ` Last asked ${day(d.lastRound.openedAt)}${d.lastRound.by ? ` by ${d.lastRound.by}` : ''}.` : ' Nobody has been asked yet.'}
+          {d.nextRound ? ` Next: ${nice(d.nextRound)}.` : ''} Managers hear about anyone who hasn’t answered after {d.lateDays} days.</span>
+          <button className="btn sm" onClick={askNow}>Ask everyone now</button></div>
+        {shown.length === 0 ? <span className="dim" style={{ fontSize: 13.5 }}>Nothing needs you right now.</span> : (
+          <table className="list"><thead><tr><th>Person</th><th>Item</th><th>Last confirmed</th><th>Status</th><th /></tr></thead><tbody>{shown.map((x) => (
+            <tr key={x.loanId}><td><b>{x.userName}</b>{!x.userActive && <div className="dim" style={{ fontSize: 12 }}>No longer works here</div>}</td><td>{gearLabel(x)}{x.tag && <span className="dim"> · {x.tag}</span>}</td>
+              <td className="muted">{x.confirmedAt ? day(x.confirmedAt) : 'Never'}</td>
+              <td><span className={`chip ${STATE_CHIP[x.state][0]}`}>{STATE_CHIP[x.state][1]}</span>{x.daysWaiting > 0 && <div className="dim" style={{ fontSize: 12 }}>Asked {x.daysWaiting} day{x.daysWaiting === 1 ? '' : 's'} ago</div>}</td>
+              <td className="num">{x.state === 'gone' && <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                <button className="btn sm" onClick={() => run(toast, api(`/staff/office/gear/${x.gearId}/back`, { method: 'POST' }), 'Checked in')}>{x.kind === 'alarm_code' ? 'Code deleted' : 'Got it back'}</button>
+                <button className="btn sm ghost" onClick={() => run(toast, api(`/staff/office/gear/loans/${x.loanId}/clear`, { method: 'POST' }), 'Marked as still with them')}>They still have it</button></div>}</td></tr>
+          ))}</tbody></table>
+        )}
+        <button className="btn sm ghost" style={{ justifySelf: 'start' }} onClick={() => setAll(!all)}>{all ? 'Show only what needs you' : `Show everyone (${d.items.length})`}</button>
+        {attention.some((x) => x.state === 'gone') && <span className="dim" style={{ fontSize: 12.5 }}>For a lost key, think about changing the lock. For a code, delete it at the panel.</span>}
+      </div></section>
+  );
+}
+
 /* ===== keys and gear ===== */
 function Gear() {
   const { can } = useCC(); const toast = useToast();
@@ -139,6 +188,8 @@ function Gear() {
   return (
     <div className="stack">
       <div className="row wrap"><span className="muted grow" style={{ fontSize: 14 }}>{list.length ? `${out} of ${list.length} signed out right now.` : 'Track keys, tablets, radios, uniforms and tools so you always know who has what.'}</span>{can('manager') && <button className="btn primary" onClick={() => setAdd({ name: '', kind: 'key', tag: '' })}><Icon name="plus" size={16} />Add an item</button>}</div>
+      <MyKeyCheck />
+      {can('manager') && <KeyCheckManager />}
       {collect?.length > 0 && <section className="panel" style={{ borderColor: 'var(--rose, #e11d48)' }}><div className="panel-h"><h3 className="grow">Collect from people who left</h3><span className="chip rose">{collect.length}</span></div>
         <div className="panel-b stack" style={{ gap: 6 }}>{collect.map((c) => <div key={c.gearId} className="row wrap" style={{ fontSize: 14 }}><b className="grow">{c.userName}</b><span>{c.name}{c.tag && <span className="dim"> · {c.tag}</span>}</span><span className="chip">{GEAR_LABEL[c.kind] || cap(c.kind)}</span>
           {c.kind === 'alarm_code' ? <button className="btn sm" onClick={() => confirm(`Did you delete ${c.userName}'s code at ${c.name}?`) && run(toast, api(`/staff/office/gear/${c.gearId}/back`, { method: 'POST' }), 'Marked as deleted')}>Code deleted</button>
@@ -386,6 +437,7 @@ export function OfficePanel({ f, setF }: { f?: any; setF?: any; }) {
         <label className="field grow"><span>Warn owners this many days before a license or permit expires</span><input className="input" type="number" min={1} max={180} value={f.permit_alert_days} onChange={set('permit_alert_days')} /></label>
         <label className="field grow"><span>Hold lost-and-found items for (days)</span><input className="input" type="number" min={1} max={365} value={f.lost_keep_days} onChange={set('lost_keep_days')} /></label>
       </div>
+      <label className="field"><span>Key check-in every 3 months</span><select className="input" value={f.gear_checkin ?? '1'} onChange={set('gear_checkin')}><option value="1">On: ask everyone to confirm the keys, fobs and codes they hold</option><option value="0">Off</option></select></label>
     </div></section>
   );
 }
