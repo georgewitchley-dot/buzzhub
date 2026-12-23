@@ -32,4 +32,4 @@ How to port Node code to Go: `backend/PORTING.md`.
 - Never commit secrets. Do not read hosting variables with a tool that shows their values.
 - Never force-push or rewrite history. Stop only the processes you started.
 - Work on a branch and open each pull request as a draft.
-- **Merging:** the owner merges pull requests in this repository. Leave them as drafts with the checks passing.
+- **Merging:** when the checks pass and the pull request is mergeable, mark it ready, squash-merge it and confirm the deploy finished.
