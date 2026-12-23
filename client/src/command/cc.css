@@ -273,3 +273,13 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
 .chart.hours > div .col { position: relative; display: flex; align-items: flex-end; height: 100%; }
 .chart.hours .col .bar { width: 100%; }
 .chart.hours .usual { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed var(--slate); pointer-events: none; }
+/* Sales by the hour: tappable hours, people on the clock, one hour's checks */
+.chart.hours > button { all: unset; display: flex; flex-direction: column; align-items: stretch; gap: 4px; height: 100%; cursor: pointer; min-width: 0; }
+.chart.hours > button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; border-radius: 4px; }
+.chart.hours > button .col { position: relative; display: flex; align-items: flex-end; flex: 1; }
+.chart.hours > button small { text-align: center; }
+.chart.hours > button:hover .bar { background: var(--slate); } .chart.hours > button.today:hover .bar { background: #2bc7b4; }
+.chart.hours > button.picked .bar { outline: 1px solid var(--ink); }
+.chart.hours .staff-n { color: var(--slate); font-variant-numeric: tabular-nums; min-height: 1em; }
+.hours-key { margin-top: 4px; font-size: 12px; }
+.hour-detail { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule-2); }

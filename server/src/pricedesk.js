@@ -6,7 +6,9 @@
 // Replies are posted on Google by the owner: BuzzHub has no Google Business account access, so it only drafts and tracks.
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, currentSlug } from './db.js';
+import { db, getSettings, audit, registerSchema, currentSlug, forEachLocation } from './db.js';
+import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const cols = db.prepare('PRAGMA table_info(price_changes)').all().map((c) => c.name);
@@ -14,12 +16,15 @@ registerSchema((db) => {
     if (!cols.includes('batch')) db.exec('ALTER TABLE price_changes ADD COLUMN batch TEXT');
     if (!cols.includes('user_id')) db.exec('ALTER TABLE price_changes ADD COLUMN user_id INTEGER');
     if (!cols.includes('undone_at')) db.exec('ALTER TABLE price_changes ADD COLUMN undone_at TEXT');
+    if (!cols.includes('put_back_of')) db.exec('ALTER TABLE price_changes ADD COLUMN put_back_of INTEGER');
     db.exec('CREATE INDEX IF NOT EXISTS idx_price_changes_batch ON price_changes(batch)');
   }
   db.exec(`
   CREATE TABLE IF NOT EXISTS pricedesk_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS google_review_replies (review_key TEXT PRIMARY KEY, reply TEXT NOT NULL DEFAULT '', user_id INTEGER, at TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS google_rating_days (day TEXT PRIMARY KEY, rating REAL NOT NULL, count INTEGER NOT NULL DEFAULT 0);`);
+  CREATE TABLE IF NOT EXISTS google_rating_days (day TEXT PRIMARY KEY, rating REAL NOT NULL, count INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS google_reviews_seen (review_key TEXT PRIMARY KEY, author TEXT NOT NULL DEFAULT '', rating INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL DEFAULT '',
+    posted_at TEXT NOT NULL, first_seen TEXT NOT NULL, reminded_at TEXT);`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -96,8 +101,20 @@ const qDays = (v, def, lo, hi) => { const n = Number(v); if (!Number.isFinite(n)
 /** The change between two per-day rates, in % to one decimal, or null when there was nothing before to compare to. */
 export const rateChangePct = (before, beforeDays, after, afterDays) => (before > 0 && afterDays > 0 ? Math.round((after * beforeDays * 1000) / (afterDays * before) - 1000) / 10 : null);
 
+// A change whose old price was put back (POST /price-desk/put-back/:id) stays in the list with putBackAt; the put-back
+// itself (a price change with put_back_of set) is not listed. A change can be put back while the dish is still at the
+// new price and nothing changed its price after it.
+export const PUT_BACK_MIN_DAYS = 7;
+/** Why a change can't be put back now (null when it can): the dish is gone, or its price moved on since. */
+function putBackBlock(r) {
+  const m = db.prepare('SELECT price_cents FROM menu_items WHERE id = ?').get(r.item_id);
+  if (!m) return { nowCents: null, note: 'This dish is no longer on the menu' };
+  const later = db.prepare('SELECT 1 x FROM price_changes WHERE item_id = ? AND (at > ? OR (at = ? AND id > ?)) LIMIT 1').get(r.item_id, r.at, r.at, r.id);
+  return { nowCents: m.price_cents, note: m.price_cents !== r.new_cents || later ? 'The price has changed since' : null };
+}
+
 export function priceResults(days, nowMs = Date.now()) {
-  const rows = db.prepare('SELECT id, item_id, name, old_cents, new_cents, at, batch FROM price_changes WHERE at >= ? AND undone_at IS NULL AND old_cents <> new_cents ORDER BY at DESC, id DESC LIMIT 200')
+  const rows = db.prepare('SELECT id, item_id, name, old_cents, new_cents, at, batch FROM price_changes WHERE at >= ? AND undone_at IS NULL AND put_back_of IS NULL AND old_cents <> new_cents ORDER BY at DESC, id DESC LIMIT 200')
     .all(sqlAt(nowMs - RESULT_LOOKBACK_DAYS * DAY_MS));
   const sold = db.prepare("SELECT COALESCE(SUM(oi.qty),0) units, COALESCE(SUM(oi.qty * oi.price_cents),0) sales FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.item_id = ? AND o.status <> 'void' AND o.paid_at >= ? AND o.paid_at < ?");
   const out = [];
@@ -107,11 +124,17 @@ export function priceResults(days, nowMs = Date.now()) {
     const daysAfter = Math.max(0, Math.min(days, Math.floor((nowMs - t) / DAY_MS)));
     const b = sold.get(r.item_id, sqlAt(t - days * DAY_MS), sqlAt(t));
     const a = daysAfter > 0 ? sold.get(r.item_id, sqlAt(t), sqlAt(t + daysAfter * DAY_MS)) : { units: 0, sales: 0 };
+    const unitsPct = rateChangePct(Number(b.units), days, Number(a.units), daysAfter); const salesPct = rateChangePct(Number(b.sales), days, Number(a.sales), daysAfter);
+    const back = db.prepare('SELECT at FROM price_changes WHERE put_back_of = ? ORDER BY id DESC LIMIT 1').get(r.id);
+    const blk = putBackBlock(r);
     out.push({ id: r.id, itemId: r.item_id, name: r.name, at: r.at, batch: r.batch || null, oldCents: r.old_cents, newCents: r.new_cents,
       pricePct: r.old_cents > 0 ? Math.round(((r.new_cents - r.old_cents) * 1000) / r.old_cents) / 10 : null,
       daysAfter, complete: daysAfter >= days,
       before: { units: Number(b.units), salesCents: Number(b.sales) }, after: { units: Number(a.units), salesCents: Number(a.sales) },
-      unitsPct: rateChangePct(Number(b.units), days, Number(a.units), daysAfter), salesPct: rateChangePct(Number(b.sales), days, Number(a.sales), daysAfter) });
+      unitsPct, salesPct,
+      // fewer sold or less taken per day, with at least a week after the change to go on (every window is 7 days or more)
+      worse: daysAfter >= PUT_BACK_MIN_DAYS && ((unitsPct !== null && unitsPct < 0) || (salesPct !== null && salesPct < 0)),
+      nowCents: blk.nowCents, putBackAt: back ? back.at : null, canPutBack: !back && !blk.note, putBackNote: back ? null : blk.note });
   }
   return out;
 }
@@ -163,6 +186,44 @@ export function ratingChange(days) {
   let base = days[0];
   for (const d of days) if (d.day <= cut) base = d;
   return { latest: last, change30: { since: base.day, rating: Math.round((last.rating - base.rating) * 100) / 100, count: last.count - base.count } };
+}
+
+/* ----- low reviews waiting for a reply ----- */
+// Each review fetched from Google is kept (google_reviews_seen) so reviews of 3 stars or fewer with no reply marked can
+// be counted and, once, reminded about after they have waited REMIND_AFTER_DAYS. Reviews posted more than
+// REMIND_MAX_DAYS ago are counted but never reminded about (Google's list can hold old reviews).
+export const REMIND_AFTER_DAYS = 2;
+export const REMIND_MAX_DAYS = 30;
+export const LOW_STARS = 3;
+/** Google's publishTime ("2026-12-01T18:04:05.123456Z") as a UTC database time, or null. */
+export const postedAtOf = (t) => { const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(String(t || '')); return m ? `${m[1]} ${m[2]}` : null; };
+function saveSeenReviews(list) {
+  const now = nowSql();
+  const put = db.prepare(`INSERT INTO google_reviews_seen (review_key, author, rating, text, posted_at, first_seen) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(review_key) DO UPDATE SET author = excluded.author, rating = excluded.rating, text = excluded.text`);
+  for (const rv of list) put.run(rv.key, rv.author, rv.rating, rv.text, postedAtOf(rv.time) || now, now);
+}
+const WAITING = `FROM google_reviews_seen s WHERE s.rating BETWEEN 1 AND ${LOW_STARS} AND NOT EXISTS (SELECT 1 FROM google_review_replies r WHERE r.review_key = s.review_key)`;
+const daysSince = (at, nowMs) => Math.max(0, Math.floor((nowMs - Date.parse(`${String(at).replace(' ', 'T').slice(0, 19)}Z`)) / DAY_MS));
+export function waitingReviews(nowMs = Date.now()) {
+  const count = db.prepare(`SELECT COUNT(*) n ${WAITING}`).get().n;
+  const reviews = db.prepare(`SELECT s.* ${WAITING} ORDER BY s.posted_at DESC, s.review_key LIMIT 50`).all().map((r) => ({
+    key: r.review_key, author: r.author || 'A Google user', rating: r.rating, text: r.text, postedAt: r.posted_at, days: daysSince(r.posted_at, nowMs), remindedAt: r.reminded_at || null }));
+  return { count, afterDays: REMIND_AFTER_DAYS, stars: LOW_STARS, reviews };
+}
+/** Reminds managers and owners once about each low review that has waited long enough. Returns how many. */
+export function reviewReminderSweep(nowMs = Date.now()) {
+  const due = db.prepare(`SELECT s.* ${WAITING} AND s.reminded_at IS NULL AND s.posted_at <= ? AND s.posted_at >= ? ORDER BY s.posted_at, s.review_key`)
+    .all(sqlAt(nowMs - REMIND_AFTER_DAYS * DAY_MS), sqlAt(nowMs - REMIND_MAX_DAYS * DAY_MS));
+  if (!due.length) return 0;
+  const at = nowSql();
+  for (const r of due) db.prepare('UPDATE google_reviews_seen SET reminded_at = ? WHERE review_key = ?').run(at, r.review_key);
+  const biz = getSettings().business_name; const one = due[0];
+  const msg = due.length === 1
+    ? { title: `${biz}: a review is waiting for a reply`, body: `${one.author || 'A Google user'} gave ${one.rating} ${one.rating === 1 ? 'star' : 'stars'} ${daysSince(one.posted_at, nowMs)} days ago and nobody has replied yet.` }
+    : { title: `${biz}: reviews waiting for a reply`, body: `${due.length} reviews of ${LOW_STARS} stars or fewer have waited over ${REMIND_AFTER_DAYS} days for a reply.` };
+  pushToUsers(['manager', 'owner'], { ...msg, tag: 'review-reminder', url: '/price-desk' }).catch(() => {});
+  return due.length;
 }
 
 export function registerPriceDesk({ staff, h }) {
@@ -229,6 +290,26 @@ export function registerPriceDesk({ staff, h }) {
     const days = qDays(req.query.days, 14, 7, 30);
     res.json({ days, lookbackDays: RESULT_LOOKBACK_DAYS, changes: priceResults(days) });
   });
+  // Put the old price back for one dish of a change (also one dish out of a planned batch, leaving the others as they are).
+  staff.post('/price-desk/put-back/:id', owner, (req, res) => {
+    const id = h.idParam(req);
+    if (h.priceSweep) h.priceSweep();
+    const r = db.prepare('SELECT * FROM price_changes WHERE id = ?').get(id);
+    if (!r) throw err('Not found', 404);
+    if (r.undone_at) throw err('That change was already undone', 409);
+    if (r.put_back_of || db.prepare('SELECT 1 x FROM price_changes WHERE put_back_of = ?').get(r.id)) throw err('The old price was already put back', 409);
+    if (r.old_cents === r.new_cents) throw err('That change did not move the price', 409);
+    const blk = putBackBlock(r);
+    if (blk.note) throw err(`${blk.note}, so the old price was not put back`, 409);
+    const at = nowSql();
+    db.transaction(() => {
+      db.prepare('UPDATE menu_items SET price_cents = ? WHERE id = ?').run(r.old_cents, r.item_id);
+      db.prepare('INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, user_id, put_back_of) VALUES (?,?,?,?,?,?,?)').run(r.item_id, r.name, r.new_cents, r.old_cents, at, req.user.id, r.id);
+      db.prepare('INSERT INTO price_seen (item_id, cents) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET cents = excluded.cents').run(r.item_id, r.old_cents);
+    })();
+    audit(req.user, 'menu.price_put_back', `${r.name}: $${(r.new_cents / 100).toFixed(2)} back to $${(r.old_cents / 100).toFixed(2)}`, clientIp(req)); notifyStaff('menu');
+    res.json({ ok: true, itemId: r.item_id, name: r.name, priceCents: r.old_cents });
+  });
 
   /* ----- Google reviews desk ----- */
   const setup = () => ({ placeIdSet: Boolean(getSettings().google_place_id), keySet: Boolean(secret('google_places_key')) });
@@ -251,6 +332,8 @@ export function registerPriceDesk({ staff, h }) {
         return res.json({ configured: true, error: denied ? 'Google turned down the place ID or key. Check both in Settings.' : 'Could not reach Google right now. Try again in a few minutes.' });
       }
       saveRatingDay(hit.data);
+      saveSeenReviews((Array.isArray(hit.data?.reviews) ? hit.data.reviews : []).map((rv) => ({ key: reviewKeyOf(rv), author: rv.authorAttribution?.displayName || '',
+        rating: Math.round(Number(rv.rating) || 0), text: rv.text?.text || rv.originalText?.text || '', time: rv.publishTime || null })));
     }
     const d = hit.data || {};
     const replies = Object.fromEntries(db.prepare('SELECT * FROM google_review_replies').all().map((r) => [r.review_key, r]));
@@ -278,6 +361,14 @@ export function registerPriceDesk({ staff, h }) {
     else db.prepare('DELETE FROM google_review_replies WHERE review_key = ?').run(b.reviewKey);
     notifyStaff('reviews'); res.json({ ok: true, replied: b.replied });
   });
+  // Reviews of 3 stars or fewer with no reply marked yet, from every review fetched so far.
+  staff.get('/reviews-desk/waiting', mgr, (req, res) => res.json(waitingReviews()));
+  staff.post('/reviews-desk/waiting/check', mgr, (req, res) => {
+    const sent = reviewReminderSweep();
+    if (sent) notifyStaff('reviews');
+    res.json({ sent, ...waitingReviews() });
+  });
+  every('review reminders', 60 * 60_000, () => forEachLocation(() => { if (reviewReminderSweep()) notifyStaff('reviews'); }).catch(() => {}));
   staff.get('/reviews-desk/replied', mgr, (req, res) => {
     res.json(db.prepare('SELECT * FROM google_review_replies ORDER BY at DESC, review_key LIMIT 200').all().map((r) => ({ reviewKey: r.review_key, reply: r.reply, at: r.at, by: nameOf(r.user_id) })));
   });

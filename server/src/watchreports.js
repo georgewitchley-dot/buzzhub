@@ -14,7 +14,14 @@
 //  - Voids: void_log rows with kind 'void' (whole orders voided, with the amount and who voided it). The app voids whole
 //    orders only; there is no separate record of single items taken off, so voids are counted per order.
 //  - Refunds: the refunds table (amount and who refunded it), credited to refunds.user_id.
-import { db } from './db.js';
+import { db, getSettings, registerSchema, currentTz, forEachLocation } from './db.js';
+import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
+
+// The monthly summary sent to owners on the 1st (staff_watch_months remembers which months were sent).
+registerSchema((db) => {
+  db.exec('CREATE TABLE IF NOT EXISTS staff_watch_months (month TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT \'\', at TEXT NOT NULL)');
+});
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const qInt = (v, def, lo, hi) => { const n = Number(v); if (!Number.isFinite(n) || n === 0) return def; return Math.min(hi, Math.max(lo, Math.floor(n))); };
@@ -25,6 +32,95 @@ export const WATCH_METRICS = ['discount', 'comp', 'void', 'refund'];
 export const WATCH_MIN_EVENTS = 3;
 export const WATCH_RETURN_WINDOWS = [30, 60, 90];
 
+/** Discounts, comps, voids and refunds per person between two local days (inclusive), with the team totals. */
+export function staffWatch(from, to) {
+  const people = new Map();
+  const person = (uid) => {
+    let p = people.get(uid);
+    if (!p) { p = { uid, sales: 0, checks: 0 }; for (const k of WATCH_METRICS) p[k] = { cents: 0, count: 0 }; people.set(uid, p); }
+    return p;
+  };
+  for (const r of db.prepare("SELECT created_by uid, COUNT(*) checks, COALESCE(SUM(subtotal_cents),0) sales FROM orders WHERE status <> 'void' AND created_by IS NOT NULL AND localdate(created_at) BETWEEN ? AND ? GROUP BY created_by").all(from, to)) {
+    const p = person(r.uid); p.sales = r.sales; p.checks = r.checks;
+  }
+  const discRows = db.prepare(`SELECT o.created_by uid, o.discount_cents d, (SELECT COALESCE(SUM(v.amount_cents),0) FROM void_log v WHERE v.order_id = o.id AND v.kind = 'comp') c
+    FROM orders o WHERE o.status <> 'void' AND o.created_by IS NOT NULL AND o.discount_cents > 0 AND localdate(o.created_at) BETWEEN ? AND ?`).all(from, to);
+  for (const r of discRows) { const d = r.d - r.c; if (d <= 0) continue; const p = person(r.uid); p.discount.cents += d; p.discount.count += 1; }
+  for (const r of db.prepare("SELECT user_id uid, kind, COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM void_log WHERE user_id IS NOT NULL AND kind IN ('void','comp') AND localdate(at) BETWEEN ? AND ? GROUP BY user_id, kind").all(from, to)) {
+    const p = person(r.uid); p[r.kind].cents += r.cents; p[r.kind].count += r.n;
+  }
+  for (const r of db.prepare('SELECT user_id uid, COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM refunds WHERE user_id IS NOT NULL AND localdate(at) BETWEEN ? AND ? GROUP BY user_id').all(from, to)) {
+    const p = person(r.uid); p.refund.cents += r.cents; p.refund.count += r.n;
+  }
+  const all = [...people.values()];
+  const team = { salesCents: all.reduce((a, p) => a + p.sales, 0), checks: all.reduce((a, p) => a + p.checks, 0) };
+  for (const k of WATCH_METRICS) {
+    const cents = all.reduce((a, p) => a + p[k].cents, 0);
+    team[k] = { cents, count: all.reduce((a, p) => a + p[k].count, 0), pct: pct(cents, team.salesCents) };
+  }
+  const names = new Map(all.length ? db.prepare(`SELECT id, name, role FROM users WHERE id IN (${all.map(() => '?').join(',')})`).all(...all.map((p) => p.uid)).map((u) => [u.id, u]) : []);
+  const list = all.map((p) => {
+    const u = names.get(p.uid);
+    const out = { userId: p.uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, salesCents: p.sales, checks: p.checks, flags: 0 };
+    for (const k of WATCH_METRICS) {
+      const m = p[k]; const t = team[k];
+      // At least twice the team's share of sales, and enough times that it is not a one-off.
+      const flag = m.count >= WATCH_MIN_EVENTS && p.sales > 0 && team.salesCents > 0 && t.cents > 0 && m.cents / p.sales >= 2 * (t.cents / team.salesCents);
+      out[k] = { cents: m.cents, count: m.count, pct: pct(m.cents, p.sales), flag };
+      if (flag) out.flags += 1;
+    }
+    return out;
+  }).sort((a, b) => b.flags - a.flags || b.salesCents - a.salesCents || strCmp(a.name, b.name) || a.userId - b.userId);
+  return { team, people: list };
+}
+
+/* ---------- the monthly summary ---------- */
+export const MONTHLY_HOUR = 9; // sent on the 1st from 9am, the owner's local time
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const METRIC_WORDS = { discount: 'discounts', comp: 'comps', void: 'voids', refund: 'refunds' };
+const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+/** Last month's staff watch in one line: how many people stood out, and the top one with why. */
+export function monthlySummary() {
+  const t = db.prepare('SELECT localtoday() d').get().d;
+  const idx = Number(t.slice(0, 4)) * 12 + Number(t.slice(5, 7)) - 2; // last month
+  const y = Math.floor(idx / 12); const m = (idx % 12) + 1;
+  const month = `${y}-${String(m).padStart(2, '0')}`;
+  const from = `${month}-01`; const to = addDays(`${t.slice(0, 7)}-01`, -1);
+  const label = `${MONTHS[m - 1]} ${y}`;
+  const { team, people } = staffWatch(from, to);
+  const flagged = people.filter((p) => p.flags > 0);
+  const top = flagged[0] || null;
+  const why = top ? WATCH_METRICS.filter((k) => top[k].flag).map((k) => {
+    const times = Math.round(((top[k].cents / top.salesCents) / (team[k].cents / team.salesCents)) * 10) / 10;
+    return `${METRIC_WORDS[k]} ${times}× the team rate`;
+  }) : [];
+  const n = flagged.length;
+  const text = n ? `${n} ${n === 1 ? 'person' : 'people'} stood out in ${label}. ${top.name}: ${why.join(', ')}.` : `Nobody stood out in ${label}.`;
+  const sent = db.prepare('SELECT at FROM staff_watch_months WHERE month = ?').get(month);
+  return { enabled: getSettings().staff_watch_monthly !== '0', month, label, from, to, flagged: n, top: top ? { userId: top.userId, name: top.name, why } : null,
+    text, sent: Boolean(sent), sentAt: sent ? sent.at : null };
+}
+/** Sends last month's summary to the owners, once a month. True when it sent one. */
+function sendMonthly() {
+  const v = monthlySummary();
+  const r = db.prepare('INSERT OR IGNORE INTO staff_watch_months (month, text, at) VALUES (?, ?, ?)').run(v.month, v.text, nowSql());
+  if (!r.changes) return false;
+  pushToUsers(['owner'], { title: `${getSettings().business_name}: staff watch for ${v.label}`, body: v.text, tag: 'staff-watch-month', url: '/watch-reports' }).catch(() => {});
+  return true;
+}
+const localDayHour = () => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { day: Number(p.day), hour: Number(p.hour) };
+};
+/** On the 1st of the month from 9am (local time), unless it is switched off. */
+export function monthlySweep() {
+  if (getSettings().staff_watch_monthly === '0') return false;
+  const { day, hour } = localDayHour();
+  if (day !== 1 || hour < MONTHLY_HOUR) return false;
+  return sendMonthly();
+}
+
 export function registerWatchReports({ staff, h }) {
   const mgr = h.requireAuth('manager');
   const today = () => db.prepare('SELECT localtoday() d').get().d;
@@ -32,44 +128,8 @@ export function registerWatchReports({ staff, h }) {
   staff.get('/watch-reports/staff', mgr, (req, res) => {
     const days = qInt(req.query.days, 30, 7, 90);
     const to = today(); const from = addDays(to, -(days - 1));
-    const people = new Map();
-    const person = (uid) => {
-      let p = people.get(uid);
-      if (!p) { p = { uid, sales: 0, checks: 0 }; for (const k of WATCH_METRICS) p[k] = { cents: 0, count: 0 }; people.set(uid, p); }
-      return p;
-    };
-    for (const r of db.prepare("SELECT created_by uid, COUNT(*) checks, COALESCE(SUM(subtotal_cents),0) sales FROM orders WHERE status <> 'void' AND created_by IS NOT NULL AND localdate(created_at) BETWEEN ? AND ? GROUP BY created_by").all(from, to)) {
-      const p = person(r.uid); p.sales = r.sales; p.checks = r.checks;
-    }
-    const discRows = db.prepare(`SELECT o.created_by uid, o.discount_cents d, (SELECT COALESCE(SUM(v.amount_cents),0) FROM void_log v WHERE v.order_id = o.id AND v.kind = 'comp') c
-      FROM orders o WHERE o.status <> 'void' AND o.created_by IS NOT NULL AND o.discount_cents > 0 AND localdate(o.created_at) BETWEEN ? AND ?`).all(from, to);
-    for (const r of discRows) { const d = r.d - r.c; if (d <= 0) continue; const p = person(r.uid); p.discount.cents += d; p.discount.count += 1; }
-    for (const r of db.prepare("SELECT user_id uid, kind, COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM void_log WHERE user_id IS NOT NULL AND kind IN ('void','comp') AND localdate(at) BETWEEN ? AND ? GROUP BY user_id, kind").all(from, to)) {
-      const p = person(r.uid); p[r.kind].cents += r.cents; p[r.kind].count += r.n;
-    }
-    for (const r of db.prepare('SELECT user_id uid, COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM refunds WHERE user_id IS NOT NULL AND localdate(at) BETWEEN ? AND ? GROUP BY user_id').all(from, to)) {
-      const p = person(r.uid); p.refund.cents += r.cents; p.refund.count += r.n;
-    }
-    const all = [...people.values()];
-    const team = { salesCents: all.reduce((a, p) => a + p.sales, 0), checks: all.reduce((a, p) => a + p.checks, 0) };
-    for (const k of WATCH_METRICS) {
-      const cents = all.reduce((a, p) => a + p[k].cents, 0);
-      team[k] = { cents, count: all.reduce((a, p) => a + p[k].count, 0), pct: pct(cents, team.salesCents) };
-    }
-    const names = new Map(all.length ? db.prepare(`SELECT id, name, role FROM users WHERE id IN (${all.map(() => '?').join(',')})`).all(...all.map((p) => p.uid)).map((u) => [u.id, u]) : []);
-    const list = all.map((p) => {
-      const u = names.get(p.uid);
-      const out = { userId: p.uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, salesCents: p.sales, checks: p.checks, flags: 0 };
-      for (const k of WATCH_METRICS) {
-        const m = p[k]; const t = team[k];
-        // At least twice the team's share of sales, and enough times that it is not a one-off.
-        const flag = m.count >= WATCH_MIN_EVENTS && p.sales > 0 && team.salesCents > 0 && t.cents > 0 && m.cents / p.sales >= 2 * (t.cents / team.salesCents);
-        out[k] = { cents: m.cents, count: m.count, pct: pct(m.cents, p.sales), flag };
-        if (flag) out.flags += 1;
-      }
-      return out;
-    }).sort((a, b) => b.flags - a.flags || b.salesCents - a.salesCents || strCmp(a.name, b.name) || a.userId - b.userId);
-    res.json({ days, from, to, minEvents: WATCH_MIN_EVENTS, team, people: list });
+    const { team, people } = staffWatch(from, to);
+    res.json({ days, from, to, minEvents: WATCH_MIN_EVENTS, team, people });
   });
 
   // One person's discounts, comps, voids and refunds in the period, one line each, read from exactly the same records
@@ -104,6 +164,15 @@ export function registerWatchReports({ staff, h }) {
     });
     res.json({ userId: uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, days, from, to, totals, events: list });
   });
+
+  // Last month's summary (what the 1st-of-the-month notification says), and "send it now" for the owner.
+  staff.get('/watch-reports/monthly', mgr, (req, res) => res.json(monthlySummary()));
+  staff.post('/watch-reports/monthly/send', h.requireAuth('owner'), (req, res) => {
+    const sent = sendMonthly();
+    if (sent) h.notifyStaff('watchreports');
+    res.json({ ...monthlySummary(), sentNow: sent });
+  });
+  every('staff watch month', 10 * 60_000, () => forEachLocation(() => { if (monthlySweep()) h.notifyStaff('watchreports'); }).catch(() => {}));
 
   staff.get('/watch-reports/returns', mgr, (req, res) => {
     const months = qInt(req.query.months, 6, 3, 12);

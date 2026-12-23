@@ -668,3 +668,12 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Scale for catering:** `POST /recipes/scale` (no table): scaled ingredients, friendly units, combined shopping list, cost, steps. Page `/catering-scale`.
 - **Command Center (`/command/`):** `GET /command/hours` (today by hour against the same weekday over 4 weeks) on Today and Sales; `GET/PUT/DELETE /command/layout` keeps each person's Today widgets and order (table `command_layouts`, migration 0029); "Customize" on Today.
 - **Removed:** the old Watchkeel `bhk_` link key (see above). Watchkeel's BuzzHub card now counts BuzzHub clients, fees and invoices from Watchkeel's own records.
+
+### Round 43: put a price back, inspector binder, catering orders, hourly staff and hour detail, monthly staff note, review reminders, key check-in, team layout
+- **Put the old price back:** `POST /price-desk/put-back/:id` (owner) restores one dish's old price from a "Did it work?" row (`worse`, `canPutBack`); new column `price_changes.put_back_of` (migration 0031).
+- **Monthly staff watch note:** `GET /watch-reports/monthly`, `POST /watch-reports/monthly/send`; autopilot job `staff-watch-monthly`; setting `staff_watch_monthly`; table `staff_watch_months`.
+- **Low review reminders:** reviews saved on each fetch (`google_reviews_seen`); `GET /reviews-desk/waiting`, `POST /reviews-desk/waiting/check`; autopilot job `review-reminders` (1–3 stars, no reply after 2 days, reviews from the last 30 days).
+- **Inspector binder:** `GET /inspector-binder?days=` gathers required services, permits, safety gear, temperature logs and staff certificates; print page `/inspector-binder`.
+- **Key check-in every 3 months:** `gear_loans` check columns and `gear_check_rounds` (migration 0032); `/office/gear/checkin*`, `/office/gear/loans/:id/{answer,clear}`; asked on the lock screen after PIN (`gear_check`); autopilot job `gear-checkin`; setting `gear_checkin`.
+- **Catering to supplier orders:** `POST /recipes/scale/order` makes one draft purchase order per supplier through the shared `createDraftPo`.
+- **Command Center:** each hour in `/command/hours` has `staff` (people on the clock); `GET /command/hours/:hour` lists that hour's checks and who worked; `PUT/DELETE /command/layout/standard` (owner) sets the team's standard Today layout (`command_layouts` row user 0).

@@ -2,7 +2,7 @@
 // and how many new guests come back within 30, 60 and 90 days.
 import { useState } from 'react';
 import { api, money } from '../lib';
-import { Modal } from '../ui';
+import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 
 const METRICS: [string, string][] = [['discount', 'Discounts'], ['comp', 'Comps'], ['void', 'Voids'], ['refund', 'Refunds']];
@@ -23,6 +23,8 @@ export default function WatchReports() {
   return (
     <>
       <PageHead title="Staff and guest watch" sub="Who gives away the most, and how many new guests come back." />
+
+      <MonthlySummary />
 
       <section className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -150,5 +152,33 @@ function PersonDetail({ person, days, cur, onClose }: { person: any; days: numbe
         </div>
       )}
     </Modal>
+  );
+}
+
+/* The note owners get on the 1st of each month about last month, with its on/off switch. */
+function MonthlySummary() {
+  const toast = useToast();
+  const { can } = useCC();
+  const [m, reload] = useLive(['watchreports', 'settings'], () => api('/staff/watch-reports/monthly'), []);
+  if (!m) return null;
+  const toggle = (on: boolean) => api('/staff/settings', { method: 'PUT', body: { staff_watch_monthly: on ? '1' : '0' } })
+    .then(() => { toast(on ? 'Monthly note turned on' : 'Monthly note turned off', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  const send = () => api('/staff/watch-reports/monthly/send', { method: 'POST', body: {} })
+    .then((r) => { toast(r.sentNow ? 'Sent to the owners' : `${r.label} was already sent`, 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}><h3>Monthly note: {m.label}</h3></div>
+      <div className="panel-b stack">
+        <div style={{ fontSize: 14.5 }}>{m.text}</div>
+        <label className="row" style={{ fontSize: 13.5 }}>
+          <input type="checkbox" checked={m.enabled} onChange={(e) => toggle(e.target.checked)} />
+          <span className="grow">Send the owners this note on the 1st of each month (after 9am)</span>
+        </label>
+        <div className="row" style={{ fontSize: 12.5 }}>
+          <span className="dim grow">{m.sent ? `Sent for ${m.label}${m.sentAt ? ` on ${new Date(`${m.sentAt.replace(' ', 'T')}Z`).toLocaleDateString()}` : ''}.` : `Not sent yet for ${m.label}.`} It uses the same rules as the table below, for the whole of last month.</span>
+          {can('owner') && !m.sent && <button className="btn sm" onClick={send}>Send it now</button>}
+        </div>
+      </div>
+    </section>
   );
 }

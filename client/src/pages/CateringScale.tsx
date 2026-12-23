@@ -2,6 +2,7 @@
 // food cost and cost per portion, then print a clean prep sheet.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Icon, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -54,6 +55,27 @@ function Sheet({ d, cur, forPrint }: { d: any; cur: string; forPrint?: boolean }
   );
 }
 
+function Made({ r, cur }: { r: any; cur: string }) {
+  const list = (xs: any[]) => xs.map((x) => `${num(x.qty)} ${x.unit} ${x.name}`).join(', ');
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      {r.orders.length === 0 ? <div className="claim">No supplier orders were needed{r.covered.length ? ': what you have on hand covers it' : ''}.</div> : (
+        <table className="list"><thead><tr><th>Order</th><th>Supplier</th><th>Items</th><th className="num">Cost</th><th /></tr></thead>
+          <tbody>{r.orders.map((o: any) => (
+            <tr key={o.poId}><td className="num">#{o.poId} <span className="chip blue">Draft</span></td><td><b>{o.supplier}</b></td>
+              <td className="muted" style={{ fontSize: 13.5 }}>{list(o.lines)}</td><td className="num">{money(o.totalCents, cur)}</td>
+              <td><Link className="btn sm" to="/purchasing?tab=orders">Open in Purchasing</Link></td></tr>
+          ))}{r.orders.length > 1 && <tr><td><b>All orders</b></td><td /><td /><td className="num"><b>{money(r.totalCents, cur)}</b></td><td /></tr>}</tbody></table>
+      )}
+      {r.noSupplier.length > 0 && (
+        <div className="claim">No supplier set for {list(r.noSupplier)} (about {money(r.noSupplierCents, cur)}). Buy {r.noSupplier.length === 1 ? 'it' : 'them'} yourself, or pick a supplier for {r.noSupplier.length === 1 ? 'that ingredient' : 'those ingredients'} in Purchasing.</div>
+      )}
+      {r.covered.length > 0 && <p className="dim" style={{ margin: 0, fontSize: 13 }}>Already on hand, so not ordered: {r.covered.map((x: any) => x.name).join(', ')}.</p>}
+      {r.orders.length > 0 && <p className="dim" style={{ margin: 0, fontSize: 13 }}>Amounts are rounded up, so you never order less than you need.</p>}
+    </div>
+  );
+}
+
 export function CateringScale() {
   const { settings } = useCC();
   const cur = settings.currency;
@@ -66,6 +88,9 @@ export function CateringScale() {
   const [sheet, setSheet] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [useStock, setUseStock] = useState(true);
+  const [made, setMade] = useState<any>(null);
+  const [ordering, setOrdering] = useState(false);
   useEffect(() => {
     if (!printing) return;
     document.body.classList.add('printing-prep');
@@ -75,7 +100,7 @@ export function CateringScale() {
     return () => { clearTimeout(t); window.removeEventListener('afterprint', done); document.body.classList.remove('printing-prep'); };
   }, [printing]);
   if (!dishes) return null;
-  const set = (i: number, k: keyof Row, v: string) => { setRows(rows.map((r, n) => (n === i ? { ...r, [k]: v } : r))); setSheet(null); };
+  const set = (i: number, k: keyof Row, v: string) => { setRows(rows.map((r, n) => (n === i ? { ...r, [k]: v } : r))); setSheet(null); setMade(null); };
   const cats = [...new Set(dishes.map((r: any) => r.category || 'Other'))] as string[];
   const fromQuote = (id: string) => {
     const q = quotes?.invoices?.find((x: any) => String(x.id) === id); if (!q) return;
@@ -94,8 +119,19 @@ export function CateringScale() {
     if (!lines.length) { toast('Pick at least one dish.', 'err'); return; }
     if (lines.some((l) => !(l.portions > 0))) { toast('Enter how many portions for each dish.', 'err'); return; }
     setBusy(true);
-    try { setSheet(await api('/staff/recipes/scale', { method: 'POST', body: { lines, name: name.trim() || undefined } })); } catch (e: any) { toast(e.message, 'err'); }
+    try { setSheet(await api('/staff/recipes/scale', { method: 'POST', body: { lines, name: name.trim() || undefined } })); setMade(null); } catch (e: any) { toast(e.message, 'err'); }
     setBusy(false);
+  };
+  const order = async () => {
+    const lines = rows.filter((r) => r.itemId && Number(r.portions) > 0).map((r) => ({ itemId: Number(r.itemId), portions: Number(r.portions) }));
+    if (!lines.length) return;
+    setOrdering(true);
+    try {
+      const r = await api('/staff/recipes/scale/order', { method: 'POST', body: { lines, name: name.trim() || undefined, subtractOnHand: useStock } });
+      setMade(r);
+      toast(r.orders.length ? `${r.orders.length} draft supplier order${r.orders.length === 1 ? '' : 's'} made. Check and send ${r.orders.length === 1 ? 'it' : 'them'} in Purchasing.` : 'No supplier orders needed.', 'ok');
+    } catch (e: any) { toast(e.message, 'err'); }
+    setOrdering(false);
   };
   const open = (quotes?.invoices || []).filter((q: any) => !['paid', 'cancelled'].includes(q.status));
   return (
@@ -143,6 +179,20 @@ export function CateringScale() {
             <section className="panel stat"><b>{money(sheet.costCents, cur)}</b><span>food cost</span></section>
             <section className="panel stat"><b>{sheet.costPerPortionCents === null ? 'n/a' : money(sheet.costPerPortionCents, cur)}</b><span>food cost a portion</span></section>
           </div>
+          {sheet.shopping.length > 0 && (
+            <section className="panel" style={{ marginBottom: 14 }}>
+              <div className="panel-h"><h3 className="grow">Order from your suppliers</h3></div>
+              <div className="panel-b" style={{ display: 'grid', gap: 10 }}>
+                <p className="muted" style={{ margin: 0 }}>Make one draft order for each supplier from this shopping list. Nothing is sent until you check it and press Send in Purchasing.</p>
+                <div className="row wrap" style={{ gap: 12, alignItems: 'center' }}>
+                  <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={useStock} onChange={(e) => { setUseStock(e.target.checked); setMade(null); }} />Use what's on hand first</label>
+                  <span className="grow" />
+                  <button className="btn primary" disabled={ordering} onClick={order}><Icon name="bag" size={16} />{ordering ? 'Making orders…' : 'Make supplier orders'}</button>
+                </div>
+                {made && <Made r={made} cur={cur} />}
+              </div>
+            </section>
+          )}
           <Sheet d={sheet} cur={cur} />
         </>
       )}

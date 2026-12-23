@@ -90,6 +90,15 @@
   "scope": "account"
  },
  {
+  "run": "review reminders",
+  "key": "review-reminders",
+  "name": "Low review reminders",
+  "desc": "Reminds managers once when a Google review of 3 stars or fewer has waited 2 days for a reply.",
+  "every": "1h",
+  "group": "Guests",
+  "scope": "account"
+ },
+ {
   "run": "pro.deposits",
   "key": "deposit-release",
   "name": "Release unpaid deposits",
@@ -288,6 +297,15 @@
   "scope": "account"
  },
  {
+  "run": "staff watch month",
+  "key": "staff-watch-monthly",
+  "name": "Monthly staff watch",
+  "desc": "On the 1st of each month, tells the owner who stood out last month on discounts, comps, voids and refunds.",
+  "every": "10m",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
   "run": "owner",
   "key": "owner-reminders",
   "name": "Owner reminders and reports",
@@ -436,6 +454,15 @@
   "key": "permits",
   "name": "Licenses and permits",
   "desc": "Alerts owners before a license or permit expires.",
+  "every": "1h",
+  "group": "Safety and upkeep",
+  "scope": "account"
+ },
+ {
+  "run": "gear check-in",
+  "key": "gear-checkin",
+  "name": "Key check-in",
+  "desc": "Every 3 months, asks each person to confirm the keys, fobs and codes they hold, and reminds managers about anyone who hasn't answered after a week.",
   "every": "1h",
   "group": "Safety and upkeep",
   "scope": "account"

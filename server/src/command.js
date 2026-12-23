@@ -169,6 +169,8 @@ export function registerCommand({ app, staff, h }) {
       for (const r of rows) sum[hourOf(r.paid_at)] += r.total_cents;
     }
     for (const x of hours) x.usual = weeks ? Math.floor(sum[x.h] / weeks + 0.5) : 0;
+    const onClock = staffByHour(today);
+    for (const x of hours) x.staff = onClock[x.h].size;
     const upTo = hours.filter((x) => x.h <= hourNow);
     let peak = null;
     for (const x of hours) if (x.usual > 0 && (!peak || x.usual > peak.usual)) peak = x;
@@ -177,29 +179,85 @@ export function registerCommand({ app, staff, h }) {
       usualDay: hours.reduce((a, x) => a + x.usual, 0), peakHour: peak ? peak.h : null });
   });
 
+  // Who was on the clock in each hour of today: every shift is walked in five-minute steps from its clock-in to its
+  // clock-out (or now), and each step that falls on today marks its hour. Shifts left open count back 36 hours at most.
+  const STEP = 5 * 60 * 1000;
+  const staffByHour = (today) => {
+    const tz = currentTz();
+    const dayF = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const hourF = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' });
+    const out = Array.from({ length: 24 }, () => new Set());
+    const now = Date.now();
+    const ms = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
+    for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE clock_out IS NULL OR clock_out >= ? ORDER BY id').all(`${shift(today, -1)} 00:00:00`)) {
+      const end = Math.min(s.clock_out ? ms(s.clock_out) : now, now);
+      const start = Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
+      if (!(start < end)) continue;
+      for (let t = start; t < end; t += STEP) {
+        const d = new Date(t);
+        if (dayF.format(d) === today) out[Number(hourF.format(d))].add(s.user_id);
+      }
+    }
+    return out;
+  };
+  // One hour of today: the checks paid in it and who was on the clock.
+  staff.get('/command/hours/:hour', mgr, (req, res) => {
+    const raw = String(req.params.hour);
+    if (!/^\d{1,2}$/.test(raw) || Number(raw) > 23) throw err('Pick an hour from 0 to 23');
+    const hr = Number(raw); const today = localToday();
+    const orders = db.prepare(`SELECT id, number, paid_at, total_cents, tip_cents, COALESCE(source,'staff') source, customer_name,
+        (SELECT COALESCE(SUM(qty),0) FROM order_items WHERE order_id = orders.id) items,
+        (SELECT name FROM users WHERE id = orders.created_by) taken_by
+      FROM orders WHERE ${PAID} AND localdate(paid_at) = ? ORDER BY paid_at, id`).all(today)
+      .filter((o) => hourOf(o.paid_at) === hr)
+      .map((o) => ({ id: o.id, number: o.number, paidAt: o.paid_at, cents: o.total_cents, tipCents: o.tip_cents, source: o.source,
+        customer: o.customer_name || null, items: Number(o.items), takenBy: o.taken_by || null }));
+    const ids = [...staffByHour(today)[hr]];
+    const people = ids.length ? db.prepare(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name, id`).all(...ids).map((u) => u.name) : [];
+    res.json({ today, h: hr, cents: orders.reduce((a, o) => a + o.cents, 0), checks: orders.length, orders, staff: people });
+  });
+
   /* ===== Each person's Today page in the Command Center: which widgets show, and in what order ===== */
   const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
   const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot']); // the standard layout; the rest start hidden
+  // The owner can set a standard layout for the team (kept as user 0); a person's own layout wins over it.
+  const TEAM = 0;
   const layoutOf = (userId) => {
     const r = db.prepare('SELECT sections FROM command_layouts WHERE user_id = ?').get(userId);
+    const t = db.prepare('SELECT sections FROM command_layouts WHERE user_id = ?').get(TEAM);
     let saved = [];
-    try { saved = r ? JSON.parse(r.sections) : []; } catch { saved = []; }
+    try { saved = (r || t) ? JSON.parse((r || t).sections) : []; } catch { saved = []; }
+    if (!Array.isArray(saved)) saved = [];
     const seen = new Set(); const out = [];
     for (const x of saved) if (SECTIONS.includes(x?.id) && !seen.has(x.id)) { seen.add(x.id); out.push({ id: x.id, hidden: Boolean(x.hidden) }); }
     for (const id of SECTIONS) if (!seen.has(id)) out.push({ id, hidden: !SHOWN.has(id) });
-    return { sections: out, custom: Boolean(r) };
+    return { sections: out, custom: Boolean(r), teamStandard: Boolean(t) };
   };
-  staff.get('/command/layout', mgr, (req, res) => res.json(layoutOf(req.user.id)));
-  staff.put('/command/layout', mgr, (req, res) => {
-    const b = parse(z.object({ sections: z.array(z.object({ id: z.enum(SECTIONS), hidden: z.boolean().default(false) })).min(1).max(SECTIONS.length) }), req.body);
+  const sectionsBody = (body) => {
+    const b = parse(z.object({ sections: z.array(z.object({ id: z.enum(SECTIONS), hidden: z.boolean().default(false) })).min(1).max(SECTIONS.length) }), body);
     if (new Set(b.sections.map((x) => x.id)).size !== b.sections.length) throw err('Each section can be listed once');
     if (b.sections.every((x) => x.hidden)) throw err('Keep at least one section showing');
-    db.prepare('INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at')
-      .run(req.user.id, JSON.stringify(b.sections.map((x) => ({ id: x.id, hidden: x.hidden }))), nowSql());
+    return JSON.stringify(b.sections.map((x) => ({ id: x.id, hidden: x.hidden })));
+  };
+  const saveLayout = (userId, json) => db.prepare('INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at')
+    .run(userId, json, nowSql());
+  staff.get('/command/layout', mgr, (req, res) => res.json(layoutOf(req.user.id)));
+  staff.put('/command/layout', mgr, (req, res) => {
+    saveLayout(req.user.id, sectionsBody(req.body));
     res.json(layoutOf(req.user.id));
   });
   staff.delete('/command/layout', mgr, (req, res) => {
     db.prepare('DELETE FROM command_layouts WHERE user_id = ?').run(req.user.id);
+    res.json(layoutOf(req.user.id));
+  });
+  staff.put('/command/layout/standard', owner, (req, res) => {
+    saveLayout(TEAM, sectionsBody(req.body));
+    audit(req.user, 'command.layout', 'Set the standard Command Center layout', clientIp(req));
+    res.json(layoutOf(req.user.id));
+  });
+  staff.delete('/command/layout/standard', owner, (req, res) => {
+    db.prepare('DELETE FROM command_layouts WHERE user_id = ?').run(TEAM);
+    audit(req.user, 'command.layout', 'Cleared the standard Command Center layout', clientIp(req));
     res.json(layoutOf(req.user.id));
   });
 }

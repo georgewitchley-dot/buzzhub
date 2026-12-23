@@ -417,7 +417,7 @@ function Today(p: any) {
     <>
       <div className="w-bar"><span className="dim">{arranging ? 'Choose what Today shows and in what order. Saved just for you.' : ''}</span>
         <button className="ghost sm" onClick={() => setArranging(!arranging)} aria-pressed={arranging}>{arranging ? 'Close' : 'Customize'}</button></div>
-      {arranging && <Arrange layout={order} multi={multi} onDone={(l: any) => { if (l) setD({ ...d, layout: l }); setArranging(false); }} />}
+      {arranging && <Arrange layout={order} multi={multi} isOwner={isOwner} teamStandard={Boolean(d.layout?.teamStandard)} onDone={(l: any) => { if (l) setD({ ...d, layout: l }); setArranging(false); }} />}
       {order.filter((x) => !x.hidden && widgets[x.id]).map((x) => <div key={x.id} className="w-slot">{widgets[x.id]()}</div>)}
     </>
   );
@@ -433,14 +433,24 @@ const DEFAULT_WIDGETS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 
   .map((id, i) => ({ id, hidden: i > 3 }));
 
 /** Choose which widgets Today shows and their order; saved per person on the server. */
-function Arrange({ layout, multi, onDone }: { layout: any[]; multi: boolean; onDone: (l: any) => void }) {
+function Arrange({ layout, multi, isOwner, teamStandard, onDone }: { layout: any[]; multi: boolean; isOwner: boolean; teamStandard: boolean; onDone: (l: any) => void }) {
   const [list, setList] = useState<any[]>(layout.map((x) => ({ ...x })));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const move = (i: number, by: number) => { const n = [...list]; const j = i + by; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; setList(n); };
+  const [note, setNote] = useState('');
+  const [teamOn, setTeamOn] = useState(teamStandard);
   const save = async (reset?: boolean) => {
     setBusy(true); setMsg('');
     try { onDone(await api('/staff/command/layout', reset ? { method: 'DELETE' } : { method: 'PUT', body: { sections: list } })); } catch (e: any) { setMsg(e?.message || 'That did not work'); } finally { setBusy(false); }
+  };
+  const team = async (clear?: boolean) => {
+    setBusy(true); setMsg(''); setNote('');
+    try {
+      const r = await api('/staff/command/layout/standard', clear ? { method: 'DELETE' } : { method: 'PUT', body: { sections: list } });
+      setTeamOn(Boolean(r?.teamStandard));
+      setNote(clear ? 'Managers without their own layout now see the built-in standard.' : 'Saved as the standard. Managers who have not customized Today see this layout.');
+    } catch (e: any) { setMsg(e?.message || 'That did not work'); } finally { setBusy(false); }
   };
   return (
     <section className="card"><h2>Customize Today</h2>
@@ -455,6 +465,16 @@ function Arrange({ layout, multi, onDone }: { layout: any[]; multi: boolean; onD
         </div>
       ))}</div>
       {msg && <p className="err" role="alert">{msg}</p>}
+      {isOwner && (
+        <div className="w-bar" style={{ marginTop: 16 }}>
+          <p className="row-m">For your team: {teamOn ? 'managers who have not customized Today start from your standard layout.' : 'managers start from the built-in layout.'}</p>
+          <span>
+            {teamOn && <button className="ghost sm" disabled={busy} onClick={() => team(true)}>Use the built-in standard</button>}{' '}
+            <button className="ghost sm" disabled={busy} onClick={() => team()}>Make this the standard for managers</button>
+          </span>
+        </div>
+      )}
+      {note && <p className="row-m" role="status">{note}</p>}
       <div className="w-bar" style={{ marginTop: 16 }}>
         <button className="ghost sm" disabled={busy} onClick={() => save(true)}>Back to the standard layout</button>
         <span><button className="ghost sm" disabled={busy} onClick={() => onDone(null)}>Cancel</button> <button className="btn sm" disabled={busy} onClick={() => save()}>Save</button></span>
@@ -465,33 +485,70 @@ function Arrange({ layout, multi, onDone }: { layout: any[]; multi: boolean; onD
 
 const hourShort = (h: number) => (h === 0 ? '12a' : h < 12 ? `${h}a` : h === 12 ? '12p' : `${h - 12}p`);
 const hourLong = (h: number) => (h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? '12 pm' : `${h - 12} pm`);
-/** Today's sales hour by hour, with a dashed marker for a normal day (same weekday, last four weeks). */
+/** Today's sales hour by hour, with a dashed marker for a normal day (same weekday, last four weeks) and how many
+ *  people were on the clock. Tap an hour to see its checks and who was working. */
 function HourCurve({ hc }: { hc: any }) {
-  const used = hc.hours.filter((x: any) => x.cents > 0 || x.usual > 0).map((x: any) => x.h);
+  const [pick, setPick] = useState<number | null>(null);
+  const [hr, setHr] = useState<any>(null);
+  const [msg, setMsg] = useState('');
+  const used = hc.hours.filter((x: any) => x.cents > 0 || x.usual > 0 || x.staff > 0).map((x: any) => x.h);
   const from = used.length ? Math.min(...used, hc.hourNow) : Math.max(0, hc.hourNow - 6);
   const to = used.length ? Math.max(...used, hc.hourNow) : Math.min(23, hc.hourNow + 6);
   const rows = hc.hours.filter((x: any) => x.h >= from && x.h <= to);
   const top = Math.max(1, ...rows.map((x: any) => Math.max(x.cents, x.usual)));
   const pc = hc.soFar.usual ? Math.round(((hc.soFar.cents - hc.soFar.usual) * 100) / hc.soFar.usual) : null;
+  const anyStaff = rows.some((x: any) => x.staff > 0);
+  const open = async (h: number) => {
+    if (pick === h) { setPick(null); setHr(null); return; }
+    setPick(h); setHr(null); setMsg('');
+    try { setHr(await api(`/staff/command/hours/${h}`)); } catch (e: any) { setMsg(e?.message || 'Could not load that hour'); }
+  };
+  const per = (cents: number, n: number) => (n ? money(Math.round(cents / n)) : '—');
   return (
     <div>
-      <div className="chart hours" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }} role="img" aria-label="Sales by the hour today against a normal day">
+      <div className="chart hours" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }} role="group" aria-label="Sales by the hour today against a normal day. Tap an hour for its checks.">
         {rows.map((x: any) => (
-          <div key={x.h} className={x.h === hc.hourNow ? 'today' : ''} title={`${hourLong(x.h)}: ${money(x.cents)} today${hc.weeks ? `, usually ${money(x.usual)}` : ''}`}>
+          <button type="button" key={x.h} className={`${x.h === hc.hourNow ? 'today' : ''} ${pick === x.h ? 'picked' : ''}`} aria-pressed={pick === x.h}
+            title={`${hourLong(x.h)}: ${money(x.cents)} today${hc.weeks ? `, usually ${money(x.usual)}` : ''}${x.staff ? `; ${x.staff} on the clock, ${per(x.cents, x.staff)} a person` : ''}`}
+            onClick={() => open(x.h)}>
             <span className="col">
               <span className="bar" style={{ height: `${x.h > hc.hourNow ? 0 : Math.max(x.cents ? 3 : 0, (x.cents / top) * 100)}%` }} />
               {hc.weeks > 0 && x.usual > 0 && <i className="usual" style={{ bottom: `${(x.usual / top) * 100}%` }} />}
             </span>
             <small>{hourShort(x.h)}</small>
-          </div>
+            {anyStaff && <small className="staff-n" aria-label={`${x.staff} on the clock`}>{x.h > hc.hourNow ? '' : x.staff}</small>}
+          </button>
         ))}
       </div>
+      {anyStaff && <p className="row-m hours-key">Bottom row: people on the clock in each hour.</p>}
       <p className="row-m" style={{ marginTop: 10 }}>
         So far {money(hc.soFar.cents)}{hc.weeks > 0 ? `; a normal ${hc.weekday} has ${money(hc.soFar.usual)} by now${pc !== null ? ` (${pc >= 0 ? '▲' : '▼'} ${Math.abs(pc)}%)` : ''} and ${money(hc.usualDay)} for the day` : '. A normal day shows here once there are past weeks to compare'}{hc.peakHour !== null ? `. Busiest around ${hourLong(hc.peakHour)}.` : '.'}
       </p>
+      {pick !== null && (
+        <div className="hour-detail">
+          <div className="w-bar"><strong>{hourLong(pick)} to {hourLong((pick + 1) % 24)}</strong><button className="ghost sm" onClick={() => { setPick(null); setHr(null); }}>Close</button></div>
+          {msg && <p className="err" role="alert">{msg}</p>}
+          {!hr && !msg && <p className="row-m">Loading…</p>}
+          {hr && (
+            <>
+              <p className="row-m">{money(hr.cents)} from {hr.checks} {hr.checks === 1 ? 'check' : 'checks'}{hr.staff.length ? ` · ${hr.staff.length} on the clock (${hr.staff.join(', ')}) · ${per(hr.cents, hr.staff.length)} a person` : ' · nobody on the clock'}</p>
+              {!hr.orders.length ? <p className="empty">No checks paid in this hour.</p> : (
+                <div className="rows">{hr.orders.map((o: any) => (
+                  <div key={o.id} className="row">
+                    <div className="grow"><div className="row-t">#{o.number} · {SOURCE[o.source] || o.source}{o.customer ? ` · ${o.customer}` : ''}</div>
+                      <p className="row-m">{fmtClock(o.paidAt)} · {o.items} {o.items === 1 ? 'item' : 'items'}{o.takenBy ? ` · ${o.takenBy}` : ''}{o.tipCents ? ` · tip ${money(o.tipCents)}` : ''}</p></div>
+                    <strong>{money(o.cents)}</strong>
+                  </div>
+                ))}</div>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
+const fmtClock = (ts: string) => new Date(`${String(ts).replace(' ', 'T')}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function DaysChart({ ov }: { ov: any }) {
   const max = Math.max(1, ...ov.days.map((x: any) => x.cents));

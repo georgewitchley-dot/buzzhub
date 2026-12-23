@@ -16,6 +16,15 @@ export const nice = (x) => {
   if (a >= 0.1) return Math.round(x * 100) / 100;
   return Math.round(x * 1000) / 1000;
 };
+const COUNTED = ['each', 'ea', 'pc', 'pcs', 'piece', 'pieces', 'unit', 'units', 'can', 'cans', 'bottle', 'bottles', 'case', 'cases', 'box', 'boxes',
+  'bag', 'bags', 'pack', 'packs', 'packet', 'packets', 'bunch', 'bunches', 'head', 'heads', 'jar', 'jars', 'loaf', 'loaves', 'tray', 'trays', 'dozen', 'tub', 'tubs'];
+/** An amount to order: rounded UP, never below what is needed. Whole numbers for counted units (each, case, bunch…), otherwise
+ * whole numbers from 100, one decimal from 10, two from 0.1, three below that. */
+export const orderQty = (x, unit) => {
+  const counted = COUNTED.includes(String(unit || '').trim().toLowerCase());
+  const f = counted || x >= 100 ? 1 : x >= 10 ? 10 : x >= 0.1 ? 100 : 1000;
+  return Math.ceil(x * f - 1e-9) / f;
+};
 const UNITS = {
   g: ['g', 'gr', 'gram', 'grams'], ml: ['ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres'], oz: ['oz', 'ounce', 'ounces'],
   tsp: ['tsp', 'teaspoon', 'teaspoons'], tbsp: ['tbsp', 'tbs', 'tablespoon', 'tablespoons'],
@@ -35,14 +44,14 @@ export function friendly(qty, unit) {
 }
 
 export function registerRecipeScale({ staff, h }) {
-  const { parse, requireAuth } = h;
+  const { parse, requireAuth, clientIp } = h;
   const mgr = requireAuth('manager');
 
-  staff.post('/recipes/scale', mgr, (req, res) => {
-    const b = parse(z.object({
-      lines: z.array(z.object({ itemId: z.number().int(), portions: z.number().positive().max(100000) })).min(1).max(40),
-      name: z.string().trim().max(80).optional(),
-    }), req.body);
+  const linesSchema = z.array(z.object({ itemId: z.number().int(), portions: z.number().positive().max(100000) })).min(1).max(40);
+  const nameSchema = z.string().trim().max(80).optional();
+
+  /** Scales the dishes; gives the sheet plus the raw (unrounded) amount of each ingredient for ordering. */
+  function scale(b) {
     const items = []; const shop = new Map();
     for (const l of b.lines) {
       const m = db.prepare('SELECT id, name, category, price_cents FROM menu_items WHERE id = ?').get(l.itemId);
@@ -71,7 +80,41 @@ export function registerRecipeScale({ staff, h }) {
       .map((s) => ({ ingredientId: s.ingredientId, name: s.name, unit: s.unit, qty: nice(s.qty), ...friendly(s.qty, s.unit), costCents: r2(s.qty * s.cents), usedIn: s.usedIn }));
     const priced = items.filter((i) => i.hasRecipe);
     const costCents = priced.reduce((a, i) => a + i.costCents, 0); const pricedPortions = priced.reduce((a, i) => a + i.portions, 0);
-    res.json({ name: b.name || null, portions: items.reduce((a, i) => a + i.portions, 0), items, shopping, costCents,
-      costPerPortionCents: pricedPortions ? Math.round(costCents / pricedPortions) : null, missing: items.filter((i) => !i.hasRecipe).map((i) => i.name) });
+    return { sheet: { name: b.name || null, portions: items.reduce((a, i) => a + i.portions, 0), items, shopping, costCents,
+      costPerPortionCents: pricedPortions ? Math.round(costCents / pricedPortions) : null, missing: items.filter((i) => !i.hasRecipe).map((i) => i.name) },
+    raw: [...shop.values()].sort((x, y) => cmp(x.name, y.name) || x.ingredientId - y.ingredientId) };
+  }
+
+  staff.post('/recipes/scale', mgr, (req, res) => {
+    const b = parse(z.object({ lines: linesSchema, name: nameSchema }), req.body);
+    res.json(scale(b).sheet);
+  });
+
+  // Turn the catering shopping list into draft supplier orders: one draft per supplier, made the same way as a draft
+  // made in Purchasing (h.createDraftPo in back.js). Optionally uses what is on hand first (only ingredients that track stock).
+  staff.post('/recipes/scale/order', mgr, (req, res) => {
+    const b = parse(z.object({ lines: linesSchema, name: nameSchema, subtractOnHand: z.boolean().optional() }), req.body);
+    const { sheet, raw } = scale(b);
+    const bySup = new Map(); const noSupplier = []; const covered = [];
+    for (const s of raw) {
+      const g = db.prepare('SELECT i.stock, i.supplier_id, s.name supplier FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id AND s.active = 1 WHERE i.id = ?').get(s.ingredientId);
+      const onHand = b.subtractOnHand && g.stock !== null ? Math.max(0, g.stock) : null;
+      const need = s.qty - (onHand ?? 0);
+      const base = { ingredientId: s.ingredientId, name: s.name, unit: s.unit, needed: nice(s.qty), onHand: onHand === null ? null : nice(onHand) };
+      if (need <= 1e-9) { covered.push(base); continue; }
+      const qty = orderQty(need, s.unit);
+      if (!g.supplier) { noSupplier.push({ ...base, qty, costCents: r2(qty * s.cents) }); continue; }
+      const e = bySup.get(g.supplier_id) || { supplierId: g.supplier_id, supplier: g.supplier, lines: [] };
+      e.lines.push({ ...base, qty }); bySup.set(g.supplier_id, e);
+    }
+    const notes = `For catering: ${b.name || 'catering order'}${b.subtractOnHand ? ' (after using what is on hand)' : ''}`;
+    const groups = [...bySup.values()].sort((x, y) => cmp(x.supplier, y.supplier) || x.supplierId - y.supplierId);
+    const orders = db.transaction(() => groups.map((e) => {
+      const po = h.createDraftPo({ supplierId: e.supplierId, notes, lines: e.lines.map((l) => ({ ingredientId: l.ingredientId, qty: l.qty })) }, req.user, clientIp(req));
+      return { poId: po.id, status: po.status, supplierId: e.supplierId, supplier: e.supplier, notes: po.notes, totalCents: po.totalCents,
+        lines: e.lines.map((l) => { const pl = po.lines.find((x) => x.ingredient_id === l.ingredientId); return { ...l, costCents: pl.cost_cents, lineCents: pl.lineCents }; }) };
+    }))();
+    res.json({ name: sheet.name, subtractOnHand: Boolean(b.subtractOnHand), orders, totalCents: orders.reduce((a, o) => a + o.totalCents, 0),
+      noSupplier, noSupplierCents: Math.round(noSupplier.reduce((a, l) => a + l.costCents, 0)), covered, missing: sheet.missing });
   });
 }
