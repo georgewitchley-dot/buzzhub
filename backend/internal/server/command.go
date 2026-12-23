@@ -637,6 +637,51 @@ func (a *App) registerCommandMore(rt *router) {
 		return c.JSON(out)
 	})
 
+	// Goal results: the last days against their goals, and one push a day about yesterday.
+	a.G["goalResultSweep"] = func(c *C, args ...any) (any, error) { return c.commandGoalSweep() }
+	a.every("goal results", time.Hour, func(c *C) error { _, err := c.commandGoalSweep(); return err })
+	goalView := func(c *C) (M, error) {
+		n := 7
+		if raw := c.Q("days"); commandHourRE.MatchString(raw) {
+			if v, _ := strconv.Atoi(raw); v >= 1 {
+				n = min(28, v)
+			}
+		}
+		out, err := c.commandGoalResults(n)
+		if err != nil {
+			return nil, err
+		}
+		last, err := c.One(`SELECT day, text, at FROM command_goal_results ORDER BY day DESC LIMIT 1`)
+		if err != nil {
+			return nil, err
+		}
+		if last != nil {
+			out["lastPush"] = M{"day": last["day"], "text": last["text"], "at": last["at"]}
+		} else {
+			out["lastPush"] = nil
+		}
+		return out, nil
+	}
+	rt.staff("GET /command/goals/results", "manager", func(c *C) error {
+		v, err := goalView(c)
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("POST /command/goals/results/check", "manager", func(c *C) error {
+		sent, err := c.commandGoalSweep()
+		if err != nil {
+			return err
+		}
+		v, err := goalView(c)
+		if err != nil {
+			return err
+		}
+		v["sent"] = sent
+		return c.JSON(v)
+	})
+
 	// When the store sells: average sales and people on the clock by weekday and hour.
 	rt.staff("GET /command/heatmap", "manager", func(c *C) error {
 		weeks := 8
@@ -1006,4 +1051,150 @@ func (c *C) commandGoals() (M, error) {
 		out = append(out, M{"wd": wd, "name": name, "cents": g})
 	}
 	return M{"goals": out}, nil
+}
+
+func commandWdOf(day string) int { t, _ := time.Parse("2006-01-02", day); return int(t.Weekday()) }
+
+func commandUSD(c int64) string {
+	if c < 0 {
+		c = -c
+	}
+	return "$" + dollars(c)
+}
+
+func (c *C) commandSalesOn(day string) (int64, int64, error) {
+	r, err := c.One(`SELECT COALESCE(SUM(total_cents), 0) c, COUNT(*) n FROM orders WHERE `+watchPaid+` AND localdate(paid_at) = ?`, day)
+	if err != nil || r == nil {
+		return 0, 0, err
+	}
+	return i64(r["c"]), i64(r["n"]), nil
+}
+
+func (c *C) commandKeptGoals() (map[string]int64, error) {
+	rows, err := c.All(`SELECT day, goal_cents FROM command_goal_results`)
+	if err != nil {
+		return nil, err
+	}
+	kept := map[string]int64{}
+	for _, r := range rows {
+		kept[str(r["day"])] = i64(r["goal_cents"])
+	}
+	return kept, nil
+}
+
+func (c *C) commandGoalOn(day string, kept map[string]int64) (int64, error) {
+	if g, ok := kept[day]; ok {
+		return g, nil
+	}
+	return c.commandGoal(commandWdOf(day))
+}
+
+// commandGoalStreak is the days in a row the goal was hit, counting back from yesterday (up to a year); days without a
+// goal are skipped.
+func (c *C) commandGoalStreak(today string, kept map[string]int64) (int, error) {
+	streak := 0
+	for k := 1; k <= 366; k++ {
+		day := addDays(today, -k)
+		goal, err := c.commandGoalOn(day, kept)
+		if err != nil {
+			return 0, err
+		}
+		if goal <= 0 {
+			continue
+		}
+		sales, _, err := c.commandSalesOn(day)
+		if err != nil {
+			return 0, err
+		}
+		if sales < goal {
+			break
+		}
+		streak++
+	}
+	return streak, nil
+}
+
+func (c *C) commandToday() string { return time.Now().In(loadTZ(opsTZ(c))).Format("2006-01-02") }
+
+func (c *C) commandGoalResults(n int) (M, error) {
+	today := c.commandToday()
+	kept, err := c.commandKeptGoals()
+	if err != nil {
+		return nil, err
+	}
+	days := []M{}
+	hitDays, goalDays := 0, 0
+	for k := n - 1; k >= 0; k-- {
+		day := addDays(today, -k)
+		goal, err := c.commandGoalOn(day, kept)
+		if err != nil {
+			return nil, err
+		}
+		sales, checks, err := c.commandSalesOn(day)
+		if err != nil {
+			return nil, err
+		}
+		var hit any
+		if goal > 0 {
+			hit = sales >= goal
+			if day != today {
+				goalDays++
+				if sales >= goal {
+					hitDays++
+				}
+			}
+		}
+		days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "goalCents": goal, "salesCents": sales, "checks": checks, "today": day == today, "hit": hit})
+	}
+	streak, err := c.commandGoalStreak(today, kept)
+	if err != nil {
+		return nil, err
+	}
+	return M{"days": days, "streak": streak, "hitDays": hitDays, "goalDays": goalDays}, nil
+}
+
+func commandGoalText(day string, goal, sales int64, streak int) string {
+	name := commandWeekdays[commandWdOf(day)]
+	if sales >= goal {
+		s := fmt.Sprintf("%s: %s, goal %s. Goal hit by %s", name, commandUSD(sales), commandUSD(goal), commandUSD(sales-goal))
+		if streak > 1 {
+			s += fmt.Sprintf(", %d days in a row", streak)
+		}
+		return s + "."
+	}
+	pc := int64(math.Floor(float64(sales*100)/float64(goal) + 0.5))
+	return fmt.Sprintf("%s: %s, goal %s. Missed by %s (%d%% of the goal).", name, commandUSD(sales), commandUSD(goal), commandUSD(goal-sales), pc)
+}
+
+// commandGoalSweep pushes owners and managers once about yesterday against its goal; it answers 1 when it sent.
+func (c *C) commandGoalSweep() (int, error) {
+	today := c.commandToday()
+	day := addDays(today, -1)
+	goal, err := c.commandGoal(commandWdOf(day))
+	if err != nil || goal <= 0 {
+		return 0, err
+	}
+	if r, err := c.One(`SELECT 1 x FROM command_goal_results WHERE day = ?`, day); err != nil || r != nil {
+		return 0, err
+	}
+	sales, _, err := c.commandSalesOn(day)
+	if err != nil {
+		return 0, err
+	}
+	kept, err := c.commandKeptGoals()
+	if err != nil {
+		return 0, err
+	}
+	streak, err := c.commandGoalStreak(today, kept)
+	if err != nil {
+		return 0, err
+	}
+	text := commandGoalText(day, goal, sales, streak)
+	r, err := c.Run(`INSERT OR IGNORE INTO command_goal_results (day, goal_cents, sales_cents, text, at) VALUES (?, ?, ?, ?, ?)`, day, goal, sales, text, store.Now())
+	if err != nil || r.Changes == 0 {
+		return 0, err
+	}
+	c.a.pushToUsers(c.Ctx, c.Tx, []string{"owner", "manager"}, M{"title": c.S()["business_name"] + ": yesterday's sales goal", "body": text,
+		"tag": "goal-" + day, "url": "/command/#sales/when"}, 0)
+	return 1, nil
 }

@@ -396,6 +396,15 @@
   "scope": "account"
  },
  {
+  "run": "goal results",
+  "key": "goal-results",
+  "name": "Sales goal results",
+  "desc": "Tells the owner and managers each morning how yesterday's sales did against its goal.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "scheduled prices",
   "key": "scheduled-prices",
   "name": "Planned price changes",
