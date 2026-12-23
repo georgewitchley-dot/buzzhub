@@ -1,5 +1,5 @@
 // Round 33: the two-stage food cooling log, online reviews, high chairs and accessibility needs, and the 86 history.
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -219,6 +219,38 @@ export function EightySix() {
               <tr key={x.id}><td>{x.name}</td><td>{nice(x.day)} {clock(x.time)}</td><td className="num">{x.stillOut ? <span className="chip rose">Still out</span> : dur(x.minutes)}</td><td className="num">{x.lostCents ? `${money(x.lostCents)} (${x.missedQty})` : '-'}</td></tr>
             ))}</tbody></table></section>
         </div>)}
+      <SoldOutEarly />
     </>
+  );
+}
+
+/** Dishes that keep running out before the rush, with how many more to make. */
+function SoldOutEarly() {
+  const toast = useToast();
+  const [d] = useLive(['menu'], () => api('/staff/eighty-six/too-early'), []);
+  const [open, setOpen] = useState<number | null>(null);
+  if (!d) return null;
+  const send = () => api('/staff/eighty-six/too-early/send', { method: 'POST', body: {} })
+    .then((r) => toast(r.sent ? `Sent to managers: ${r.names.join(', ')}` : 'Nothing to send', 'ok')).catch((e) => toast(e.message, 'err'));
+  const hrs = (x: number) => `${x} ${x === 1 ? 'hour' : 'hours'}`;
+  return (
+    <section className="panel" style={{ marginTop: 16 }}>
+      <div className="panel-h"><h3 className="grow">Sold out too early</h3>{d.items.length > 0 && <button className="btn sm" onClick={send}>Send to managers now</button>}</div>
+      <div className="panel-b dim" style={{ fontSize: 13 }}>
+        Dishes that ran out {d.minTimes} or more times in the last 4 weeks before that day's busiest hour. The busiest hour is the hour with the most sales on that weekday over the last 8 weeks
+        {d.busyHours.some((b: any) => b.hour) ? ` (${d.busyHours.filter((b: any) => b.hour).map((b: any) => `${b.weekday.slice(0, 3)} ${clock(b.hour)}`).join(', ')})` : ''}. Managers get the top 3 every Monday morning.
+      </div>
+      {d.items.length === 0 ? <div className="panel-b muted">Nothing keeps running out before the rush. Nice.</div> : (
+        <table className="list"><thead><tr><th>Dish</th><th className="num">Times</th><th className="num">How early</th><th className="num">Lost</th><th>What to do</th></tr></thead>
+          <tbody>{d.items.map((x: any) => (<Fragment key={x.itemId}>
+            <tr onClick={() => setOpen(open === x.itemId ? null : x.itemId)} style={{ cursor: 'pointer' }}>
+              <td><b>{x.name}</b></td><td className="num">{x.times}</td>
+              <td className="num">{hrs(x.avgHoursBeforeBusy)} before the rush{x.avgHoursBeforeClose !== null && <div className="dim" style={{ fontSize: 12 }}>{hrs(x.avgHoursBeforeClose)} before closing</div>}</td>
+              <td className="num">{money(x.lostCents)}</td>
+              <td><b>{x.suggestion}</b>{x.parSuggestion && <div>{x.parSuggestion}</div>}<div className="dim" style={{ fontSize: 12 }}>{x.explain}</div></td></tr>
+            {open === x.itemId && <tr><td colSpan={5} className="dim" style={{ fontSize: 13 }}>Ran out: {x.runs.map((r: any) => `${nice(r.day)} ${clock(r.time)} (busiest at ${clock(r.busyHour)})${r.stillOut ? ', still out' : ''}`).join(' · ')}</td></tr>}
+          </Fragment>))}</tbody></table>)}
+      {!d.hoursSet && d.items.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5 }}>Set your opening hours in Settings to see how long before closing each dish ran out.</div>}
+    </section>
   );
 }

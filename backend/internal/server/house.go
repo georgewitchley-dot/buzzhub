@@ -1272,6 +1272,9 @@ func (a *App) registerHouse(rt *router) {
 		if err != nil {
 			return err
 		}
+		if r["catering"], err = c.caterholdPrep(d); err != nil {
+			return err
+		}
 		return c.JSON(r)
 	})
 

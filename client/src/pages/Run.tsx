@@ -107,14 +107,15 @@ export function KdsIngredients({ hdr, q, flash }: { hdr?: any; q?: any; flash?: 
 }
 export function KdsPrep({ hdr, q, onClose }: { hdr?: any; q?: any; onClose?: any; }) {
   const [d, setD] = useState(null); const [done, setDone] = useState<any>({}); const [note, setNote] = useState('');
-  const loadLog = () => api(`/kds/prep-log${q}`, { headers: hdr }).then((rows) => setDone(Object.fromEntries(rows.map((r) => [`${r.kind === 'item' ? 'i' : 'g'}${r.ref_id}`, r]))));
+  const loadLog = () => api(`/kds/prep-log${q}`, { headers: hdr }).then((rows) => setDone(Object.fromEntries(rows.map((r) => [`${r.kind === 'item' ? 'i' : r.kind === 'catering' ? 'c' : 'g'}${r.ref_id}`, r]))));
   useEffect(() => { api(`/kds/prep${q}`, { headers: hdr }).then(setD); loadLog(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [left, setLeft] = useState(null); const [label, setLabel] = useState(null);
   const logLeft = () => api(`/kds/leftovers${q}`, { method: 'POST', headers: hdr, body: { lines: Object.entries<any>(left).filter(([, v]) => Number(v) > 0).map(([k, v]) => ({ itemId: Number(k), qty: Math.round(Number(v)) })), by: localStorage.getItem('bh_kds_name') || undefined } }).then((r) => { setNote(r.logged ? [r.rolled ? `${r.rolled} kept for tomorrow's on-hand` : '', r.wasted ? `${r.wasted} logged as waste` : ''].filter(Boolean).join(', ') : 'Nothing new to log'); setLeft(null); reloadPrep(); }).catch((e) => setNote(e.message));
   const reloadPrep = () => api(`/kds/prep${q}`, { headers: hdr }).then(setD);
   const count = (i, v) => { const qty = v === '' ? null : Math.max(0, Math.round(Number(v))); if (qty !== null && Number.isNaN(qty)) return; api(`/kds/prep-count${q}`, { method: 'POST', headers: hdr, body: { itemId: i.id, qty, by: localStorage.getItem('bh_kds_name') || undefined } }).then(reloadPrep).catch((e) => setNote(e.message)); };
-  const tick = (k) => { const kind = k[0] === 'i' ? 'item' : 'ingredient'; const id = Number(k.slice(1)); const row = kind === 'item' ? d.items.find((x) => x.id === id) : d.ingredients.find((x) => x.id === id);
-    api(`/kds/prep-log${q}`, { method: 'POST', headers: hdr, body: { kind, refId: id, qty: kind === 'item' ? row.prep : row.need, done: !done[k], by: localStorage.getItem('bh_kds_name') || undefined } }).then((r) => { if (r.lot) setNote(`${row.name} added to Use first`); loadLog(); if (!done[k] && d.prepLabels && kind === 'item') printLabel(row); }); };
+  const tick = (k) => { const kind = k[0] === 'i' ? 'item' : k[0] === 'c' ? 'catering' : 'ingredient'; const id = Number(k.slice(1));
+    const row = kind === 'item' ? d.items.find((x) => x.id === id) : kind === 'catering' ? (d.catering || []).flatMap((g) => g.lines).find((x) => x.id === id) : d.ingredients.find((x) => x.id === id);
+    api(`/kds/prep-log${q}`, { method: 'POST', headers: hdr, body: { kind, refId: id, qty: kind === 'item' ? row.prep : kind === 'catering' ? row.qty : row.need, done: !done[k], by: localStorage.getItem('bh_kds_name') || undefined } }).then((r) => { if (r.lot) setNote(`${row.name} added to Use first`); loadLog(); if (!done[k] && d.prepLabels && kind === 'item') printLabel(row); }); };
   const printLabel = (row) => {
     const made = new Date(); const days = row.shelfDays || 0; const use = days ? new Date(made.getTime() + days * 86400000) : null;
     const f = (x) => x.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
@@ -133,6 +134,10 @@ export function KdsPrep({ hdr, q, onClose }: { hdr?: any; q?: any; onClose?: any
           <button type="button" className="btn primary" onClick={logLeft}>Log leftovers</button>
         </div>)}
         {label && <div className="print-label" aria-hidden="true"><b>{label.name}</b><div>Qty {label.prep}</div><div>Made {label.made.toLocaleString()}</div>{label.use && <div className="use">USE BY {label.use.toLocaleDateString()}</div>}</div>}
+        {(d.catering || []).map((g) => <div key={g.holdId} className="stack" style={{ gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+          <b>{g.title}</b>{g.dayBefore && <span className="dim" style={{ fontSize: 12.5 }}>Catering event tomorrow. Prep it today.</span>}
+          {g.lines.map((l) => <label key={l.id} className="row" style={{ fontSize: 15 }}><input type="checkbox" checked={Boolean(done[`c${l.id}`])} onChange={() => tick(`c${l.id}`)} /><span className="grow" style={{ textDecoration: done[`c${l.id}`] ? 'line-through' : 'none' }}>{l.name}{done[`c${l.id}`]?.by_label && <span className="dim" style={{ fontSize: 12 }}> · {done[`c${l.id}`].by_label}</span>}</span><span className="num">{l.qty} {l.unit}</span></label>)}
+        </div>)}
         {d.ingredients.length > 0 && <><b>Ingredients</b>{d.ingredients.map((g) => <label key={g.id} className="row" style={{ fontSize: 15 }}><input type="checkbox" checked={Boolean(done[`g${g.id}`])} onChange={() => tick(`g${g.id}`)} /><span className="grow">{g.name}</span><span className="num">{g.need} {g.unit}</span>{g.short > 0 && <span className="chip rose">short {g.short}</span>}</label>)}</>}
       </>}
     </Modal>
