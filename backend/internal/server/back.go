@@ -682,7 +682,7 @@ func (a *App) registerBack(rt *router) {
 	})
 
 	poView := func(c *C, po store.Row) (M, error) {
-		lines, err := c.All(`SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ?`, po["id"])
+		lines, err := c.All(`SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? ORDER BY l.id`, po["id"])
 		if err != nil {
 			return nil, err
 		}
@@ -743,28 +743,26 @@ func (a *App) registerBack(rt *router) {
 	})
 	poSchema := valid.Ordered("supplierId", valid.Int(), "notes", valid.String().Trim().Max(300).Optional(),
 		"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Positive().Max(1e6), "costCents", valid.Number().Min(0).Max(1e6).Optional())).Min(1).Max(100))
-	rt.staff("POST /purchase-orders", "manager", func(c *C) error {
-		b, err := c.Body(poSchema)
+	// createDraftPo makes one draft supplier order (supplierId, notes, lines [{ingredientId, qty, costCents?}]) and audits it;
+	// gives the order view. Used by POST /purchase-orders and by catering orders (recipescale.go), as h.createDraftPo in Node.
+	createDraftPo := func(c *C, supplierID, notes any, lines []any) (M, error) {
+		ok, err := c.One(`SELECT 1 FROM suppliers WHERE id = ? AND active = 1`, supplierID)
 		if err != nil {
-			return err
-		}
-		ok, err := c.One(`SELECT 1 FROM suppliers WHERE id = ? AND active = 1`, b["supplierId"])
-		if err != nil {
-			return err
+			return nil, err
 		}
 		if ok == nil {
-			return bad("Pick a supplier")
+			return nil, bad("Pick a supplier")
 		}
-		r, err := c.Run(`INSERT INTO purchase_orders (supplier_id, notes, created_by) VALUES (?,?,?)`, b["supplierId"], orNil(b["notes"]), c.U.ID)
+		r, err := c.Run(`INSERT INTO purchase_orders (supplier_id, notes, created_by) VALUES (?,?,?)`, supplierID, orNil(notes), c.U.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		pid := r.LastID
-		for _, x := range b["lines"].([]any) {
+		for _, x := range lines {
 			l := x.(map[string]any)
 			g, err := c.One(`SELECT cost_cents FROM ingredients WHERE id = ?`, l["ingredientId"])
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if g == nil {
 				continue
@@ -774,17 +772,27 @@ func (a *App) registerBack(rt *router) {
 				cost = v
 			}
 			if _, err := c.Run(`INSERT INTO po_lines (po_id, ingredient_id, qty, cost_cents) VALUES (?,?,?,?)`, pid, l["ingredientId"], l["qty"], cost); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if err := c.Audit("po.create", fmt.Sprintf("PO %d", pid)); err != nil {
-			return err
+			return nil, err
 		}
 		po, err := c.Get(`SELECT * FROM purchase_orders WHERE id = ?`, pid)
 		if err != nil {
+			return nil, err
+		}
+		return poView(c, po)
+	}
+	a.G["createDraftPo"] = func(c *C, args ...any) (any, error) {
+		return createDraftPo(c, args[0], args[1], args[2].([]any))
+	}
+	rt.staff("POST /purchase-orders", "manager", func(c *C) error {
+		b, err := c.Body(poSchema)
+		if err != nil {
 			return err
 		}
-		v, err := poView(c, po)
+		v, err := createDraftPo(c, b["supplierId"], b["notes"], b["lines"].([]any))
 		if err != nil {
 			return err
 		}
