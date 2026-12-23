@@ -567,6 +567,9 @@ func (a *App) registerPriceDesk(rt *router) {
 			pricedeskCacheMu.Lock()
 			pricedeskCache[ck] = hit
 			pricedeskCacheMu.Unlock()
+			if err := c.pricedeskSaveRatingDay(data); err != nil {
+				return err
+			}
 		}
 		reps, err := c.All(`SELECT * FROM google_review_replies`)
 		if err != nil {
