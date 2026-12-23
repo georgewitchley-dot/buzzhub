@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
+import { heldQty } from './caterhold.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -302,7 +303,8 @@ export function registerBackbar({ app, staff, h }) {
   const nextRun = (x, today) => { for (let i = 0; i < 7; i += 1) { const d = addDays(today, i); if (dowOf(d) === x.dow && !(i === 0 && x.last_run === today)) return d; } return addDays(today, 7); };
   const linesFor = (x) => parseJ(x.lines, []).map((l) => {
     const g = db.prepare('SELECT id, name, unit, cost_cents, stock, par FROM ingredients WHERE id = ?').get(l.ingredientId); if (!g) return null;
-    const qty = x.mode === 'par' && g.par !== null && g.par !== undefined ? Math.max(0, r1(g.par - (g.stock || 0))) : l.qty;
+    // up to par: from what is available (stock less what catering holds set aside)
+    const qty = x.mode === 'par' && g.par !== null && g.par !== undefined ? Math.max(0, r1(g.par - ((g.stock || 0) - heldQty(g.id)))) : l.qty;
     return { ingredientId: g.id, name: g.name, unit: g.unit, setQty: l.qty, qty, costCents: g.cost_cents };
   }).filter(Boolean);
   staff.get('/standing-orders', mgr, (req, res) => {

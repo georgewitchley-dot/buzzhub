@@ -81,6 +81,50 @@ function Made({ r, cur }: { r: any; cur: string }) {
   );
 }
 
+const dayName = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '');
+
+/** Ingredients set aside for catering events: release them, or mark them used on or after the event. */
+function Holds({ d, reload }: { d: any; reload: () => void }) {
+  const toast = useToast();
+  const [showDone, setShowDone] = useState(false);
+  const act = async (h: any, what: 'release' | 'used') => {
+    const ask = what === 'used' ? `Take what was set aside for ${h.name} off your stock?` : `Release what was set aside for ${h.name}? It counts as available again.`;
+    if (!window.confirm(ask)) return;
+    try {
+      const r = await api(`/staff/catering-holds/${h.id}/${what}`, { method: 'POST', body: {} });
+      toast(what === 'used' ? `Taken off stock${r.untracked.length ? `. Not counted in stock, so left alone: ${r.untracked.join(', ')}` : ''}.` : 'Released.', 'ok');
+      reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const state = (h: any) => {
+    if (h.status === 'used') return <span className="chip teal">Used</span>;
+    if (h.status === 'released') return <span className="chip">Released</span>;
+    if (h.status === 'expired') return <span className="chip amber">Let go on its own</span>;
+    if (h.eventDate > d.today) return <span className="chip blue">Held</span>;
+    if (h.eventDate === d.today) return <span className="chip blue">Today</span>;
+    return <span className="chip amber" title={`If nobody marks it used or releases it, it lets go on its own on ${dayName(h.releaseOn)}.`}>Mark used or release</span>;
+  };
+  const Row = ({ h, done }: { h: any; done?: boolean }) => (
+    <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div></td>
+      <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}</td>
+      <td>{state(h)}</td>
+      <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
+        {h.canUse && <button className="btn sm" onClick={() => act(h, 'used')}>Used</button>}
+        <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button></>}</td></tr>
+  );
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h"><h3 className="grow">Set aside for catering</h3>
+        {d.done.length > 0 && <button className="btn ghost sm" onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide past events' : 'Show past events'}</button>}</div>
+      {d.holds.length === 0 ? <div className="panel-b muted">Nothing set aside right now. Work out an event below and press "Set aside" so its ingredients are not used or counted for reorders.</div> : (
+        <table className="list"><tbody>{d.holds.map((h: any) => <Row key={h.id} h={h} />)}</tbody></table>
+      )}
+      {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.</div>}
+      {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
+    </section>
+  );
+}
+
 export function CateringScale() {
   const { settings } = useCC();
   const cur = settings.currency;
@@ -97,6 +141,11 @@ export function CateringScale() {
   const [useOnOrder, setUseOnOrder] = useState(true);
   const [made, setMade] = useState<any>(null);
   const [ordering, setOrdering] = useState(false);
+  const [holds, reloadHolds] = useLive(['menu'], () => api('/staff/catering-holds'), []);
+  const [holdDate, setHoldDate] = useState('');
+  const [holdQty, setHoldQty] = useState<Record<number, string>>({});
+  const [holdId, setHoldId] = useState<number | null>(null);
+  const [holding, setHolding] = useState(false);
   useEffect(() => {
     if (!printing) return;
     document.body.classList.add('printing-prep');
@@ -125,7 +174,11 @@ export function CateringScale() {
     if (!lines.length) { toast('Pick at least one dish.', 'err'); return; }
     if (lines.some((l) => !(l.portions > 0))) { toast('Enter how many portions for each dish.', 'err'); return; }
     setBusy(true);
-    try { setSheet(await api('/staff/recipes/scale', { method: 'POST', body: { lines, name: name.trim() || undefined } })); setMade(null); } catch (e: any) { toast(e.message, 'err'); }
+    try {
+      const s = await api('/staff/recipes/scale', { method: 'POST', body: { lines, name: name.trim() || undefined } });
+      setSheet(s); setMade(null); setHoldId(null);
+      setHoldQty(Object.fromEntries(s.shopping.map((x: any) => [x.ingredientId, String(x.qty)])));
+    } catch (e: any) { toast(e.message, 'err'); }
     setBusy(false);
   };
   const order = async () => {
@@ -133,11 +186,24 @@ export function CateringScale() {
     if (!lines.length) return;
     setOrdering(true);
     try {
-      const r = await api('/staff/recipes/scale/order', { method: 'POST', body: { lines, name: name.trim() || undefined, subtractOnHand: useStock, subtractOnOrder: useOnOrder } });
+      const r = await api('/staff/recipes/scale/order', { method: 'POST', body: { lines, name: name.trim() || undefined, subtractOnHand: useStock, subtractOnOrder: useOnOrder, holdId: holdId ?? undefined } });
       setMade(r);
       toast(r.orders.length ? `${r.orders.length} draft supplier order${r.orders.length === 1 ? '' : 's'} made. Check and send ${r.orders.length === 1 ? 'it' : 'them'} in Purchasing.` : 'No supplier orders needed.', 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
     setOrdering(false);
+  };
+  const setAside = async () => {
+    if (!name.trim()) { toast('Give the event a name first (at the top).', 'err'); return; }
+    if (!holdDate) { toast('Pick the event date.', 'err'); return; }
+    const hl = sheet.shopping.map((x: any) => ({ ingredientId: x.ingredientId, qty: Number(holdQty[x.ingredientId] || 0) })).filter((l: any) => l.qty > 0);
+    if (hl.some((l: any) => Number.isNaN(l.qty))) { toast('Enter amounts as numbers.', 'err'); return; }
+    setHolding(true);
+    try {
+      const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl } });
+      setHoldId(h.id); reloadHolds();
+      toast(`Set aside for ${h.name}. These amounts won't be counted as available until the event.`, 'ok');
+    } catch (e: any) { toast(e.message, 'err'); }
+    setHolding(false);
   };
   const open = (quotes?.invoices || []).filter((q: any) => !['paid', 'cancelled'].includes(q.status));
   return (
@@ -178,6 +244,7 @@ export function CateringScale() {
           </div>
         </div>
       </section>
+      {holds && (holds.holds.length > 0 || holds.done.length > 0) && <Holds d={holds} reload={reloadHolds} />}
       {sheet && (
         <>
           <div className="grid-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 16 }}>
@@ -197,6 +264,25 @@ export function CateringScale() {
                   <button className="btn primary" disabled={ordering} onClick={order}><Icon name="bag" size={16} />{ordering ? 'Making orders…' : 'Make supplier orders'}</button>
                 </div>
                 {made && <Made r={made} cur={cur} />}
+              </div>
+            </section>
+          )}
+          {sheet.shopping.length > 0 && (
+            <section className="panel" style={{ marginBottom: 14 }}>
+              <div className="panel-h"><h3 className="grow">Set aside for this event</h3>{holdId && <span className="chip teal">Set aside</span>}</div>
+              <div className="panel-b" style={{ display: 'grid', gap: 10 }}>
+                <p className="muted" style={{ margin: 0 }}>Keep these amounts for {name.trim() || 'this event'} so they aren't used up or counted as available for reorders. Change any amount you won't need from stock.</p>
+                <table className="list"><tbody>{sheet.shopping.map((x: any) => (
+                  <tr key={x.ingredientId}><td>{x.name}</td>
+                    <td className="num"><input className="input" inputMode="decimal" style={{ width: 110, height: 32 }} value={holdQty[x.ingredientId] ?? ''} disabled={!!holdId}
+                      onChange={(e) => setHoldQty({ ...holdQty, [x.ingredientId]: e.target.value })} aria-label={`Amount of ${x.name} to set aside`} /> <span className="dim">{x.unit}</span></td></tr>
+                ))}</tbody></table>
+                <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
+                  <label className="field"><span>Event date</span><input className="input" type="date" value={holdDate} onChange={(e) => setHoldDate(e.target.value)} disabled={!!holdId} /></label>
+                  <span className="grow" />
+                  {holdId ? <span className="dim" style={{ fontSize: 13 }}>Set aside. Supplier orders above still count it as on hand for this event.</span>
+                    : <button className="btn primary" disabled={holding} onClick={setAside}>{holding ? 'Setting aside…' : 'Set aside'}</button>}
+                </div>
               </div>
             </section>
           )}

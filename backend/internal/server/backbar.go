@@ -434,7 +434,12 @@ func (c *C) backbarLinesFor(x store.Row) ([]backbarLine, error) {
 		setQty := f64(l["qty"])
 		qty := setQty
 		if str(x["mode"]) == "par" && g["par"] != nil {
-			qty = math.Max(0, backbarR1(f64(g["par"])-f64(g["stock"])))
+			// up to par: from what is available (stock less what catering holds set aside)
+			hq, err := c.caterholdQty(i64(g["id"]))
+			if err != nil {
+				return nil, err
+			}
+			qty = math.Max(0, backbarR1(f64(g["par"])-(f64(g["stock"])-hq)))
 		}
 		out = append(out, backbarLine{g["id"], g["name"], g["unit"], setQty, qty, g["cost_cents"]})
 	}

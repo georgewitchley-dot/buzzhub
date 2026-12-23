@@ -543,9 +543,26 @@ func (c *C) ownerPoTotal(poID any) (int64, error) {
 func (c *C) ownerAutoReorder(userID any) ([]any, error) {
 	s := c.S()
 	made := []any{}
-	low, err := c.All(`SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL AND stock <= low AND supplier_id IS NOT NULL`)
+	// what is available: stock less what catering holds set aside (caterhold.go)
+	all, err := c.All(`SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL AND supplier_id IS NOT NULL`)
 	if err != nil {
 		return nil, err
+	}
+	held, err := c.caterholdHeld(0)
+	if err != nil {
+		return nil, err
+	}
+	avail := func(g store.Row) float64 {
+		if e := held[i64(g["id"])]; e != nil {
+			return f64(g["stock"]) - e.qty
+		}
+		return f64(g["stock"])
+	}
+	low := []store.Row{}
+	for _, g := range all {
+		if avail(g) <= f64(g["low"]) {
+			low = append(low, g)
+		}
 	}
 	openRows, err := c.All(`SELECT l.ingredient_id FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id WHERE p.status IN ('draft','sent')`)
 	if err != nil {
@@ -569,7 +586,7 @@ func (c *C) ownerAutoReorder(userID any) ([]any, error) {
 		if g["par"] != nil {
 			par = f64(g["par"])
 		}
-		qty := math.Max(1, float64(roundJS((par-f64(g["stock"]))*100))/100)
+		qty := math.Max(1, float64(roundJS((par-avail(g))*100))/100)
 		sid := i64(g["supplier_id"])
 		if _, ok := bySup[sid]; !ok {
 			sids = append(sids, sid)
