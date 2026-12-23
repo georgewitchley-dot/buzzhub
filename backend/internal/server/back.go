@@ -126,19 +126,47 @@ func (c *C) backLowCheck(ingID any) error {
 	if err != nil || g == nil || g["stock"] == nil {
 		return err
 	}
-	if f64(g["stock"]) <= f64(g["low"]) && !truthy(g["low_alerted"]) {
+	// low means what is available (stock less what catering holds set aside, caterhold.go) is at or under the low mark
+	held, err := c.caterholdQty(i64(g["id"]))
+	if err != nil {
+		return err
+	}
+	avail := f64(g["stock"]) - held
+	if avail <= f64(g["low"]) && !truthy(g["low_alerted"]) {
 		if _, err := c.Run(`UPDATE ingredients SET low_alerted = 1 WHERE id = ?`, g["id"]); err != nil {
 			return err
 		}
+		body := fmt.Sprintf("%s is down to %s %s. Add it to a supplier order.", str(g["name"]), fmtJSNum(backRound(f64(g["stock"]), 2)), str(g["unit"]))
+		if held > 0 {
+			body = fmt.Sprintf("%s is down to %s %s after what is set aside for catering. Add it to a supplier order.", str(g["name"]), fmtJSNum(backRound(avail, 2)), str(g["unit"]))
+		}
 		c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": c.S()["business_name"] + ": running low",
-			"body": fmt.Sprintf("%s is down to %s %s. Add it to a supplier order.", str(g["name"]), fmtJSNum(backRound(f64(g["stock"]), 2)), str(g["unit"])),
-			"tag":  "ing-" + backJSStr(g["id"]), "url": "/purchasing"}, 0)
-	} else if f64(g["stock"]) > f64(g["low"]) && truthy(g["low_alerted"]) {
+			"body": body, "tag": "ing-" + backJSStr(g["id"]), "url": "/purchasing"}, 0)
+	} else if avail > f64(g["low"]) && truthy(g["low_alerted"]) {
 		if _, err := c.Run(`UPDATE ingredients SET low_alerted = 0 WHERE id = ?`, g["id"]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// backAdjustStock is adjustStock: sets an ingredient's stock to next, with its move, low check and audit. Used by stock
+// counts and by catering holds marked used (caterhold.go). Gives the new stock, rounded.
+func (c *C) backAdjustStock(g store.Row, next float64, reason, action, note string) (float64, error) {
+	cur := f64(g["stock"])
+	if _, err := c.Run(`UPDATE ingredients SET stock = ? WHERE id = ?`, next, g["id"]); err != nil {
+		return 0, err
+	}
+	if _, err := c.Run(`INSERT INTO ingredient_moves (ingredient_id, delta, reason, user_id) VALUES (?, ?, ?, ?)`, g["id"], next-cur, reason, c.U.ID); err != nil {
+		return 0, err
+	}
+	if err := c.backLowCheck(g["id"]); err != nil {
+		return 0, err
+	}
+	if err := c.Audit(action, fmt.Sprintf("%s: %s → %s %s%s", str(g["name"]), fmtJSNum(backRound(cur, 2)), fmtJSNum(backRound(next, 2)), str(g["unit"]), note)); err != nil {
+		return 0, err
+	}
+	return backRound(next, 2), nil
 }
 
 /* ---------- payroll ---------- */
@@ -391,6 +419,10 @@ func (a *App) registerBack(rt *router) {
 		if err != nil {
 			return nil, err
 		}
+		held, err := c.caterholdHeld(0)
+		if err != nil {
+			return nil, err
+		}
 		out := []M{}
 		for _, g := range rows {
 			u := used7[i64(g["id"])]
@@ -409,7 +441,15 @@ func (a *App) registerBack(rt *router) {
 			}
 			m["stock"], m["daysLeft"] = stock, daysLeft
 			m["used7"] = backRound(u, 2)
-			m["low"] = g["stock"] != nil && f64(g["stock"]) <= f64(g["low"])
+			hq, heldFor := 0.0, []M{}
+			if e := held[i64(g["id"])]; e != nil {
+				hq, heldFor = e.qty, e.holds
+			}
+			m["low"] = g["stock"] != nil && f64(g["stock"])-hq <= f64(g["low"])
+			m["held"], m["heldFor"], m["available"] = backRound(hq, 2), heldFor, nil
+			if g["stock"] != nil {
+				m["available"] = backRound(f64(g["stock"])-hq, 2)
+			}
 			out = append(out, m)
 		}
 		return out, nil
@@ -585,20 +625,12 @@ func (a *App) registerBack(rt *router) {
 		case "waste":
 			next, reason = cur-math.Abs(qty), "waste"
 		}
-		if _, err := c.Run(`UPDATE ingredients SET stock = ? WHERE id = ?`, next, g["id"]); err != nil {
-			return err
-		}
-		if _, err := c.Run(`INSERT INTO ingredient_moves (ingredient_id, delta, reason, user_id) VALUES (?, ?, ?, ?)`, g["id"], next-cur, reason, c.U.ID); err != nil {
-			return err
-		}
-		if err := c.backLowCheck(g["id"]); err != nil {
-			return err
-		}
-		if err := c.Audit("ingredient."+mode, fmt.Sprintf("%s: %s → %s %s", str(g["name"]), fmtJSNum(backRound(cur, 2)), fmtJSNum(backRound(next, 2)), str(g["unit"]))); err != nil {
+		stock, err := c.backAdjustStock(g, next, reason, "ingredient."+mode, "")
+		if err != nil {
 			return err
 		}
 		c.Notify("menu")
-		return c.JSON(M{"ok": true, "stock": backRound(next, 2)})
+		return c.JSON(M{"ok": true, "stock": stock})
 	})
 	recipeSchema := valid.Ordered("lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Positive().Max(10000))).Max(40))
 	rt.staff("PUT /recipes/{itemId}", "manager", func(c *C) error {
@@ -726,18 +758,30 @@ func (a *App) registerBack(rt *router) {
 			}
 			list = append(list, v)
 		}
-		gs, err := c.All(`SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL AND stock <= low`)
+		// what catering holds set aside is not available
+		gs, err := c.All(`SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL`)
+		if err != nil {
+			return err
+		}
+		held, err := c.caterholdHeld(0)
 		if err != nil {
 			return err
 		}
 		sugg := []M{}
 		for _, g := range gs {
+			hq := 0.0
+			if e := held[i64(g["id"])]; e != nil {
+				hq = e.qty
+			}
+			if f64(g["stock"])-hq > f64(g["low"]) {
+				continue
+			}
 			target := f64(g["low"]) * 3
 			if g["par"] != nil {
 				target = f64(g["par"])
 			}
 			sugg = append(sugg, M{"ingredientId": g["id"], "name": g["name"], "unit": g["unit"], "supplierId": g["supplier_id"], "stock": backRound(f64(g["stock"]), 2),
-				"qty": backRound(math.Max(1, target-f64(g["stock"])), 2), "costCents": g["cost_cents"]})
+				"held": backRound(hq, 2), "qty": backRound(math.Max(1, target-(f64(g["stock"])-hq)), 2), "costCents": g["cost_cents"]})
 		}
 		return c.JSON(M{"orders": list, "suggested": sugg, "emailEnabled": emailEnabled()})
 	})

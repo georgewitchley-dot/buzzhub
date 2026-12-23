@@ -396,6 +396,24 @@
   "scope": "account"
  },
  {
+  "run": "scheduled prices",
+  "key": "scheduled-prices",
+  "name": "Planned price changes",
+  "desc": "Changes menu prices at the date and time you planned, unless the price was changed by hand since.",
+  "every": "1m",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "catering holds",
+  "key": "catering-holds",
+  "name": "Let go of old catering holds",
+  "desc": "Frees ingredients set aside for a catering event 2 days after it, if nobody marked them used or released, and tells managers.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "price sweep",
   "key": "price-changes",
   "name": "Price change log",

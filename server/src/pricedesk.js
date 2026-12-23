@@ -55,7 +55,7 @@ const planSchema = z.object({
   round: z.enum(ROUNDS).default('none'),
 });
 
-function readPlan(body, parse) {
+export function readPlan(body, parse) {
   const b = parse(planSchema, body);
   if (b.mode === 'pct' && (b.amount < -50 || b.amount > 50)) throw err('Keep the change between -50% and +50%');
   if (b.mode === 'cents' && (!Number.isInteger(b.amount) || b.amount < -1000 || b.amount > 1000)) throw err('Keep the change between -$10.00 and +$10.00');
@@ -139,7 +139,23 @@ export function priceResults(days, nowMs = Date.now()) {
   return out;
 }
 
-const describe = (b) => `${b.mode === 'pct' ? `${b.amount > 0 ? '+' : ''}${b.amount}%` : `${b.amount > 0 ? '+' : '-'}$${(Math.abs(b.amount) / 100).toFixed(2)}`} on ${b.scope === 'all' ? 'the whole menu' : b.scope === 'category' ? b.category : `${b.itemIds.length} picked dishes`}${b.round === 'none' ? '' : `, rounded to ${b.round}`}`;
+/** Changes menu prices as one batch ({id, name, currentCents, newCents} each): the new price, a price_changes row with the
+ * batch id (so it shows in history, can be undone and gets its "Did it work?" result), price_seen, the audit and the menu
+ * refresh. Used by the planner's apply and by planned price changes when they come due (priceschedule.js). Gives the batch id. */
+export function applyPrices(change, user, ip, summary, notifyStaff) {
+  const batch = crypto.randomBytes(6).toString('hex'); const at = nowSql();
+  db.transaction(() => {
+    for (const r of change) {
+      db.prepare('UPDATE menu_items SET price_cents = ? WHERE id = ?').run(r.newCents, r.id);
+      db.prepare('INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, batch, user_id) VALUES (?,?,?,?,?,?,?)').run(r.id, r.name, r.currentCents, r.newCents, at, batch, user?.id ?? null);
+      db.prepare('INSERT INTO price_seen (item_id, cents) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET cents = excluded.cents').run(r.id, r.newCents);
+    }
+  })();
+  audit(user, 'menu.price_plan', `${change.length} prices: ${summary}`, ip); notifyStaff('menu');
+  return batch;
+}
+
+export const describe = (b) => `${b.mode === 'pct' ? `${b.amount > 0 ? '+' : ''}${b.amount}%` : `${b.amount > 0 ? '+' : '-'}$${(Math.abs(b.amount) / 100).toFixed(2)}`} on ${b.scope === 'all' ? 'the whole menu' : b.scope === 'category' ? b.category : `${b.itemIds.length} picked dishes`}${b.round === 'none' ? '' : `, rounded to ${b.round}`}`;
 
 /* ================= Google reviews ================= */
 const PLACES_BASE = () => (process.env.PLACES_API_BASE || 'https://places.googleapis.com/v1').replace(/\/$/, '');
@@ -242,15 +258,7 @@ export function registerPriceDesk({ staff, h }) {
     const plan = pricePlan(b);
     const change = plan.items.filter((r) => r.changeCents !== 0);
     if (!change.length) throw err('None of these prices would change');
-    const batch = crypto.randomBytes(6).toString('hex'); const at = nowSql();
-    db.transaction(() => {
-      for (const r of change) {
-        db.prepare('UPDATE menu_items SET price_cents = ? WHERE id = ?').run(r.newCents, r.id);
-        db.prepare('INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, batch, user_id) VALUES (?,?,?,?,?,?,?)').run(r.id, r.name, r.currentCents, r.newCents, at, batch, req.user.id);
-        db.prepare('INSERT INTO price_seen (item_id, cents) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET cents = excluded.cents').run(r.id, r.newCents);
-      }
-    })();
-    audit(req.user, 'menu.price_plan', `${change.length} prices: ${describe(b)}`, clientIp(req)); notifyStaff('menu');
+    const batch = applyPrices(change, req.user, clientIp(req), describe(b), notifyStaff);
     res.json({ batch, changed: change.length, unchanged: plan.items.length - change.length });
   });
   staff.get('/price-plan/history', mgr, (req, res) => {
