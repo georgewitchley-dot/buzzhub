@@ -28,6 +28,11 @@ func (a *App) registerWatchTrend(rt *router) {
 		if err != nil {
 			return err
 		}
+		// private notes per month (none when someone looks at their own months)
+		noteCount, err := c.watchNoteCounts(uid)
+		if err != nil {
+			return err
+		}
 		list := []M{}
 		flagged := 0
 		for i := months - 1; i >= 0; i-- {
@@ -56,7 +61,7 @@ func (a *App) registerWatchTrend(rt *router) {
 				sales, checks, flags = i64(p["salesCents"]), i64(p["checks"]), p["flags"].(int)
 			}
 			row := M{"month": month, "from": from, "to": to, "partial": last > t, "salesCents": sales, "checks": checks, "hasSales": sales > 0,
-				"teamSalesCents": team["salesCents"], "flags": flags, "flagged": flags > 0}
+				"teamSalesCents": team["salesCents"], "flags": flags, "flagged": flags > 0, "notes": noteCount[month]}
 			for _, k := range watchMetrics {
 				tk := team[k].(M)
 				if p != nil {

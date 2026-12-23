@@ -69,6 +69,21 @@ export function registerBinder({ app, staff, h }) {
           status: left === null ? 'ok' : left < 0 ? 'expired' : left <= 30 ? 'soon' : 'ok', verified: c.verified_by !== null, photo: c.photo_version !== '0' ? `/api/staff/certificates/${c.id}/photo?v=${c.photo_version}` : null };
       });
 
+    // Round 45: pest control. Sightings in the period plus any older one still open, and the pest control company's visits.
+    const pestVisit = (v) => ({ day: v.day, company: v.company, technician: v.technician || null, reportNo: v.report_no || null, findings: v.findings || null,
+      treatments: v.treatments || null, areas: v.areas || null, nextDue: v.next_due || null });
+    const pestStatus = h.pestStatus ? h.pestStatus() : { open: 0, nextDue: null, overdue: false, daysToNext: null };
+    const lastPest = db.prepare('SELECT * FROM pest_visits ORDER BY day DESC, id DESC LIMIT 1').get();
+    const pest = {
+      sightings: db.prepare(`SELECT s.day, s.area, s.pest, s.severity, s.note, s.resolution, s.resolved_at, u.name by_name, r.name resolved_by_name FROM pest_sightings s
+        LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.resolved_by WHERE (s.day >= ? AND s.day <= ?) OR s.resolved_at IS NULL ORDER BY s.day, s.id`).all(from, to)
+        .map((x) => ({ day: x.day, area: x.area, pest: x.pest, severity: x.severity, note: x.note || null, resolved: x.resolved_at !== null, resolvedAt: x.resolved_at || null,
+          resolution: x.resolution || null, by: x.by_name || null, resolvedBy: x.resolved_by_name || null })),
+      visits: db.prepare('SELECT * FROM pest_visits WHERE day >= ? AND day <= ? ORDER BY day, id').all(from, to).map(pestVisit),
+      lastVisit: lastPest ? pestVisit(lastPest) : null,
+      nextDue: pestStatus.nextDue, overdue: pestStatus.overdue, daysToNext: pestStatus.daysToNext,
+    };
+
     const out = readings.filter((r) => !r.ok);
     const body = {
       business: s.business_name, address: s.business_address || '', phone: s.business_phone || '', from, to, days,
@@ -78,10 +93,11 @@ export function registerBinder({ app, staff, h }) {
         safetyProblems: safety.filter((g) => g.status === 'problem' || g.status === 'overdue' || g.status === 'never').length,
         tempReadings: readings.length, tempsOut: out.length, tempsOutNoAction: out.filter((r) => !r.corrective).length,
         certsExpired: certificates.filter((c) => c.status === 'expired').length,
+        pestOpen: pestStatus.open,
       },
       services, permits, safety,
       temps: { units: unitList, readings: readings.map(({ unitId, ...r }) => r) },
-      certificates,
+      certificates, pest,
     };
     if (!pub) return body;
     // the inspector's copy: nothing private, staff as "Ann S.", photos only through the link
@@ -97,6 +113,8 @@ export function registerBinder({ app, staff, h }) {
         lastCheck: g.lastCheck ? { at: g.lastCheck.at, by: shortName(g.lastCheck.by), ok: g.lastCheck.ok, note: g.lastCheck.note || null } : null, nextDue: g.nextDue, status: g.status })),
       temps: { units: unitList, readings: readings.map(({ unitId, by, ...r }) => ({ ...r, by: shortName(by) })) },
       certificates: certificates.map((c, i) => ({ ...c, name: shortName(c.name), photo: c.photo ? `${base}/cert/${certRows[i].id}${q}` : null })),
+      pest: { ...pest, sightings: pest.sightings.map((x) => ({ ...x, by: shortName(x.by), resolvedBy: shortName(x.resolvedBy) })),
+        visits: pest.visits.map((v) => ({ ...v, technician: shortName(v.technician) })), lastVisit: pest.lastVisit ? { ...pest.lastVisit, technician: shortName(pest.lastVisit.technician) } : null },
     };
   };
 

@@ -1,6 +1,7 @@
 // Round 43: the inspector binder. Everything a health or fire inspector asks for, on one page: required service
 // visits with certificates, licenses and permits, fire and safety gear checks, temperature logs for the period and
 // the team's certificates. "Print / save as PDF" prints just the binder, in black on white.
+// Round 45: pest control (sightings in the period, anything still open, and the pest control company's visits).
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams } from 'react-router-dom';
@@ -44,6 +45,7 @@ function Binder({ d, allTemps, pub = false }: { d: any; allTemps: boolean; pub?:
         <span><b>{s.safetyProblems}</b> safety item{s.safetyProblems === 1 ? '' : 's'} needing a check</span>
         <span><b>{s.tempReadings}</b> temperature reading{s.tempReadings === 1 ? '' : 's'}, <b>{s.tempsOut}</b> out of range{s.tempsOutNoAction ? `, ${s.tempsOutNoAction} with no action written down` : ''}</span>
         <span><b>{s.certsExpired}</b> expired staff certificate{s.certsExpired === 1 ? '' : 's'}</span>
+        {s.pestOpen !== undefined && <span className={s.pestOpen ? 'binder-out' : ''}><b>{s.pestOpen}</b> pest sighting{s.pestOpen === 1 ? '' : 's'} not dealt with yet</span>}
       </div>
 
       <Section title="Required service visits" note="Hood cleaning, grease trap, fire suppression and others">
@@ -104,6 +106,8 @@ function Binder({ d, allTemps, pub = false }: { d: any; allTemps: boolean; pub?:
         )}
       </Section>
 
+      {d.pest && <PestSection p={d.pest} empty={empty} />}
+
       <Section title="Staff certificates" note="Food handler, food protection manager, alcohol server and others">
         {!d.certificates.length ? <None>{empty('No staff certificates on file. Staff can add theirs on the Certificates page.')}</None> : (
           <table className="list"><thead><tr><th>Person</th><th>Certificate</th><th>Number</th><th>Issued</th><th>Expires</th><th>Status</th></tr></thead>
@@ -117,10 +121,45 @@ function Binder({ d, allTemps, pub = false }: { d: any; allTemps: boolean; pub?:
   );
 }
 
+const SEVERITY: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+function PestSection({ p, empty }: { p: any; empty: (hint: string) => string }) {
+  const v = p.lastVisit;
+  return (
+    <Section title="Pest control" note="Sightings in the period, anything still open, and the pest control company's visits">
+      <div className="panel-b stack binder-pest" style={{ gap: 4, fontSize: 14 }}>
+        {v ? (
+          <>
+            <div><b>Last visit by the pest control company:</b> {nice(v.day)}, {v.company}{v.technician ? ` (${v.technician})` : ''}{v.reportNo ? `, report no. ${v.reportNo}` : ''}</div>
+            {v.treatments && <div><b>Treatments:</b> {v.treatments}</div>}
+            {v.findings && <div><b>Findings:</b> {v.findings}</div>}
+            {v.areas && <div><b>Areas:</b> {v.areas}</div>}
+            <div>{p.nextDue ? <>Next visit due <b className={p.overdue ? 'binder-out' : ''}>{nice(p.nextDue)}</b>{p.overdue ? ' (overdue)' : ''}</> : 'No next visit date on file.'}</div>
+          </>
+        ) : <div className="muted">{empty('No pest control company visit on record. Log visits on the Pest log page.')}</div>}
+      </div>
+      {p.visits.length > 1 && (
+        <table className="list"><thead><tr><th>Visit</th><th>Company</th><th>Report</th><th>Treatments and findings</th></tr></thead>
+          <tbody>{p.visits.map((x: any, i: number) => (
+            <tr key={i}><td>{nice(x.day)}</td><td>{x.company}{x.technician && <div className="dim" style={{ fontSize: 12 }}>{x.technician}</div>}</td><td>{x.reportNo || '—'}</td>
+              <td>{x.treatments || '—'}{x.findings && <div className="dim" style={{ fontSize: 12.5 }}>{x.findings}</div>}</td></tr>
+          ))}</tbody></table>
+      )}
+      {!p.sightings.length ? <None>No pest sightings in this period.</None> : (
+        <table className="list"><thead><tr><th>Date</th><th>Where</th><th>Pest</th><th>How bad</th><th>Seen by</th><th>What was done</th></tr></thead>
+          <tbody>{p.sightings.map((x: any, i: number) => (
+            <tr key={i} className={x.resolved ? '' : 'binder-bad'}><td>{nice(x.day)}</td><td>{x.area}</td>
+              <td><b>{cap(x.pest)}</b>{x.note && <div className="dim" style={{ fontSize: 12.5 }}>{x.note}</div>}</td><td>{SEVERITY[x.severity] || cap(x.severity)}</td><td>{x.by || '—'}</td>
+              <td>{x.resolved ? <>{x.resolution || 'Dealt with'}<div className="dim" style={{ fontSize: 12 }}>{nice(x.resolvedAt)}{x.resolvedBy ? ` by ${x.resolvedBy}` : ''}</div></> : <span className="binder-out">Not dealt with yet</span>}</td></tr>
+          ))}</tbody></table>
+      )}
+    </Section>
+  );
+}
+
 export function InspectorBinder() {
   const [days, setDays] = useState(30);
   const [allTemps, setAllTemps] = useState(true);
-  const [d] = useLive(['equipment', 'office', 'safety', 'checklists', 'certs'], () => api(`/staff/inspector-binder?days=${days}`), [days]);
+  const [d] = useLive(['equipment', 'office', 'safety', 'checklists', 'certs', 'pest'], () => api(`/staff/inspector-binder?days=${days}`), [days]);
   const [printing, setPrinting] = useState(false);
   useEffect(() => {
     if (!printing) return;

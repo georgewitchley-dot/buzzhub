@@ -14,13 +14,19 @@
 //  - Voids: void_log rows with kind 'void' (whole orders voided, with the amount and who voided it). The app voids whole
 //    orders only; there is no separate record of single items taken off, so voids are counted per order.
 //  - Refunds: the refunds table (amount and who refunded it), credited to refunds.user_id.
-import { db, getSettings, registerSchema, currentTz, forEachLocation } from './db.js';
+import { z } from 'zod';
+import { db, getSettings, registerSchema, currentTz, forEachLocation, audit } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 
 // The monthly summary sent to owners on the 1st (staff_watch_months remembers which months were sent).
 registerSchema((db) => {
   db.exec('CREATE TABLE IF NOT EXISTS staff_watch_months (month TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT \'\', at TEXT NOT NULL)');
+  // Round 45: a manager's private note on one person's month ("talked with them on the 3rd about comps"). Only managers
+  // and owners see them, never the person the note is about.
+  db.exec(`CREATE TABLE IF NOT EXISTS staff_watch_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, month TEXT NOT NULL, text TEXT NOT NULL,
+    talked_on TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE INDEX IF NOT EXISTS idx_staff_watch_notes_user ON staff_watch_notes(user_id, month);`);
 });
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -175,6 +181,8 @@ export function registerWatchReports({ staff, h }) {
     const t = today();
     const y0 = Number(t.slice(0, 4)); const m0 = Number(t.slice(5, 7));
     const u = db.prepare('SELECT id, name, role FROM users WHERE id = ?').get(uid);
+    // private notes per month (none when someone looks at their own months)
+    const noteCount = new Map(db.prepare('SELECT month, COUNT(*) n FROM staff_watch_notes WHERE user_id = ? AND user_id <> ? GROUP BY month').all(uid, req.user.id).map((r) => [r.month, r.n]));
     const list = [];
     for (let i = months - 1; i >= 0; i -= 1) {
       const idx = y0 * 12 + (m0 - 1) - i; const y = Math.floor(idx / 12); const m = (idx % 12) + 1;
@@ -184,7 +192,7 @@ export function registerWatchReports({ staff, h }) {
       const { team, people } = staffWatch(from, to);
       const p = people.find((x) => x.userId === uid);
       const row = { month, from, to, partial: last > t, salesCents: p ? p.salesCents : 0, checks: p ? p.checks : 0, hasSales: Boolean(p && p.salesCents > 0),
-        teamSalesCents: team.salesCents, flags: p ? p.flags : 0, flagged: Boolean(p && p.flags > 0) };
+        teamSalesCents: team.salesCents, flags: p ? p.flags : 0, flagged: Boolean(p && p.flags > 0), notes: noteCount.get(month) || 0 };
       for (const k of WATCH_METRICS) {
         row[k] = { count: p ? p[k].count : 0, cents: p ? p[k].cents : 0, pct: p ? p[k].pct : null, teamPct: team[k].pct, flag: p ? p[k].flag : false };
       }
@@ -192,6 +200,45 @@ export function registerWatchReports({ staff, h }) {
     }
     res.json({ userId: uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, months, from: list[0].from, to: t, minEvents: WATCH_MIN_EVENTS,
       flaggedMonths: list.filter((r) => r.flagged).length, trend: list });
+  });
+
+  /* ---------- private notes on a person's month (managers and owners only, never the person themselves) ---------- */
+  const monthLabel = (month) => `${MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+  const noteView = (n, me) => ({ id: n.id, month: n.month, text: n.text, talkedOn: n.talked_on || null, by: n.by_name || null, at: n.created_at,
+    mine: n.created_by === me.id, canDelete: n.created_by === me.id || me.role === 'owner' });
+  const noteSql = 'SELECT n.*, a.name by_name FROM staff_watch_notes n LEFT JOIN users a ON a.id = n.created_by';
+  staff.get('/watch-reports/staff/:id/notes', mgr, (req, res) => {
+    const uid = h.idParam(req);
+    const u = db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid);
+    const notes = uid === req.user.id ? [] : db.prepare(`${noteSql} WHERE n.user_id = ? ORDER BY n.month DESC, n.id DESC LIMIT 500`).all(uid).map((n) => noteView(n, req.user));
+    res.json({ userId: uid, name: u ? u.name : 'Unknown', canAdd: Boolean(u) && uid !== req.user.id, notes });
+  });
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const validDay = (d) => { if (typeof d !== 'string' || !DAY_RE.test(d)) return false; const x = new Date(`${d}T12:00:00Z`); return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d; };
+  const noteSchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Pick a month'), text: z.string().trim().min(1, 'Write a note').max(1000),
+    talkedOn: z.string().refine(validDay, 'Pick a valid date').nullable().optional() });
+  staff.post('/watch-reports/staff/:id/notes', mgr, (req, res) => {
+    const uid = h.idParam(req);
+    const u = db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid);
+    if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
+    if (uid === req.user.id) throw Object.assign(new Error("You can't add a note about yourself"), { status: 400 });
+    const b = h.parse(noteSchema, req.body);
+    const t = today();
+    if (b.month > t.slice(0, 7)) throw Object.assign(new Error('That month has not started yet'), { status: 400 });
+    if (b.talkedOn && b.talkedOn > t) throw Object.assign(new Error('That date is in the future'), { status: 400 });
+    const id = Number(db.prepare('INSERT INTO staff_watch_notes (user_id, month, text, talked_on, created_by) VALUES (?, ?, ?, ?, ?)').run(uid, b.month, b.text, b.talkedOn || null, req.user.id).lastInsertRowid);
+    audit(req.user, 'watch.note', `about ${u.name}, ${monthLabel(b.month)}`, h.clientIp(req));
+    h.notifyStaff('watchreports');
+    res.json(noteView(db.prepare(`${noteSql} WHERE n.id = ?`).get(id), req.user));
+  });
+  staff.delete('/watch-reports/notes/:id', mgr, (req, res) => {
+    const n = db.prepare('SELECT n.*, u.name about FROM staff_watch_notes n LEFT JOIN users u ON u.id = n.user_id WHERE n.id = ?').get(h.idParam(req));
+    if (!n || n.user_id === req.user.id) throw Object.assign(new Error('Not found'), { status: 404 });
+    if (n.created_by !== req.user.id && req.user.role !== 'owner') throw Object.assign(new Error('Only the person who wrote this note or an owner can delete it'), { status: 403 });
+    db.prepare('DELETE FROM staff_watch_notes WHERE id = ?').run(n.id);
+    audit(req.user, 'watch.note_delete', `about ${n.about || 'Unknown'}, ${monthLabel(n.month)}`, h.clientIp(req));
+    h.notifyStaff('watchreports');
+    res.json({ ok: true });
   });
 
   // Last month's summary (what the 1st-of-the-month notification says), and "send it now" for the owner.
