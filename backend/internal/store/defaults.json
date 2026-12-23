@@ -180,6 +180,7 @@
  "ot_weekly_hours": "40",
  "pace_alert": "0",
  "staff_watch_monthly": "1",
+ "review_alert_instant": "1",
  "pace_alert_hour": "13",
  "pace_alert_pct": "70",
  "sendhome_hours": "2",

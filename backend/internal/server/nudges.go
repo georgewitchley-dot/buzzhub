@@ -14,6 +14,7 @@ import (
 //   - "Send someone home": when, for the last few full hours of today, every hour had at least 2 people on the clock
 //     and sales per person on the clock stayed under the owner's target, managers get one push a day (settings
 //     sendhome_per_person_cents, 0 is off, and sendhome_hours). People on the clock come from commandStaffByHour.
+//     The push names who could go home by the labor screen's rule (morePickSendHome), or keeps "Someone could go home."
 //   - "Price change result": once a price change's 14-day "Did it work?" window is complete, the owner gets one push
 //     about it. Only windows completed in the last 3 days are pushed, so old changes never flood in.
 //   - Review reply speed: per month, how quickly low Google reviews got a reply marked.
@@ -142,13 +143,31 @@ func (c *C) nudgesSendHomeView(nowMS int64) (M, error) {
 	case on < nudgesMinStaff:
 		note = fmt.Sprintf("Fewer than %d people are on the clock now", nudgesMinStaff)
 	}
+	// who could go home, by the labor screen's rule (longest on first, keeping the minimum crew); none means the old text
+	suggest := []M{}
+	if target > 0 {
+		l, err := c.moreLaborNow()
+		if err != nil {
+			return nil, err
+		}
+		people, _ := l["people"].([]M)
+		suggest = morePickSendHome(people, s["staff_min"])
+	}
+	who := "Someone could go home."
+	if len(suggest) > 0 {
+		names := []string{}
+		for _, p := range suggest {
+			names = append(names, fmt.Sprintf("%s (%s h)", str(p["name"]), strconv.FormatFloat(f64(p["hours"]), 'f', -1, 64)))
+		}
+		who = strings.Join(names, " or ") + " could go home."
+	}
 	var text any
 	if target > 0 {
 		word := "hours"
 		if n == 1 {
 			word = "hour"
 		}
-		text = fmt.Sprintf("Sales per person on the clock have been under %s for %d %s (%d on, %s an hour). Someone could go home.", nudgesCash(target), n, word, on, nudgesCash(perVal))
+		text = fmt.Sprintf("Sales per person on the clock have been under %s for %d %s (%d on, %s an hour). %s", nudgesCash(target), n, word, on, nudgesCash(perVal), who)
 	}
 	sent, err := c.One(`SELECT text, at FROM sendhome_nudges WHERE day = ?`, today)
 	if err != nil {
@@ -159,7 +178,7 @@ func (c *C) nudgesSendHomeView(nowMS int64) (M, error) {
 		sentText, sentAt = sent["text"], sent["at"]
 	}
 	return M{"enabled": target > 0, "targetCents": target, "hours": n, "today": today, "hourNow": hourNow, "checked": hours, "onNow": on,
-		"perPersonCents": perPerson, "wouldSend": note == nil, "note": note, "text": text,
+		"perPersonCents": perPerson, "wouldSend": note == nil, "note": note, "text": text, "suggest": suggest,
 		"sentToday": sent != nil, "sentText": sentText, "sentAt": sentAt}, nil
 }
 

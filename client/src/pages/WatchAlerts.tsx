@@ -70,6 +70,7 @@ function SendHomeCard() {
               <td>{x.under ? <span className="chip amber">Under</span> : <span className="chip teal">OK</span>}</td></tr>
           ))}</tbody></table>
         )}
+        {p.enabled && p.suggest?.length > 0 && <div style={{ fontSize: 13.5 }}>Could go home: {p.suggest.map((x: any) => `${x.name} (${x.hours} h)`).join(' or ')}<span className="dim" style={{ fontSize: 12.5 }}> (on the clock longest, keeping your minimum crew)</span></div>}
         {p.enabled && <div className="dim" style={{ fontSize: 12.5 }}>{p.sentToday ? `Sent today: ${p.sentText}` : p.wouldSend ? 'Managers will get the nudge at the next check.' : p.note}</div>}
         <div className="row wrap" style={{ alignItems: 'flex-end', borderTop: '1px solid var(--line, #e5e7eb)', paddingTop: 12 }}>
           <F label="Sales per person each hour under ($)" grow={false}><input className="input" inputMode="decimal" placeholder="Off" style={{ width: 110 }} value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} /></F>

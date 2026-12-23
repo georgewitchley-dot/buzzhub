@@ -749,6 +749,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     donation_budget_cents: z.coerce.number().int().min(0).max(100_000_000),
     pace_alert: z.enum(['0', '1']),
     staff_watch_monthly: z.enum(['0', '1']),
+    review_alert_instant: z.enum(['0', '1']),
     pace_alert_pct: z.coerce.number().int().min(1).max(100),
     pace_alert_hour: z.coerce.number().int().min(0).max(23),
     sendhome_per_person_cents: z.coerce.number().int().min(0).max(10_000_000),

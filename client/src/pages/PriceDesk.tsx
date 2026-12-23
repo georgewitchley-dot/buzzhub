@@ -322,7 +322,7 @@ function ReviewsDesk() {
           <div className="panel-b dim" style={{ fontSize: 12.5 }}>Reviews of {w.stars} stars or fewer that nobody has marked as answered. Managers get one reminder about each after {w.afterDays} days.</div>
           <table className="list"><tbody>{w.reviews.map((rv: any) => (
             <tr key={rv.key}><td><b>{rv.author}</b> <span style={{ color: '#e0a400' }}>{stars(rv.rating)}</span>
-              <div className="dim" style={{ fontSize: 12 }}>{rv.days === 0 ? 'Today' : `${rv.days} ${rv.days === 1 ? 'day' : 'days'} ago`}{rv.remindedAt ? ' · reminder sent' : ''}</div>
+              <div className="dim" style={{ fontSize: 12 }}>{rv.days === 0 ? 'Today' : `${rv.days} ${rv.days === 1 ? 'day' : 'days'} ago`}{rv.alertedAt ? ' · alert sent' : ''}{rv.remindedAt ? ' · reminder sent' : ''}</div>
               {rv.text && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{rv.text}</div>}</td>
               <td className="num" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" onClick={() => getDraft(rv)}>Write a reply</button>
                 <div style={{ marginTop: 6 }}><button className="btn ghost sm" onClick={() => mark(rv, '')}>Mark replied</button></div></td></tr>
@@ -386,6 +386,9 @@ export function GoogleReviewsPanel({ f, setF }: { f: any; setF: any }) {
         </div>
       ) : <span className="dim" style={{ fontSize: 12.5 }}>Places API key: {setup?.keySet ? 'added by the owner' : 'not added yet (the owner adds it)'}.</span>}
       <span className="dim" style={{ fontSize: 12.5 }}>Used on Prices and reviews to show your latest Google reviews. The key is kept private and never shown again. Save the place ID with the Save button below.</span>
+      <label className="row" style={{ gap: 8, fontSize: 14 }}><input type="checkbox" checked={f.review_alert_instant !== '0'} onChange={(e) => setF({ ...f, review_alert_instant: e.target.checked ? '1' : '0' })} />
+        Tell managers and owners right away about a new 1 or 2 star review</label>
+      <span className="dim" style={{ fontSize: 12.5 }}>One push per review, as soon as we see it on Google. If nobody marks it replied, a second reminder still comes after 2 days.</span>
     </div></section>
   );
 }

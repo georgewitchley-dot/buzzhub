@@ -7,12 +7,15 @@
 // working when it expires or is turned off. Every bad, expired or turned-off link gets the same answer.
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { db, getSettings, localToday, audit, registerSchema, currentSlug } from './db.js';
+import { db, getSettings, localToday, audit, registerSchema, currentSlug, currentTz } from './db.js';
+import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 
 registerSchema((db) => {
   db.exec(`CREATE TABLE IF NOT EXISTS binder_links (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, days INTEGER NOT NULL, expires_at TEXT NOT NULL,
     created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), revoked_at TEXT, revoked_by INTEGER, views INTEGER NOT NULL DEFAULT 0, last_viewed_at TEXT)`);
+  // Round 45: when the link was first opened (the maker and owners get one push then)
+  if (!db.prepare('PRAGMA table_info(binder_links)').all().some((c) => c.name === 'first_viewed_at')) db.exec('ALTER TABLE binder_links ADD COLUMN first_viewed_at TEXT');
 });
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -103,7 +106,7 @@ export function registerBinder({ app, staff, h }) {
   staff.get('/inspector-binder', mgr, (req, res) => res.json(build(binderDays(req.query.days))));
 
   /* ===== read-only links for an inspector ===== */
-  const linkView = (l) => ({ id: l.id, days: l.days, createdAt: l.created_at, expiresAt: l.expires_at, by: l.by_name || null, views: l.views, lastViewedAt: l.last_viewed_at });
+  const linkView = (l) => ({ id: l.id, days: l.days, createdAt: l.created_at, expiresAt: l.expires_at, by: l.by_name || null, views: l.views, lastViewedAt: l.last_viewed_at, firstViewedAt: l.first_viewed_at || null });
   staff.get('/inspector-binder/links', mgr, (req, res) => {
     res.json(db.prepare("SELECT l.*, u.name by_name FROM binder_links l LEFT JOIN users u ON u.id = l.created_by WHERE l.revoked_at IS NULL AND l.expires_at > datetime('now') ORDER BY l.id DESC").all().map(linkView));
   });
@@ -132,9 +135,23 @@ export function registerBinder({ app, staff, h }) {
   };
   const gone = (res) => res.status(404).set('Cache-Control', 'no-store').json({ error: BINDER_LINK_GONE });
   const quiet = (res) => res.set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex, nofollow').set('Referrer-Policy', 'no-referrer');
+  /** The first time a link is opened: one push to the manager who made it and to the owners. Nothing about the viewer
+   *  is kept or sent, and a failed push never changes the inspector's answer. */
+  const openedPush = (l) => {
+    try {
+      if (!db.prepare("UPDATE binder_links SET first_viewed_at = datetime('now') WHERE id = ? AND first_viewed_at IS NULL").run(l.id).changes) return;
+      notifyStaff('binder');
+      const made = new Intl.DateTimeFormat('en-US', { timeZone: currentTz(), month: 'short', day: 'numeric' }).format(new Date(`${String(l.created_at).replace(' ', 'T')}Z`));
+      const msg = { title: `${getSettings().business_name}: binder link opened`, body: `The inspector opened your binder link (made ${made}).`, tag: `binder-open-${l.id}`, url: '/inspector-binder' };
+      pushToUsers(['owner'], msg).catch(() => {});
+      const by = l.created_by ? db.prepare('SELECT id, role FROM users WHERE id = ?').get(l.created_by) : null;
+      if (by && by.role !== 'owner') pushToUsers([by.role], msg, by.id).catch(() => {});
+    } catch { /* never break the public answer */ }
+  };
   app.get('/api/public/binder/:token', publicLimiter, (req, res) => {
     const l = linkFor(req.params.token); if (!l) return gone(res);
     db.prepare("UPDATE binder_links SET views = views + 1, last_viewed_at = datetime('now') WHERE id = ?").run(l.id);
+    openedPush(l);
     quiet(res).json({ ...build(l.days, req.params.token), expiresAt: l.expires_at });
   });
   const photo = (res, key) => {

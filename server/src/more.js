@@ -90,11 +90,17 @@ export function laborNow() {
   const target = Number(s.labor_target_pct || 25);
   const pct = sales ? Math.round((laborCents / sales) * 1000) / 10 : null;
   const onNow = people.filter((p) => p.on);
-  // suggest sending home the longest-on hourly staff while keeping at least the minimum crew
-  const minCrew = Math.max(1, Number(s.staff_min || 1));
-  const canGo = pct !== null && pct > target && onNow.length > minCrew ? onNow.filter((p) => p.role === 'staff' && p.rate > 0).sort((a, b) => b.hours - a.hours || b.rate - a.rate).slice(0, onNow.length - minCrew) : [];
   const perHour = onNow.reduce((a, p) => a + p.rate, 0);
-  return { salesCents: sales, laborCents, pct, targetPct: target, onNow: onNow.length, burnPerHourCents: perHour, people, suggestHome: canGo.slice(0, 2).map((p) => ({ name: p.name, hours: p.hours, savesPerHourCents: p.rate })) };
+  return { salesCents: sales, laborCents, pct, targetPct: target, onNow: onNow.length, burnPerHourCents: perHour, people, suggestHome: pct !== null && pct > target ? pickSendHome(people, s.staff_min) : [] };
+}
+/** Who could go home: the longest-on hourly staff on the clock (at most 2), always keeping at least the minimum crew
+ *  (setting staff_min). Shared by the labor screen and the "send someone home" push. */
+export function pickSendHome(people, staffMin) {
+  const onNow = people.filter((p) => p.on);
+  const minCrew = Math.max(1, Number(staffMin || 1));
+  if (!(onNow.length > minCrew)) return [];
+  return onNow.filter((p) => p.role === 'staff' && p.rate > 0).sort((a, b) => b.hours - a.hours || b.rate - a.rate).slice(0, onNow.length - minCrew)
+    .slice(0, 2).map((p) => ({ name: p.name, hours: p.hours, savesPerHourCents: p.rate }));
 }
 
 /* ---------- waste cost ---------- */

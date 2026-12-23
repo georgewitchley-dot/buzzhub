@@ -147,43 +147,62 @@ func (c *C) moreLaborNow() (M, error) {
 		pf = float64(roundJS(float64(laborCents)/float64(sales)*1000)) / 10
 		pct = pf
 	}
-	onNow := []person{}
+	onNow := 0
 	var perHour float64
 	for _, p := range people {
 		if p.on {
-			onNow = append(onNow, p)
+			onNow++
 			perHour += p.rate
-		}
-	}
-	minCrew := math.Max(1, plusNumOr(s["staff_min"], 1))
-	canGo := []person{}
-	if pct != nil && pf > target && float64(len(onNow)) > minCrew {
-		for _, p := range onNow {
-			if p.role == "staff" && p.rate > 0 {
-				canGo = append(canGo, p)
-			}
-		}
-		sort.SliceStable(canGo, func(i, j int) bool {
-			if canGo[i].hours != canGo[j].hours {
-				return canGo[i].hours > canGo[j].hours
-			}
-			return canGo[i].rate > canGo[j].rate
-		})
-		if n := len(onNow) - int(minCrew); n < len(canGo) {
-			canGo = canGo[:n]
-		}
-	}
-	home := []M{}
-	for i, p := range canGo {
-		if i < 2 {
-			home = append(home, M{"name": p.name, "hours": p.hours, "savesPerHourCents": plusNum(p.rate)})
 		}
 	}
 	pm := []M{}
 	for _, p := range people {
 		pm = append(pm, p.m)
 	}
-	return M{"salesCents": sales, "laborCents": laborCents, "pct": pct, "targetPct": plusNum(target), "onNow": len(onNow), "burnPerHourCents": plusNum(perHour), "people": pm, "suggestHome": home}, nil
+	home := []M{}
+	if pct != nil && pf > target {
+		home = morePickSendHome(pm, s["staff_min"])
+	}
+	return M{"salesCents": sales, "laborCents": laborCents, "pct": pct, "targetPct": plusNum(target), "onNow": onNow, "burnPerHourCents": plusNum(perHour), "people": pm, "suggestHome": home}, nil
+}
+
+// morePickSendHome is pickSendHome(): who could go home, the longest-on hourly staff on the clock (at most 2), always
+// keeping at least the minimum crew (setting staff_min). Shared by the labor screen and the "send someone home" push.
+// people are moreLaborNow's "people" entries.
+func morePickSendHome(people []M, staffMin string) []M {
+	onNow := []M{}
+	for _, p := range people {
+		if p["on"] == true {
+			onNow = append(onNow, p)
+		}
+	}
+	minCrew := math.Max(1, plusNumOr(staffMin, 1))
+	if !(float64(len(onNow)) > minCrew) {
+		return []M{}
+	}
+	canGo := []M{}
+	for _, p := range onNow {
+		if str(p["role"]) == "staff" && f64(p["rate"]) > 0 {
+			canGo = append(canGo, p)
+		}
+	}
+	sort.SliceStable(canGo, func(i, j int) bool {
+		hi, hj := f64(canGo[i]["hours"]), f64(canGo[j]["hours"])
+		if hi != hj {
+			return hi > hj
+		}
+		return f64(canGo[i]["rate"]) > f64(canGo[j]["rate"])
+	})
+	if n := len(onNow) - int(minCrew); n < len(canGo) {
+		canGo = canGo[:n]
+	}
+	home := []M{}
+	for i, p := range canGo {
+		if i < 2 {
+			home = append(home, M{"name": p["name"], "hours": p["hours"], "savesPerHourCents": plusNum(f64(p["rate"]))})
+		}
+	}
+	return home
 }
 
 func (c *C) moreItemCost(itemID any) (float64, error) {
