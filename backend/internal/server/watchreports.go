@@ -59,6 +59,144 @@ type watchPerson struct {
 	m                  map[string]*watchTally
 }
 
+// watchStaff is staffWatch(from, to): discounts, comps, voids and refunds per person between two local days (inclusive),
+// with the team totals.
+func (c *C) watchStaff(from, to string) (M, []M, error) {
+	people := map[int64]*watchPerson{}
+	order := []*watchPerson{}
+	person := func(uid int64) *watchPerson {
+		p := people[uid]
+		if p == nil {
+			p = &watchPerson{uid: uid, m: map[string]*watchTally{}}
+			for _, k := range watchMetrics {
+				p.m[k] = &watchTally{}
+			}
+			people[uid] = p
+			order = append(order, p)
+		}
+		return p
+	}
+	rows, err := c.All(`SELECT created_by uid, COUNT(*)::bigint checks, COALESCE(SUM(subtotal_cents),0)::bigint sales FROM orders WHERE status <> 'void' AND created_by IS NOT NULL
+		AND localdate(created_at) BETWEEN ? AND ? GROUP BY created_by`, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		p := person(i64(r["uid"]))
+		p.sales, p.checks = i64(r["sales"]), i64(r["checks"])
+	}
+	rows, err = c.All(`SELECT o.created_by uid, o.discount_cents d, (SELECT COALESCE(SUM(v.amount_cents),0)::bigint FROM void_log v WHERE v.order_id = o.id AND v.kind = 'comp') c
+		FROM orders o WHERE o.status <> 'void' AND o.created_by IS NOT NULL AND o.discount_cents > 0 AND localdate(o.created_at) BETWEEN ? AND ?`, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		d := i64(r["d"]) - i64(r["c"])
+		if d <= 0 {
+			continue
+		}
+		t := person(i64(r["uid"])).m["discount"]
+		t.cents += d
+		t.count++
+	}
+	rows, err = c.All(`SELECT user_id uid, kind, COUNT(*)::bigint n, COALESCE(SUM(amount_cents),0)::bigint cents FROM void_log WHERE user_id IS NOT NULL AND kind IN ('void','comp')
+		AND localdate(at) BETWEEN ? AND ? GROUP BY user_id, kind`, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		t := person(i64(r["uid"])).m[str(r["kind"])]
+		t.cents += i64(r["cents"])
+		t.count += i64(r["n"])
+	}
+	rows, err = c.All(`SELECT user_id uid, COUNT(*)::bigint n, COALESCE(SUM(amount_cents),0)::bigint cents FROM refunds WHERE user_id IS NOT NULL AND localdate(at) BETWEEN ? AND ? GROUP BY user_id`, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		t := person(i64(r["uid"])).m["refund"]
+		t.cents += i64(r["cents"])
+		t.count += i64(r["n"])
+	}
+	var teamSales, teamChecks int64
+	for _, p := range order {
+		teamSales += p.sales
+		teamChecks += p.checks
+	}
+	team := M{"salesCents": teamSales, "checks": teamChecks}
+	teamCents := map[string]int64{}
+	for _, k := range watchMetrics {
+		var cents, count int64
+		for _, p := range order {
+			cents += p.m[k].cents
+			count += p.m[k].count
+		}
+		teamCents[k] = cents
+		team[k] = M{"cents": cents, "count": count, "pct": watchPct(cents, teamSales)}
+	}
+	names := map[int64]store.Row{}
+	if len(order) > 0 {
+		args := []any{}
+		for _, p := range order {
+			args = append(args, p.uid)
+		}
+		us, err := c.All(fmt.Sprintf(`SELECT id, name, role FROM users WHERE id IN (%s)`, strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")), args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, u := range us {
+			names[i64(u["id"])] = u
+		}
+	}
+	type row struct {
+		m     M
+		name  string
+		uid   int64
+		sales int64
+		flags int
+	}
+	list := []row{}
+	for _, p := range order {
+		name := "Unknown"
+		var role any
+		if u := names[p.uid]; u != nil {
+			name, role = str(u["name"]), u["role"]
+		}
+		out := M{"userId": p.uid, "name": name, "role": role, "salesCents": p.sales, "checks": p.checks}
+		flags := 0
+		for _, k := range watchMetrics {
+			t := p.m[k]
+			// At least twice the team's share of sales, and enough times that it is not a one-off.
+			flag := t.count >= watchMinEvents && p.sales > 0 && teamSales > 0 && teamCents[k] > 0 &&
+				float64(t.cents)/float64(p.sales) >= 2*(float64(teamCents[k])/float64(teamSales))
+			out[k] = M{"cents": t.cents, "count": t.count, "pct": watchPct(t.cents, p.sales), "flag": flag}
+			if flag {
+				flags++
+			}
+		}
+		out["flags"] = flags
+		list = append(list, row{m: out, name: name, uid: p.uid, sales: p.sales, flags: flags})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if a.flags != b.flags {
+			return a.flags > b.flags
+		}
+		if a.sales != b.sales {
+			return a.sales > b.sales
+		}
+		if a.name != b.name {
+			return a.name < b.name
+		}
+		return a.uid < b.uid
+	})
+	ps := []M{}
+	for _, r := range list {
+		ps = append(ps, r.m)
+	}
+	return team, ps, nil
+}
+
 func (a *App) registerWatchReports(rt *router) {
 	today := func(c *C) (string, error) {
 		v, err := c.Val(`SELECT localtoday() d`)
@@ -72,137 +210,9 @@ func (a *App) registerWatchReports(rt *router) {
 			return err
 		}
 		from := addDays(to, -(days - 1))
-		people := map[int64]*watchPerson{}
-		order := []*watchPerson{}
-		person := func(uid int64) *watchPerson {
-			p := people[uid]
-			if p == nil {
-				p = &watchPerson{uid: uid, m: map[string]*watchTally{}}
-				for _, k := range watchMetrics {
-					p.m[k] = &watchTally{}
-				}
-				people[uid] = p
-				order = append(order, p)
-			}
-			return p
-		}
-		rows, err := c.All(`SELECT created_by uid, COUNT(*)::bigint checks, COALESCE(SUM(subtotal_cents),0)::bigint sales FROM orders WHERE status <> 'void' AND created_by IS NOT NULL
-			AND localdate(created_at) BETWEEN ? AND ? GROUP BY created_by`, from, to)
+		team, ps, err := c.watchStaff(from, to)
 		if err != nil {
 			return err
-		}
-		for _, r := range rows {
-			p := person(i64(r["uid"]))
-			p.sales, p.checks = i64(r["sales"]), i64(r["checks"])
-		}
-		rows, err = c.All(`SELECT o.created_by uid, o.discount_cents d, (SELECT COALESCE(SUM(v.amount_cents),0)::bigint FROM void_log v WHERE v.order_id = o.id AND v.kind = 'comp') c
-			FROM orders o WHERE o.status <> 'void' AND o.created_by IS NOT NULL AND o.discount_cents > 0 AND localdate(o.created_at) BETWEEN ? AND ?`, from, to)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			d := i64(r["d"]) - i64(r["c"])
-			if d <= 0 {
-				continue
-			}
-			t := person(i64(r["uid"])).m["discount"]
-			t.cents += d
-			t.count++
-		}
-		rows, err = c.All(`SELECT user_id uid, kind, COUNT(*)::bigint n, COALESCE(SUM(amount_cents),0)::bigint cents FROM void_log WHERE user_id IS NOT NULL AND kind IN ('void','comp')
-			AND localdate(at) BETWEEN ? AND ? GROUP BY user_id, kind`, from, to)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			t := person(i64(r["uid"])).m[str(r["kind"])]
-			t.cents += i64(r["cents"])
-			t.count += i64(r["n"])
-		}
-		rows, err = c.All(`SELECT user_id uid, COUNT(*)::bigint n, COALESCE(SUM(amount_cents),0)::bigint cents FROM refunds WHERE user_id IS NOT NULL AND localdate(at) BETWEEN ? AND ? GROUP BY user_id`, from, to)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			t := person(i64(r["uid"])).m["refund"]
-			t.cents += i64(r["cents"])
-			t.count += i64(r["n"])
-		}
-		var teamSales, teamChecks int64
-		for _, p := range order {
-			teamSales += p.sales
-			teamChecks += p.checks
-		}
-		team := M{"salesCents": teamSales, "checks": teamChecks}
-		teamCents := map[string]int64{}
-		for _, k := range watchMetrics {
-			var cents, count int64
-			for _, p := range order {
-				cents += p.m[k].cents
-				count += p.m[k].count
-			}
-			teamCents[k] = cents
-			team[k] = M{"cents": cents, "count": count, "pct": watchPct(cents, teamSales)}
-		}
-		names := map[int64]store.Row{}
-		if len(order) > 0 {
-			args := []any{}
-			for _, p := range order {
-				args = append(args, p.uid)
-			}
-			us, err := c.All(fmt.Sprintf(`SELECT id, name, role FROM users WHERE id IN (%s)`, strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")), args...)
-			if err != nil {
-				return err
-			}
-			for _, u := range us {
-				names[i64(u["id"])] = u
-			}
-		}
-		type row struct {
-			m     M
-			name  string
-			uid   int64
-			sales int64
-			flags int
-		}
-		list := []row{}
-		for _, p := range order {
-			name := "Unknown"
-			var role any
-			if u := names[p.uid]; u != nil {
-				name, role = str(u["name"]), u["role"]
-			}
-			out := M{"userId": p.uid, "name": name, "role": role, "salesCents": p.sales, "checks": p.checks}
-			flags := 0
-			for _, k := range watchMetrics {
-				t := p.m[k]
-				// At least twice the team's share of sales, and enough times that it is not a one-off.
-				flag := t.count >= watchMinEvents && p.sales > 0 && teamSales > 0 && teamCents[k] > 0 &&
-					float64(t.cents)/float64(p.sales) >= 2*(float64(teamCents[k])/float64(teamSales))
-				out[k] = M{"cents": t.cents, "count": t.count, "pct": watchPct(t.cents, p.sales), "flag": flag}
-				if flag {
-					flags++
-				}
-			}
-			out["flags"] = flags
-			list = append(list, row{m: out, name: name, uid: p.uid, sales: p.sales, flags: flags})
-		}
-		sort.SliceStable(list, func(i, j int) bool {
-			a, b := list[i], list[j]
-			if a.flags != b.flags {
-				return a.flags > b.flags
-			}
-			if a.sales != b.sales {
-				return a.sales > b.sales
-			}
-			if a.name != b.name {
-				return a.name < b.name
-			}
-			return a.uid < b.uid
-		})
-		ps := []M{}
-		for _, r := range list {
-			ps = append(ps, r.m)
 		}
 		return c.JSON(M{"days": days, "from": from, "to": to, "minEvents": watchMinEvents, "team": team, "people": ps})
 	})

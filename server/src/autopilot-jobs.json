@@ -90,6 +90,15 @@
   "scope": "account"
  },
  {
+  "run": "review reminders",
+  "key": "review-reminders",
+  "name": "Low review reminders",
+  "desc": "Reminds managers once when a Google review of 3 stars or fewer has waited 2 days for a reply.",
+  "every": "1h",
+  "group": "Guests",
+  "scope": "account"
+ },
+ {
   "run": "pro.deposits",
   "key": "deposit-release",
   "name": "Release unpaid deposits",
@@ -284,6 +293,15 @@
   "name": "Clear old clock-in photos",
   "desc": "Deletes clock-in photos after 60 days.",
   "every": "6h",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
+  "run": "staff watch month",
+  "key": "staff-watch-monthly",
+  "name": "Monthly staff watch",
+  "desc": "On the 1st of each month, tells the owner who stood out last month on discounts, comps, voids and refunds.",
+  "every": "10m",
   "group": "Team",
   "scope": "account"
  },

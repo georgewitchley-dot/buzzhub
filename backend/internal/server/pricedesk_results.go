@@ -1,9 +1,12 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"time"
+
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 )
 
 // Port of the "did the price change work?" results and the Google rating trend in pricedesk.js.
@@ -32,8 +35,33 @@ func pricedeskRateChange(before int64, beforeDays int, after int64, afterDays in
 	return float64(roundJS(float64(after*int64(beforeDays)*1000)/float64(int64(afterDays)*before)-1000)) / 10
 }
 
+// A change whose old price was put back (POST /price-desk/put-back/{id}) stays in the list with putBackAt; the put-back
+// itself (a price change with put_back_of set) is not listed. A change can be put back while the dish is still at the
+// new price and nothing changed its price after it.
+const pricedeskPutBackMinDays = 7
+
+// pricedeskPutBackBlock is putBackBlock: the dish's price now, and why the change can't be put back ("" when it can).
+func (c *C) pricedeskPutBackBlock(r map[string]any) (any, string, error) {
+	m, err := c.One(`SELECT price_cents FROM menu_items WHERE id = ?`, r["item_id"])
+	if err != nil {
+		return nil, "", err
+	}
+	if m == nil {
+		return nil, "This dish is no longer on the menu", nil
+	}
+	later, err := c.One(`SELECT 1 x FROM price_changes WHERE item_id = ? AND (at > ? OR (at = ? AND id > ?)) LIMIT 1`, r["item_id"], r["at"], r["at"], r["id"])
+	if err != nil {
+		return nil, "", err
+	}
+	now := i64(m["price_cents"])
+	if now != i64(r["new_cents"]) || later != nil {
+		return now, "The price has changed since", nil
+	}
+	return now, "", nil
+}
+
 func (c *C) pricedeskResults(days int, nowMS int64) ([]M, error) {
-	rows, err := c.All(`SELECT id, item_id, name, old_cents, new_cents, at, batch FROM price_changes WHERE at >= ? AND undone_at IS NULL AND old_cents <> new_cents ORDER BY at DESC, id DESC LIMIT 200`,
+	rows, err := c.All(`SELECT id, item_id, name, old_cents, new_cents, at, batch FROM price_changes WHERE at >= ? AND undone_at IS NULL AND put_back_of IS NULL AND old_cents <> new_cents ORDER BY at DESC, id DESC LIMIT 200`,
 		pricedeskSQLAt(nowMS-pricedeskResultLookback*pricedeskDayMS))
 	if err != nil {
 		return nil, err
@@ -79,10 +107,29 @@ func (c *C) pricedeskResults(days int, nowMS int64) ([]M, error) {
 		if oldC > 0 {
 			pricePct = float64(roundJS(float64((newC-oldC)*1000)/float64(oldC))) / 10
 		}
+		unitsPct, salesPct := pricedeskRateChange(bu, days, au, da), pricedeskRateChange(bs, days, as, da)
+		fell := func(v any) bool { f, ok := v.(float64); return ok && f < 0 }
+		back, err := c.One(`SELECT at FROM price_changes WHERE put_back_of = ? ORDER BY id DESC LIMIT 1`, r["id"])
+		if err != nil {
+			return nil, err
+		}
+		nowC, note, err := c.pricedeskPutBackBlock(r)
+		if err != nil {
+			return nil, err
+		}
+		var putBackAt, putBackNote any
+		if back != nil {
+			putBackAt = back["at"]
+		} else if note != "" {
+			putBackNote = note
+		}
 		out = append(out, M{"id": r["id"], "itemId": r["item_id"], "name": r["name"], "at": r["at"], "batch": orNil(r["batch"]), "oldCents": oldC, "newCents": newC,
 			"pricePct": pricePct, "daysAfter": da, "complete": da >= days,
 			"before": M{"units": bu, "salesCents": bs}, "after": M{"units": au, "salesCents": as},
-			"unitsPct": pricedeskRateChange(bu, days, au, da), "salesPct": pricedeskRateChange(bs, days, as, da)})
+			"unitsPct": unitsPct, "salesPct": salesPct,
+			// fewer sold or less taken per day, with at least a week after the change to go on (every window is 7 days or more)
+			"worse":    da >= pricedeskPutBackMinDays && (fell(unitsPct) || fell(salesPct)),
+			"nowCents": nowC, "putBackAt": putBackAt, "canPutBack": back == nil && note == "", "putBackNote": putBackNote})
 	}
 	return out, nil
 }
@@ -137,6 +184,58 @@ func (a *App) registerPriceDeskResults(rt *router) {
 			return err
 		}
 		return c.JSON(M{"days": days, "lookbackDays": pricedeskResultLookback, "changes": list})
+	})
+	// Put the old price back for one dish of a change (also one dish out of a planned batch, leaving the others as they are).
+	rt.staff("POST /price-desk/put-back/{id}", "owner", func(c *C) error {
+		id, err := c.ID()
+		if err != nil {
+			return err
+		}
+		if _, err := c.officePriceSweep(); err != nil {
+			return err
+		}
+		r, err := c.One(`SELECT * FROM price_changes WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			return notFound("Not found")
+		}
+		if truthy(r["undone_at"]) {
+			return conflict("That change was already undone")
+		}
+		done, err := c.One(`SELECT 1 x FROM price_changes WHERE put_back_of = ?`, r["id"])
+		if err != nil {
+			return err
+		}
+		if r["put_back_of"] != nil || done != nil {
+			return conflict("The old price was already put back")
+		}
+		oldC, newC := i64(r["old_cents"]), i64(r["new_cents"])
+		if oldC == newC {
+			return conflict("That change did not move the price")
+		}
+		_, note, err := c.pricedeskPutBackBlock(r)
+		if err != nil {
+			return err
+		}
+		if note != "" {
+			return conflict(note + ", so the old price was not put back")
+		}
+		if _, err := c.Run(`UPDATE menu_items SET price_cents = ? WHERE id = ?`, oldC, r["item_id"]); err != nil {
+			return err
+		}
+		if _, err := c.Run(`INSERT INTO price_changes (item_id, name, old_cents, new_cents, at, user_id, put_back_of) VALUES (?,?,?,?,?,?,?)`, r["item_id"], r["name"], newC, oldC, store.Now(), c.U.ID, r["id"]); err != nil {
+			return err
+		}
+		if err := c.pricedeskUpsertSeen(i64(r["item_id"]), oldC); err != nil {
+			return err
+		}
+		if err := c.Audit("menu.price_put_back", fmt.Sprintf("%s: $%s back to $%s", str(r["name"]), dollars(newC), dollars(oldC))); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		return c.JSON(M{"ok": true, "itemId": r["item_id"], "name": r["name"], "priceCents": oldC})
 	})
 	rt.staff("GET /reviews-desk/trend", "manager", func(c *C) error {
 		today, err := c.Val(`SELECT localtoday() d`)
