@@ -202,10 +202,22 @@ export function registerBack({ app, staff, h }) {
   staff.delete('/suppliers/:id', mgr, (req, res) => { db.prepare('UPDATE suppliers SET active = 0 WHERE id = ?').run(idParam(req)); res.json({ ok: true }); });
 
   function poView(po) {
-    const lines = db.prepare('SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ?').all(po.id);
+    const lines = db.prepare('SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? ORDER BY l.id').all(po.id);
     const sup = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(po.supplier_id);
     return { ...po, supplier: sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)) };
   }
+  /** Makes one draft supplier order ({supplierId, notes?, lines:[{ingredientId, qty, costCents?}]}) and audits it; gives the order view.
+   * Used by POST /purchase-orders and by catering orders (recipescale.js, as h.createDraftPo). */
+  function createDraftPo(b, user, ip) {
+    if (!db.prepare('SELECT 1 FROM suppliers WHERE id = ? AND active = 1').get(b.supplierId)) throw err('Pick a supplier');
+    const id = db.transaction(() => {
+      const pid = db.prepare('INSERT INTO purchase_orders (supplier_id, notes, created_by) VALUES (?,?,?)').run(b.supplierId, b.notes || null, user.id).lastInsertRowid;
+      for (const l of b.lines) { const g = db.prepare('SELECT cost_cents FROM ingredients WHERE id = ?').get(l.ingredientId); if (g) db.prepare('INSERT INTO po_lines (po_id, ingredient_id, qty, cost_cents) VALUES (?,?,?,?)').run(pid, l.ingredientId, l.qty, l.costCents ?? g.cost_cents); }
+      return pid;
+    })();
+    audit(user, 'po.create', `PO ${id}`, ip); return poView(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(id));
+  }
+  h.createDraftPo = createDraftPo;
   staff.get('/purchase-orders', mgr, (req, res) => {
     const list = db.prepare('SELECT * FROM purchase_orders ORDER BY id DESC LIMIT 50').all().map(poView);
     // suggestion: everything at or under its low mark, ordered up to par (or 3× low)
@@ -214,13 +226,7 @@ export function registerBack({ app, staff, h }) {
   });
   staff.post('/purchase-orders', mgr, (req, res) => {
     const b = parse(z.object({ supplierId: z.number().int(), notes: z.string().trim().max(300).optional(), lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().positive().max(1e6), costCents: z.number().min(0).max(1e6).optional() })).min(1).max(100) }), req.body);
-    if (!db.prepare('SELECT 1 FROM suppliers WHERE id = ? AND active = 1').get(b.supplierId)) throw err('Pick a supplier');
-    const id = db.transaction(() => {
-      const pid = db.prepare('INSERT INTO purchase_orders (supplier_id, notes, created_by) VALUES (?,?,?)').run(b.supplierId, b.notes || null, req.user.id).lastInsertRowid;
-      for (const l of b.lines) { const g = db.prepare('SELECT cost_cents FROM ingredients WHERE id = ?').get(l.ingredientId); if (g) db.prepare('INSERT INTO po_lines (po_id, ingredient_id, qty, cost_cents) VALUES (?,?,?,?)').run(pid, l.ingredientId, l.qty, l.costCents ?? g.cost_cents); }
-      return pid;
-    })();
-    audit(req.user, 'po.create', `PO ${id}`, clientIp(req)); res.json(poView(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(id)));
+    res.json(createDraftPo(b, req.user, clientIp(req)));
   });
   staff.post('/purchase-orders/:id/send', mgr, wrap(async (req, res) => {
     const po = db.prepare("SELECT * FROM purchase_orders WHERE id = ? AND status = 'draft'").get(idParam(req)); if (!po) throw err('This order was already sent', 409);

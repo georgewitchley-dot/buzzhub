@@ -172,7 +172,7 @@ export function Purchasing() {
   const { settings } = useCC();
   const cur = settings.currency;
   const toast = useToast();
-  const [tab, setTab] = useState('stock');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'stock');
   const [d, reload] = useLive(['menu'], () => api('/staff/ingredients'));
   const [pos, reloadPos] = useLive(['menu'], () => api('/staff/purchase-orders'));
   const [modal, setModal] = useState(null);
