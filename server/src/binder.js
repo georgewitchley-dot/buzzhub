@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { db, getSettings, localToday, audit, registerSchema, currentSlug, currentTz } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { ALLERGENS } from './reach.js';
 
 registerSchema((db) => {
   db.exec(`CREATE TABLE IF NOT EXISTS binder_links (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, days INTEGER NOT NULL, expires_at TEXT NOT NULL,
@@ -40,6 +41,20 @@ export const binderDays = (v) => {
   const n = Number(v);
   return n < 1 ? 30 : Math.min(365, n);
 };
+
+/** Round 46: the allergens on the menu. Every active dish with the allergens marked on it, only the allergens that are
+ *  used, the dishes with nothing marked at all (no allergens and no diet tags), and when allergen info was last changed. */
+export function binderAllergens() {
+  const list = (v) => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x.filter((a) => typeof a === 'string') : []; } catch { return []; } };
+  const dishes = db.prepare('SELECT id, name, category, sort, allergens, diet FROM menu_items WHERE active = 1').all()
+    .map((m) => ({ id: m.id, sort: m.sort ?? 0, name: m.name, category: m.category || '', allergens: list(m.allergens), noInfo: !list(m.allergens).length && !list(m.diet).length }))
+    .sort((a, b) => cmp(a.category, b.category) || a.sort - b.sort || cmp(a.name, b.name) || a.id - b.id)
+    .map(({ id, sort, ...d }) => d);
+  const seen = new Set(dishes.flatMap((d) => d.allergens));
+  const used = [...ALLERGENS.filter((a) => seen.has(a)), ...[...seen].filter((a) => !ALLERGENS.includes(a))];
+  const last = db.prepare("SELECT MAX(ts) t FROM audit WHERE action = 'menu.details'").get();
+  return { used, dishes, noInfo: dishes.filter((d) => d.noInfo).length, updatedAt: last?.t || null };
+}
 
 export function registerBinder({ app, staff, h }) {
   const { requireAuth, parse, idParam, clientIp, notifyStaff, publicBase, publicLimiter } = h;
@@ -87,6 +102,7 @@ export function registerBinder({ app, staff, h }) {
       nextDue: pestStatus.nextDue, overdue: pestStatus.overdue, daysToNext: pestStatus.daysToNext,
     };
 
+    const allergens = binderAllergens();
     const out = readings.filter((r) => !r.ok);
     const body = {
       business: s.business_name, address: s.business_address || '', phone: s.business_phone || '', from, to, days,
@@ -97,10 +113,11 @@ export function registerBinder({ app, staff, h }) {
         tempReadings: readings.length, tempsOut: out.length, tempsOutNoAction: out.filter((r) => !r.corrective).length,
         certsExpired: certificates.filter((c) => c.status === 'expired').length,
         pestOpen: pestStatus.open,
+        allergensNoInfo: allergens.noInfo,
       },
       services, permits, safety,
       temps: { units: unitList, readings: readings.map(({ unitId, ...r }) => r) },
-      certificates, pest,
+      certificates, pest, allergens,
     };
     if (!pub) return body;
     // the inspector's copy: nothing private, staff as "Ann S.", photos only through the link
