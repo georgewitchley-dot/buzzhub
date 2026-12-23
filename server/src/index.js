@@ -1130,7 +1130,9 @@ staff.put('/users/:id', requireAuth('manager'), wrap(async (req, res) => {
     .run(b.name ?? target.name, b.role ?? target.role, pinHash, b.active === undefined ? target.active : (b.active ? 1 : 0), sv, id);
   audit(req.user, 'user.update', `${target.name}${b.pin ? ' (PIN reset)' : ''}${b.active === false ? ' (disabled)' : ''}`, clientIp(req));
   io.to(`user:${id}`).emit('force-lock');
-  res.json({ ok: true });
+  // turned off while still holding keys, fobs or an alarm code: say so, and tell owners and managers
+  const stillHeld = b.active === false && target.active ? (G.leftWithGear?.(target) || []) : [];
+  res.json(stillHeld.length ? { ok: true, stillHeld } : { ok: true });
 }));
 staff.post('/users/:id/revoke', requireAuth('manager'), (req, res) => {
   const id = idParam(req);

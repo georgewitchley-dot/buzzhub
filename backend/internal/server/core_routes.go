@@ -1618,6 +1618,16 @@ func (a *App) registerCore(rt *router) {
 			return err
 		}
 		c.Emit("user:"+itoa(id), "force-lock", nil)
+		// turned off while still holding keys, fobs or an alarm code: say so, and tell owners and managers
+		if hasActive && !active && i64(t["active"]) == 1 {
+			held, err := c.leftWithGear(id, str(t["name"]))
+			if err != nil {
+				return err
+			}
+			if len(held) > 0 {
+				return c.JSON(M{"ok": true, "stillHeld": held})
+			}
+		}
 		return c.OK()
 	})
 	rt.staff("POST /users/{id}/revoke", "manager", func(c *C) error {

@@ -31,7 +31,7 @@ var (
 var (
 	officePermitKinds  = []string{"license", "permit", "insurance", "inspection", "lease", "other"}
 	officeContactKinds = []string{"repair", "supplier", "utility", "landlord", "security", "tech", "other"}
-	officeGearKinds    = []string{"key", "device", "radio", "uniform", "tool", "other"}
+	officeGearKinds    = []string{"key", "fob", "alarm_code", "device", "radio", "uniform", "tool", "other"}
 )
 
 // officeHoursOK checks the hours_week setting: [] or 7 entries, each null or {open, close} as HH:MM.
@@ -566,6 +566,9 @@ func (a *App) registerOffice(rt *router) {
 		if err != nil {
 			return err
 		}
+		if str(b["kind"]) == "alarm_code" && (alarmDigitsRx.MatchString(str(b["name"])) || alarmDigitsRx.MatchString(str(b["tag"])) || alarmDigitsRx.MatchString(str(b["notes"]))) {
+			return bad(noAlarmCode)
+		}
 		r, err := c.Run(`INSERT INTO gear (name, kind, tag, notes) VALUES (?,?,?,?)`, b["name"], b["kind"], officeBlank(b["tag"]), officeBlank(b["notes"]))
 		if err != nil {
 			return err
@@ -686,6 +689,7 @@ func (a *App) registerOffice(rt *router) {
 		}
 		return c.JSON(rows)
 	})
+	a.registerGearCollect(rt)
 	rt.staff("GET /office/gear/mine", "staff", func(c *C) error {
 		rows, err := c.All(`SELECT g.id, g.name, g.kind, g.tag FROM gear_loans l JOIN gear g ON g.id = l.gear_id WHERE l.user_id = ? AND l.back_at IS NULL ORDER BY g.name`, c.U.ID)
 		if err != nil {

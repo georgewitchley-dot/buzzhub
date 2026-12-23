@@ -990,7 +990,8 @@ func (a *App) registerOwner(rt *router) {
 		return c.OK()
 	})
 	rt.staff("POST /equipment/{id}/events", "staff", func(c *C) error {
-		b, err := c.Body(valid.Ordered("kind", valid.Enum("service", "repair", "issue", "note"), "notes", valid.String().Trim().Max(500).Optional(), "costCents", valid.Int().Min(0).Max(10_000_000).Default(0)))
+		b, err := c.Body(valid.Ordered("kind", valid.Enum("service", "repair", "issue", "note"), "notes", valid.String().Trim().Max(500).Optional(), "costCents", valid.Int().Min(0).Max(10_000_000).Default(0),
+			"certNumber", valid.String().Trim().Max(60).Optional(), "photo", valid.String().Max(400000).Optional()))
 		if err != nil {
 			return err
 		}
@@ -1005,6 +1006,23 @@ func (a *App) registerOwner(rt *router) {
 		if e == nil {
 			return notFound("Not found")
 		}
+		var photo []byte
+		if p := str(b["photo"]); p != "" {
+			if !stationJpegRE.MatchString(p) {
+				return bad("Bad photo")
+			}
+			raw := p[strings.Index(p, ",")+1:]
+			if photo, err = base64.StdEncoding.DecodeString(raw); err != nil {
+				photo, _ = base64.RawStdEncoding.DecodeString(strings.TrimRight(raw, "="))
+			}
+			if len(photo) < 3 || photo[0] != 0xff || photo[1] != 0xd8 || photo[2] != 0xff {
+				return bad("That photo could not be read")
+			}
+		}
+		hasPhoto := 0
+		if photo != nil {
+			hasPhoto = 1
+		}
 		cost := i64(b["costCents"])
 		if cost != 0 && !ownerIsMgr(c.U.Role) {
 			cost = 0
@@ -1014,8 +1032,14 @@ func (a *App) registerOwner(rt *router) {
 		if kind == "issue" {
 			status = "open"
 		}
-		if _, err := c.Run(`INSERT INTO equipment_events (equipment_id, kind, notes, cost_cents, status, user_id) VALUES (?,?,?,?,?,?)`, e["id"], kind, orNil(b["notes"]), cost, status, c.U.ID); err != nil {
+		ev, err := c.Run(`INSERT INTO equipment_events (equipment_id, kind, notes, cost_cents, status, user_id, cert_number, has_photo) VALUES (?,?,?,?,?,?,?,?)`, e["id"], kind, orNil(b["notes"]), cost, status, c.U.ID, orNil(b["certNumber"]), hasPhoto)
+		if err != nil {
 			return err
+		}
+		if photo != nil {
+			if _, err := c.Run(`INSERT INTO assets (key, mime, data) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET mime=excluded.mime, data=excluded.data, updated_at=datetime('now')`, fmt.Sprintf("eqcert:%d", ev.LastID), "image/jpeg", photo); err != nil {
+				return err
+			}
 		}
 		if kind == "service" {
 			if _, err := c.Run(`UPDATE equipment SET last_service = ? WHERE id = ?`, c.ownerToday(), e["id"]); err != nil {
@@ -1045,6 +1069,26 @@ func (a *App) registerOwner(rt *router) {
 		c.Notify("equipment")
 		return c.OK()
 	})
+	rt.staff("GET /equipment-events/{id}/photo", "staff", func(c *C) error {
+		id, err := c.ID()
+		if err != nil {
+			return err
+		}
+		r, err := c.One(`SELECT mime, data FROM assets WHERE key = ?`, fmt.Sprintf("eqcert:%d", id))
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			c.W.WriteHeader(404)
+			return nil
+		}
+		c.W.Header().Set("Content-Type", str(r["mime"]))
+		c.W.Header().Set("Cache-Control", "private, max-age=3600")
+		data, _ := r["data"].([]byte)
+		_, _ = c.W.Write(data)
+		return nil
+	})
+	a.registerRequiredServices(rt)
 
 	/* ===== auto reorder ===== */
 	rt.staff("POST /purchase-orders/auto", "manager", func(c *C) error {
@@ -1533,16 +1577,18 @@ func (a *App) registerOwner(rt *router) {
 						over = over || i64(e["dueInDays"]) < 0
 					}
 				}
-				if len(due) > 0 {
+				// required services (hood, grease trap, fire suppression) with no visit on record yet get a nudge too
+				never, err := c.All(`SELECT name FROM equipment WHERE active = 1 AND required_kind IS NOT NULL AND last_service IS NULL ORDER BY id`)
+				if err != nil {
+					return err
+				}
+				if len(due) > 0 || len(never) > 0 {
 					word := "due soon"
 					if over {
 						word = "overdue"
 					}
 					var parts []string
-					for i, e := range due {
-						if i == 3 {
-							break
-						}
+					for _, e := range due {
 						d := i64(e["dueInDays"])
 						switch {
 						case d < 0:
@@ -1552,6 +1598,12 @@ func (a *App) registerOwner(rt *router) {
 						default:
 							parts = append(parts, fmt.Sprintf("%s in %d days", str(e["name"]), d))
 						}
+					}
+					for _, e := range never {
+						parts = append(parts, str(e["name"])+": no visit on record")
+					}
+					if len(parts) > 3 {
+						parts = parts[:3]
 					}
 					c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": name + ": equipment service " + word, "body": strings.Join(parts, ", "), "tag": "equipment", "url": "/equipment"}, 0)
 				}
