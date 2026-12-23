@@ -687,3 +687,13 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Catering on order:** `subtractOnOrder` on `POST /recipes/scale/order` counts what is still to come on sent purchase orders.
 - **Staff trend:** `GET /watch-reports/staff/:id/trend?months=`.
 - **Command Center:** `/command/hours/:hour` adds `lastWeek` and each order's `clock` (business time); new Today widget `inspect` (shown by default) from the inspector binder summary.
+
+### Round 45: who could go home, inspector opened, instant low review alert, catering holds, planned price changes, staff month notes, pest control in the binder, When you sell, daily sales goal
+- **Send-home names:** the labor screen's rule is shared (`pickSendHome` in more.js, `morePickSendHome` in more.go); the send-home push and `GET /watch-alerts/send-home` (`suggest`) name up to two people. The nudge skips the labor-% check (it already knows the hours are slow).
+- **Inspector opened the link:** `binder_links.first_viewed_at` (migration 0035) set once; owners and the link's maker get a push. Nothing about the viewer is kept.
+- **Instant low review alert:** setting `review_alert_instant` (default on); 1–2 star reviews posted in the last 7 days push managers and owners on first sight (`google_reviews_seen.alerted_at`); the 2-day reminder then starts "Still no reply."
+- **Catering holds:** `catering_holds`, `catering_hold_lines` (migration 0036); `GET/POST /catering-holds`, `.../:id/release|used`, `.../check`; held amounts are left out of low stock, auto reorder, suggested orders, par standing orders and other events' catering lists; job `catering-holds` expires holds 2 days after the event. Shared stock helper `adjustStock` / `backAdjustStock`.
+- **Planned price changes:** `price_schedules`, `price_schedule_items` (0036); `GET/POST /price-schedule`, `.../:id/cancel`, `.../check`; job `scheduled-prices` (every minute) applies through the same code as the planner (`applyPrices` / `pricedeskApply`); skipped when the price was changed by hand since.
+- **Staff month notes:** `staff_watch_notes` (0037); `GET/POST /watch-reports/staff/:id/notes`, `DELETE /watch-reports/notes/:id`; never shown to the person they're about; audit without the text; trend months carry `notes`.
+- **Pest control in the inspector binder:** `pest` section (sightings, visits, last visit, next due) and `summary.pestOpen`, in the binder and the inspector's link copy (short names).
+- **Command Center:** Sales → When you sell (`GET /command/heatmap?weeks=`) and daily sales goals (`GET/PUT /command/goals`, owner; table `command_goals`, migration 0038); `/command/hours` adds `goal` per hour, `soFar.goal` and `goalDay`.
