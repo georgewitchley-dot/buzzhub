@@ -23,3 +23,13 @@ Before committing a server change:
    `tests/run_all.sh`. Needs a local Postgres on port 54329; setup and details in `tests/README.md`.
 
 How to port Node code to Go: `backend/PORTING.md`.
+
+## Rules for every repository
+- Every repository has a CLAUDE.md. When the owner states a new rule or changes one, add it to the CLAUDE.md of each repository it applies to, in the same change.
+- Never send the owner's or anyone else's personal details (names, emails, phone numbers) to outside services. Keep the owner's email address out of code, commits and pull requests.
+- No real customer, client or employee names in code, tests, commits or pull requests. Tests use made-up names such as "Ann Sample" or "Pat Example".
+- No AI model names or IDs in code, commits or pull requests.
+- Never commit secrets. Do not read hosting variables with a tool that shows their values.
+- Never force-push or rewrite history. Stop only the processes you started.
+- Work on a branch and open each pull request as a draft.
+- **Merging:** the owner merges pull requests in this repository. Leave them as drafts with the checks passing.
