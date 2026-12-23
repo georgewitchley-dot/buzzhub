@@ -140,7 +140,7 @@ export function StaffAdmin() {
   const toast = useToast();
   const [people, reload] = useLive([], () => api('/staff/users'));
   const [edit, setEdit] = useState(undefined);
-  const call = async (path, method, body, msg) => { try { await api(path, { method, body }); toast(msg, 'ok'); reload(); } catch (e) { toast(e.message, 'err'); } };
+  const call = async (path, method, body, msg) => { try { const r = await api(path, { method, body }); toast(msg, 'ok'); if (r?.stillHeld?.length) toast(`Still has: ${r.stillHeld.map((g) => g.name + (g.kind === 'alarm_code' ? ' (alarm code)' : '')).join(', ')}. See Keys and gear to collect it.`, 'err'); reload(); } catch (e) { toast(e.message, 'err'); } };
   return (
     <>
       <PageHead title="Staff" sub="Everyone signs in with their own PIN, so every action in the security log has a name on it."><button className="btn primary" onClick={() => setEdit(null)}>Add a team member</button></PageHead>

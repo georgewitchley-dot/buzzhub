@@ -225,7 +225,7 @@ export function Leavers() {
   const save = () => run(toast, api(add.id ? `/staff/leavers/${add.id}` : '/staff/leavers', { method: add.id ? 'PUT' : 'POST', body: { ...add, userId: Number(add.userId) } }), 'Saved').then((r) => { if (r) { setAdd(null); reload(); } });
   const step = (l: any, s: string, done: boolean) => run(toast, api(`/staff/leavers/${l.id}/step`, { method: 'POST', body: { step: s, done } })).then(reload);
   const clear = (l: any) => run(toast, api(`/staff/leavers/${l.id}/clear-shifts`, { method: 'POST' })).then((r) => { if (r) { toast(`${r.removed} shift${r.removed === 1 ? '' : 's'} taken off the schedule`, 'ok'); reload(); } });
-  const pinOff = (l: any) => { if (window.confirm(`Turn off ${l.name}'s PIN? They won't be able to clock in or sign in.`)) run(toast, api(`/staff/users/${l.userId}`, { method: 'PUT', body: { active: false } }), 'PIN turned off').then(reload); };
+  const pinOff = (l: any) => { if (window.confirm(`Turn off ${l.name}'s PIN? They won't be able to clock in or sign in.`)) run(toast, api(`/staff/users/${l.userId}`, { method: 'PUT', body: { active: false } }), 'PIN turned off').then((r) => { if (r?.stillHeld?.length) toast(`${l.name} still has: ${r.stillHeld.map((g) => g.name + (g.kind === 'alarm_code' ? ' (alarm code)' : '')).join(', ')}`, 'err'); reload(); }); };
   const close = (l: any) => run(toast, api(`/staff/leavers/${l.id}/close`, { method: 'POST' }), 'All done').then(reload);
   const remove = (l: any) => run(toast, api(`/staff/leavers/${l.id}`, { method: 'DELETE' }), 'Removed').then(reload);
   const open = d.list.filter((l: any) => !l.closedAt); const closed = d.list.filter((l: any) => l.closedAt);
