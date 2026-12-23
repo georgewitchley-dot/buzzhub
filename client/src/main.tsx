@@ -25,6 +25,7 @@ import PayPhone from './pages/PayPhone';
 import { GiftPage, OrderOnline, TableOrder } from './pages/OrderOnline';
 import { ClaimPage, PublicSds } from './pages/Sidework';
 import { SpotCheck } from './pages/TeamCare';
+import { InspectPage } from './pages/InspectorBinder';
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
@@ -62,6 +63,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/sds" element={<PublicSds />} />
           <Route path="/c/:token" element={<ClaimPage />} />
           <Route path="/spot/:token" element={<SpotCheck />} />
+          <Route path="/inspect/:token" element={<InspectPage />} />
           <Route path="/*" element={<CommandCenter />} />
         </Routes>
       </BrowserRouter>

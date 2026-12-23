@@ -198,6 +198,10 @@ func (c *C) leftWithGear(userID any, name string) ([]store.Row, error) {
 			parts = append(parts, str(g["name"]))
 		}
 	}
+	// a task to change the lock, reprogram the fob or change the code
+	if err := c.lockchangeForLeaver(userID); err != nil {
+		return nil, err
+	}
 	c.alertOwners(fmt.Sprintf("%s: %s still has keys or codes", c.S()["business_name"], name), fmt.Sprintf("%s left and still has: %s.%s", name, strings.Join(parts, ", "), code), "gear")
 	return held, nil
 }

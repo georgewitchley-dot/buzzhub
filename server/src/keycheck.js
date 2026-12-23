@@ -83,6 +83,7 @@ export function registerKeyCheck({ staff, h }) {
     } else {
       db.prepare("UPDATE gear_loans SET check_pending = 0, gone_at = datetime('now') WHERE id = ?").run(l.id);
       audit(user, 'gear.checkin_gone', l.name, ip);
+      h.lockChangeOpen?.(l.id, 'gone'); // change the lock, reprogram the fob or change the code
       const what = l.kind === 'alarm_code' ? `the code for ${l.name}` : l.name;
       tellManagers(`${biz()}: ${user.name} no longer has ${what}`, `${first(user.name)} says they don't have ${what} anymore. Find out where it went${l.kind === 'key' ? ', or change the lock' : l.kind === 'alarm_code' ? ' and delete their code at the panel' : ''}.`, `gearcheck-${l.id}`);
     }
@@ -124,6 +125,7 @@ export function registerKeyCheck({ staff, h }) {
     if (!l) throw err('Not found', 404);
     if (!l.gone_at || l.back_at) throw err('This one is not flagged', 409);
     db.prepare("UPDATE gear_loans SET gone_at = NULL, confirmed_at = datetime('now') WHERE id = ?").run(l.id);
+    h.lockChangeDrop?.(l.id, req.user);
     audit(req.user, 'gear.checkin_clear', `${l.name} still with ${l.user_name || 'someone'}`, clientIp(req)); notifyStaff('office'); res.json({ ok: true });
   });
 }

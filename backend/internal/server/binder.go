@@ -3,12 +3,20 @@ package server
 // Port of binder.js (round 43): the inspector binder. One page for a health or fire inspection, gathered from what
 // BuzzHub already keeps: required service visits with the vendor's certificate, licenses and permits, fire and
 // safety gear checks, temperature logs for the chosen period, and the team's food handler and other certificates.
+// Round 44: a read-only link for an inspector (/inspect/{token}); only a SHA-256 hash of the token is stored.
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
+
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
 )
 
 func init() { modules = append(modules, (*App).registerBinder) }
@@ -27,10 +35,42 @@ func binderDays(v string) int {
 	return min(365, n)
 }
 
-func (a *App) registerBinder(rt *router) {
-	rt.staff("GET /inspector-binder", "manager", func(c *C) error {
+const binderLinkGone = "This link has expired"
+
+var (
+	binderTokenRx = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	binderNumRx   = regexp.MustCompile(`^\d{1,15}$`)
+)
+
+func binderTokenHash(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+func binderNum(v string) int64 {
+	if !binderNumRx.MatchString(v) {
+		return 0
+	}
+	n, _ := strconv.ParseInt(v, 10, 64)
+	return n
+}
+
+// binderShortName: "Ann Sample" -> "Ann S."; a single name stays as it is.
+func binderShortName(v any) any {
+	parts := strings.Fields(str(v))
+	if len(parts) == 0 {
+		return nil
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return parts[0] + " " + string([]rune(parts[len(parts)-1])[0]) + "."
+}
+
+// binderBuild is the binder for the last `days` days. With pub (the link's token), the inspector's public copy.
+func (c *C) binderBuild(days int, pub string) (M, error) {
+	{
 		s := c.S()
-		days := binderDays(c.Q("days"))
 		to := opsToday(c)
 		from := addDays(to, -(days - 1))
 		start, _ := deskDayBounds(from, opsTZ(c))
@@ -38,11 +78,11 @@ func (a *App) registerBinder(rt *router) {
 
 		services, err := c.requiredList()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		prows, err := c.All(`SELECT * FROM permits WHERE active = 1 ORDER BY expires_on IS NULL, expires_on, id`)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		permits := []M{}
 		for _, p := range prows {
@@ -50,17 +90,17 @@ func (a *App) registerBinder(rt *router) {
 		}
 		safety, err := c.safetyAllGear()
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		units, err := c.All(`SELECT id, name, scale, min_temp, max_temp FROM temp_units WHERE active = 1 ORDER BY id`)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rows, err := c.All(`SELECT l.at, l.value, l.ok, l.note, l.corrective, l.unit_id, t.name unit, t.scale, t.min_temp, t.max_temp, u.name by_name
       FROM temp_logs l JOIN temp_units t ON t.id = l.unit_id LEFT JOIN users u ON u.id = l.user_id WHERE l.at >= ? AND l.at < ? ORDER BY l.at, l.id`, start, end)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		readings := []M{}
 		out, noAction := 0, 0
@@ -91,7 +131,7 @@ func (a *App) registerBinder(rt *router) {
 
 		crows, err := c.All(`SELECT c.id, c.kind, c.number, c.issued, c.expires, c.photo_version, c.verified_by, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1`)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		sort.SliceStable(crows, func(i, j int) bool {
 			x, y := crows[i], crows[j]
@@ -143,13 +183,228 @@ func (a *App) registerBinder(rt *router) {
 				safetyProblems++
 			}
 		}
-		return c.JSON(M{
+		body := M{
 			"business": s["business_name"], "address": s["business_address"], "phone": s["business_phone"], "from": from, "to": to, "days": days,
 			"summary": M{"servicesDue": servicesDue, "permitsExpired": permitsExpired, "safetyProblems": safetyProblems, "tempReadings": len(readings), "tempsOut": out,
 				"tempsOutNoAction": noAction, "certsExpired": certsExpired},
 			"services": services, "permits": permits, "safety": safety,
 			"temps":        M{"units": unitList, "readings": readings},
 			"certificates": certs,
-		})
+		}
+		if pub == "" {
+			return body, nil
+		}
+		// the inspector's copy: nothing private, staff as "Ann S.", photos only through the link
+		q := sideworkSlugQ(c)
+		base := "/api/public/binder/" + pub
+		psvc := []M{}
+		for _, x := range services {
+			var lc any
+			if l, ok := x["lastCertificate"].(M); ok {
+				var photo any
+				if l["hasPhoto"] == true {
+					photo = fmt.Sprintf("%s/service/%v%s", base, l["eventId"], q)
+				}
+				lc = M{"number": orNil(l["number"]), "at": l["at"], "photo": photo}
+			}
+			psvc = append(psvc, M{"kind": x["kind"], "kindLabel": x["kindLabel"], "name": x["name"], "vendor": orNil(x["vendor"]), "everyDays": x["everyDays"], "lastVisit": x["lastVisit"],
+				"nextDue": x["nextDue"], "daysLeft": x["daysLeft"], "overdue": x["overdue"], "status": x["status"], "lastCertificate": lc})
+		}
+		pperm := []M{}
+		for _, p := range permits {
+			pperm = append(pperm, M{"name": p["name"], "kind": p["kind"], "number": orNil(p["number"]), "issuer": orNil(p["issuer"]), "expires_on": p["expires_on"], "days_left": p["days_left"], "status": p["status"]})
+		}
+		psafe := []M{}
+		for _, g := range safety {
+			var lc any
+			if l, ok := g["lastCheck"].(M); ok {
+				lc = M{"at": l["at"], "by": binderShortName(l["by"]), "ok": l["ok"], "note": orNil(l["note"])}
+			}
+			psafe = append(psafe, M{"name": g["name"], "kind": g["kind"], "location": orNil(g["location"]), "everyDays": g["everyDays"], "expires": g["expires"], "expiresIn": g["expiresIn"],
+				"expiring": g["expiring"], "lastCheck": lc, "nextDue": g["nextDue"], "status": g["status"]})
+		}
+		pread := []M{}
+		for _, r := range readings {
+			x := M{}
+			for k, v := range r {
+				x[k] = v
+			}
+			x["by"] = binderShortName(r["by"])
+			pread = append(pread, x)
+		}
+		pcert := []M{}
+		for i, ct := range certs {
+			x := M{}
+			for k, v := range ct {
+				x[k] = v
+			}
+			x["name"] = binderShortName(ct["name"])
+			if ct["photo"] != nil {
+				x["photo"] = fmt.Sprintf("%s/cert/%v%s", base, crows[i]["id"], q)
+			}
+			pcert = append(pcert, x)
+		}
+		body["services"], body["permits"], body["safety"] = psvc, pperm, psafe
+		body["temps"] = M{"units": unitList, "readings": pread}
+		body["certificates"] = pcert
+		return body, nil
+	}
+}
+
+func (a *App) registerBinder(rt *router) {
+	rt.staff("GET /inspector-binder", "manager", func(c *C) error {
+		b, err := c.binderBuild(binderDays(c.Q("days")), "")
+		if err != nil {
+			return err
+		}
+		return c.JSON(b)
 	})
+
+	/* ===== read-only links for an inspector ===== */
+	rt.staff("GET /inspector-binder/links", "manager", func(c *C) error {
+		rows, err := c.All(`SELECT l.*, u.name by_name FROM binder_links l LEFT JOIN users u ON u.id = l.created_by WHERE l.revoked_at IS NULL AND l.expires_at > datetime('now') ORDER BY l.id DESC`)
+		if err != nil {
+			return err
+		}
+		out := []M{}
+		for _, l := range rows {
+			out = append(out, M{"id": l["id"], "days": l["days"], "createdAt": l["created_at"], "expiresAt": l["expires_at"], "by": orNil(l["by_name"]), "views": l["views"], "lastViewedAt": l["last_viewed_at"]})
+		}
+		return c.JSON(out)
+	})
+	rt.staff("POST /inspector-binder/links", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("days", valid.Int().Min(1).Max(365).Default(30), "validDays", valid.Int().Min(1).Max(30).Default(7)))
+		if err != nil {
+			return err
+		}
+		days, open := i64(b["days"]), i64(b["validDays"])
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return err
+		}
+		token := base64.RawURLEncoding.EncodeToString(raw)
+		id, err := c.N(`INSERT INTO binder_links (token_hash, days, expires_at, created_by) VALUES (?, ?, datetime('now', ?), ?) RETURNING id`, binderTokenHash(token), days, fmt.Sprintf("+%d days", open), c.U.ID)
+		if err != nil {
+			return err
+		}
+		l, err := c.Get(`SELECT * FROM binder_links WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		pl := func(n int64) string {
+			if n == 1 {
+				return ""
+			}
+			return "s"
+		}
+		if err := c.Audit("binder.share", fmt.Sprintf("last %d day%s, works for %d day%s", days, pl(days), open, pl(open))); err != nil {
+			return err
+		}
+		c.Notify("binder")
+		return c.JSON(M{"id": l["id"], "token": token, "link": c.PublicBase() + "/inspect/" + token + sideworkSlugQ(c), "days": days, "expiresAt": l["expires_at"]})
+	})
+	rt.staff("DELETE /inspector-binder/links/{id}", "manager", func(c *C) error {
+		id, err := c.ID()
+		if err != nil {
+			return err
+		}
+		l, err := c.One(`SELECT * FROM binder_links WHERE id = ? AND revoked_at IS NULL AND expires_at > datetime('now')`, id)
+		if err != nil {
+			return err
+		}
+		if l == nil {
+			return notFound("Not found")
+		}
+		if _, err := c.Run(`UPDATE binder_links SET revoked_at = datetime('now'), revoked_by = ? WHERE id = ?`, c.U.ID, l["id"]); err != nil {
+			return err
+		}
+		if err := c.Audit("binder.unshare", fmt.Sprintf("link made %s", str(l["created_at"]))); err != nil {
+			return err
+		}
+		c.Notify("binder")
+		return c.OK()
+	})
+
+	// The link for a token, or nil: unknown, badly formed, turned off and expired all look the same.
+	linkFor := func(c *C) (M, error) {
+		h := c.W.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Robots-Tag", "noindex, nofollow")
+		h.Set("Referrer-Policy", "no-referrer")
+		t := c.Param("token")
+		if !binderTokenRx.MatchString(t) {
+			return nil, notFound(binderLinkGone)
+		}
+		l, err := c.One(`SELECT * FROM binder_links WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > datetime('now')`, binderTokenHash(t))
+		if err != nil {
+			return nil, err
+		}
+		if l == nil {
+			return nil, notFound(binderLinkGone)
+		}
+		return M(l), nil
+	}
+	photo := func(c *C, key string) error {
+		r, err := c.One(`SELECT mime, data FROM assets WHERE key = ?`, key)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			return notFound(binderLinkGone)
+		}
+		c.W.Header().Set("Content-Type", str(r["mime"]))
+		c.W.Header().Set("X-Content-Type-Options", "nosniff")
+		data, _ := r["data"].([]byte)
+		_, _ = c.W.Write(data)
+		return nil
+	}
+	rt.pub("GET /api/public/binder/{token}", func(c *C) error {
+		l, err := linkFor(c)
+		if err != nil {
+			return err
+		}
+		if _, err := c.Run(`UPDATE binder_links SET views = views + 1, last_viewed_at = datetime('now') WHERE id = ?`, l["id"]); err != nil {
+			return err
+		}
+		b, err := c.binderBuild(int(i64(l["days"])), c.Param("token"))
+		if err != nil {
+			return err
+		}
+		b["expiresAt"] = l["expires_at"]
+		return c.JSON(b)
+	}, a.publicLim())
+	// a certificate photo only while the link works, and only one the binder shows
+	rt.pub("GET /api/public/binder/{token}/service/{id}", func(c *C) error {
+		if _, err := linkFor(c); err != nil {
+			return err
+		}
+		id := binderNum(c.Param("id"))
+		list, err := c.requiredList()
+		if err != nil {
+			return err
+		}
+		ok := false
+		for _, x := range list {
+			if l, isM := x["lastCertificate"].(M); isM && l["hasPhoto"] == true && i64(l["eventId"]) == id {
+				ok = true
+			}
+		}
+		if !ok {
+			return notFound(binderLinkGone)
+		}
+		return photo(c, fmt.Sprintf("eqcert:%d", id))
+	}, a.publicLim())
+	rt.pub("GET /api/public/binder/{token}/cert/{id}", func(c *C) error {
+		if _, err := linkFor(c); err != nil {
+			return err
+		}
+		ct, err := c.One(`SELECT c.id FROM certificates c JOIN users u ON u.id = c.user_id WHERE c.id = ? AND u.active = 1 AND c.photo_version <> '0'`, binderNum(c.Param("id")))
+		if err != nil {
+			return err
+		}
+		if ct == nil {
+			return notFound(binderLinkGone)
+		}
+		return photo(c, fmt.Sprintf("cert:%v", ct["id"]))
+	}, a.publicLim())
 }

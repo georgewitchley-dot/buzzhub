@@ -166,6 +166,10 @@ func (c *C) keycheckAnswer(user *auth.User, loanID int64, have bool, ip string) 
 		if err := c.AuditAs(user, "gear.checkin_gone", name, ip); err != nil {
 			return err
 		}
+		// change the lock, reprogram the fob or change the code
+		if _, err := c.lockchangeOpen(l["id"], "gone"); err != nil {
+			return err
+		}
 		what := name
 		if kind == "alarm_code" {
 			what = "the code for " + name
@@ -301,6 +305,9 @@ func (a *App) registerKeyCheck(rt *router) {
 			return conflict("This one is not flagged")
 		}
 		if _, err := c.Run(`UPDATE gear_loans SET gone_at = NULL, confirmed_at = datetime('now') WHERE id = ?`, l["id"]); err != nil {
+			return err
+		}
+		if err := c.lockchangeDrop(l["id"], c.U.ID); err != nil {
 			return err
 		}
 		who := str(l["user_name"])
