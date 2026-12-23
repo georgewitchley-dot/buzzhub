@@ -658,3 +658,13 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 ## 8. Owner context
 - GitHub user: `georgewitchley-dot`. The owner hosts other apps (e.g. HazardHarbor) on Railway.
 - The owner prefers having everything done for them end to end, including deploys.
+
+### Round 42: price results, staff detail, rating trend, required services, keys and codes, catering scaling, Command Center hours and widgets
+- **Did the price change work?** `GET /price-desk/results?days=14` (7–30): units and sales of each dish N days before and after each price change in the last 90 days (per-day rates; "still collecting" until N days pass). Price planner tab.
+- **Staff watch detail:** `GET /watch-reports/staff/:id?days=`: every discount, comp, void and refund behind a person's totals (same sources, adds up). Modal on Watch reports.
+- **Google rating trend:** table `google_rating_days` (migration 0028), one row a day whenever the reviews desk fetches from Google; `GET /reviews-desk/trend`.
+- **Required services:** `equipment.required_kind` (hood, grease_trap, fire_suppression, other), certificate number and photo on service visits (`assets` key `eqcert:<event id>`), `GET/POST /required-services`, `POST /required-services/setup`; the daily equipment reminder covers them (migration 0030).
+- **Keys, fobs and alarm codes:** gear kinds include fob and alarm_code (never the code itself: runs of 4+ digits are refused). Turning a person off returns `stillHeld` and alerts owners; `GET /office/gear/collect`.
+- **Scale for catering:** `POST /recipes/scale` (no table): scaled ingredients, friendly units, combined shopping list, cost, steps. Page `/catering-scale`.
+- **Command Center (`/command/`):** `GET /command/hours` (today by hour against the same weekday over 4 weeks) on Today and Sales; `GET/PUT/DELETE /command/layout` keeps each person's Today widgets and order (table `command_layouts`, migration 0029); "Customize" on Today.
+- **Removed:** the old Watchkeel `bhk_` link key (see above). Watchkeel's BuzzHub card now counts BuzzHub clients, fees and invoices from Watchkeel's own records.
