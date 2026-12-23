@@ -7,6 +7,7 @@ import { db, getSettings, audit, registerSchema, localToday, currentSlug, getJwt
 import { userFromToken, SESSION_COOKIE } from './security.js';
 import { whosOn } from './timeclock.js';
 import { prepList } from './house.js';
+import { cateringPrep } from './caterhold.js';
 import { stationFor, stationList } from './kds.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
@@ -118,7 +119,7 @@ export function registerRun({ app, staff, io, h }) {
     const shelf = Object.fromEntries(db.prepare('SELECT id, shelf_days FROM menu_items').all().map((m) => [m.id, m.shelf_days]));
     const items = (h.prepSplit ? h.prepSplit(items1) : items1).map((i) => ({ ...i, shelfDays: shelf[i.id] ?? null }));
     const ingIds = new Set(db.prepare(`SELECT ingredient_id FROM item_recipes WHERE item_id IN (${items.map((i) => i.id).join(',') || 0})`).all().map((r) => r.ingredient_id));
-    res.json({ date: p.date, weekday: p.weekday, weeksOfData: p.weeksOfData, bufferPct: p.bufferPct, prepLabels: getSettings().prep_labels === '1', business: getSettings().business_name, leftovers: h.prepLeftoversToday ? h.prepLeftoversToday() : {}, items: items.map((i) => ({ ...i, recipe: h.prepRecipe ? h.prepRecipe(i.id, i.prep) : [] })), ingredients: p.ingredients.filter((g) => ingIds.has(g.id)) });
+    res.json({ date: p.date, weekday: p.weekday, weeksOfData: p.weeksOfData, bufferPct: p.bufferPct, prepLabels: getSettings().prep_labels === '1', business: getSettings().business_name, leftovers: h.prepLeftoversToday ? h.prepLeftoversToday() : {}, items: items.map((i) => ({ ...i, recipe: h.prepRecipe ? h.prepRecipe(i.id, i.prep) : [] })), ingredients: p.ingredients.filter((g) => ingIds.has(g.id)), catering: cateringPrep(p.date) });
   });
 
   app.get('/api/kds/done-list', (req, res) => {

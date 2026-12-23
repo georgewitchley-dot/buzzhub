@@ -96,6 +96,13 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       reload();
     } catch (e: any) { toast(e.message, 'err'); }
   };
+  const prepDay = async (h: any, dayBefore: boolean) => {
+    try {
+      const r = await api(`/staff/catering-holds/${h.id}/prep-day`, { method: 'POST', body: { dayBefore } });
+      toast(`On the prep list ${r.prepDayBefore ? 'the day before' : 'on the day'} (${dayName(r.prepOn)}).`, 'ok');
+      reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
   const state = (h: any) => {
     if (h.status === 'used') return <span className="chip teal">Used</span>;
     if (h.status === 'released') return <span className="chip">Released</span>;
@@ -105,7 +112,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
     return <span className="chip amber" title={`If nobody marks it used or releases it, it lets go on its own on ${dayName(h.releaseOn)}.`}>Mark used or release</span>;
   };
   const Row = ({ h, done }: { h: any; done?: boolean }) => (
-    <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div></td>
+    <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
+      {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}</td>
       <td>{state(h)}</td>
       <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
@@ -143,6 +151,7 @@ export function CateringScale() {
   const [ordering, setOrdering] = useState(false);
   const [holds, reloadHolds] = useLive(['menu'], () => api('/staff/catering-holds'), []);
   const [holdDate, setHoldDate] = useState('');
+  const [prepDayBefore, setPrepDayBefore] = useState(false);
   const [holdQty, setHoldQty] = useState<Record<number, string>>({});
   const [holdId, setHoldId] = useState<number | null>(null);
   const [holding, setHolding] = useState(false);
@@ -199,7 +208,7 @@ export function CateringScale() {
     if (hl.some((l: any) => Number.isNaN(l.qty))) { toast('Enter amounts as numbers.', 'err'); return; }
     setHolding(true);
     try {
-      const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl } });
+      const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl, prepDayBefore } });
       setHoldId(h.id); reloadHolds();
       toast(`Set aside for ${h.name}. These amounts won't be counted as available until the event.`, 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
@@ -279,6 +288,7 @@ export function CateringScale() {
                 ))}</tbody></table>
                 <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
                   <label className="field"><span>Event date</span><input className="input" type="date" value={holdDate} onChange={(e) => setHoldDate(e.target.value)} disabled={!!holdId} /></label>
+                  <label className="row" style={{ fontSize: 14, gap: 6, paddingBottom: 8 }} title="It shows on the kitchen's prep list the day before the event instead of on the day."><input type="checkbox" checked={prepDayBefore} onChange={(e) => setPrepDayBefore(e.target.checked)} disabled={!!holdId} />Prep the day before</label>
                   <span className="grow" />
                   {holdId ? <span className="dim" style={{ fontSize: 13 }}>Set aside. Supplier orders above still count it as on hand for this event.</span>
                     : <button className="btn primary" disabled={holding} onClick={setAside}>{holding ? 'Setting aside…' : 'Set aside'}</button>}

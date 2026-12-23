@@ -618,8 +618,12 @@ func (a *App) registerRun(rt *router) {
 		if left == nil {
 			left = M{}
 		}
+		catering, err := c.caterholdPrep(str(p["date"]))
+		if err != nil {
+			return err
+		}
 		s := c.S()
-		return c.JSON(M{"date": p["date"], "weekday": p["weekday"], "weeksOfData": p["weeksOfData"], "bufferPct": p["bufferPct"], "prepLabels": s["prep_labels"] == "1", "business": s["business_name"], "leftovers": left, "items": items, "ingredients": ings})
+		return c.JSON(M{"date": p["date"], "weekday": p["weekday"], "weeksOfData": p["weeksOfData"], "bufferPct": p["bufferPct"], "prepLabels": s["prep_labels"] == "1", "business": s["business_name"], "leftovers": left, "items": items, "ingredients": ings, "catering": catering})
 	})
 
 	rt.pub("GET /api/kds/done-list", func(c *C) error {

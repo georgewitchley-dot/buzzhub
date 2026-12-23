@@ -86,7 +86,7 @@ export function registerTable({ app, staff, h }) {
   /* ===== prep log (shared across screens) feeding Use first ===== */
   app.get('/api/kds/prep-log', (req, res) => { const w = who(req); res.json(db.prepare('SELECT kind, ref_id, qty, by_label, lot_id, at FROM prep_log WHERE day = ? AND area = ?').all(localToday(), w.area)); });
   app.post('/api/kds/prep-log', (req, res) => {
-    const w = who(req); const b = parse(z.object({ kind: z.enum(['item', 'ingredient']), refId: z.number().int(), qty: z.number().min(0).max(1e6), done: z.boolean(), by: z.string().trim().max(30).optional() }), req.body);
+    const w = who(req); const b = parse(z.object({ kind: z.enum(['item', 'ingredient', 'catering']), refId: z.number().int(), qty: z.number().min(0).max(1e6), done: z.boolean(), by: z.string().trim().max(30).optional() }), req.body);
     const day = localToday();
     if (!b.done) {
       const row = db.prepare('SELECT * FROM prep_log WHERE day = ? AND area = ? AND kind = ? AND ref_id = ?').get(day, w.area, b.kind, b.refId);
@@ -94,7 +94,9 @@ export function registerTable({ app, staff, h }) {
       db.prepare('DELETE FROM prep_log WHERE day = ? AND area = ? AND kind = ? AND ref_id = ?').run(day, w.area, b.kind, b.refId);
       notifyStaff('lots'); return res.json({ ok: true });
     }
-    const name = b.kind === 'item' ? db.prepare('SELECT name FROM menu_items WHERE id = ?').get(b.refId)?.name : db.prepare('SELECT name FROM ingredients WHERE id = ?').get(b.refId)?.name;
+    // 'catering': a line of a catering hold on today's prep list (refId is the hold line)
+    const name = b.kind === 'item' ? db.prepare('SELECT name FROM menu_items WHERE id = ?').get(b.refId)?.name
+      : b.kind === 'catering' ? db.prepare('SELECT name FROM catering_hold_lines WHERE id = ?').get(b.refId)?.name : db.prepare('SELECT name FROM ingredients WHERE id = ?').get(b.refId)?.name;
     if (!name) throw err('Not found', 404);
     let lotId = null;
     if (b.kind === 'ingredient' && b.qty > 0) { const before = db.prepare('SELECT MAX(id) m FROM ingredient_lots').get()?.m || 0; h.onReceive?.(b.refId, b.qty, `prep (${w.area})`); const after = db.prepare('SELECT MAX(id) m FROM ingredient_lots').get()?.m || 0; if (after > before) lotId = after; }

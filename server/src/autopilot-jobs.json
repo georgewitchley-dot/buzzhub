@@ -180,6 +180,15 @@
   "scope": "account"
  },
  {
+  "run": "sold out early",
+  "key": "sold-out-early",
+  "name": "Sold out too early",
+  "desc": "Monday mornings, tells managers which dishes keep running out before the rush, and how many more to make.",
+  "every": "1h",
+  "group": "Kitchen and floor",
+  "scope": "account"
+ },
+ {
   "run": "tab sweep",
   "key": "tab-close",
   "name": "Close paid tabs",
