@@ -178,6 +178,12 @@ func (c *C) binderBuild(days int, pub string) (M, error) {
 		}
 		pest["nextDue"], pest["overdue"], pest["daysToNext"] = pestStatus["nextDue"], pestStatus["overdue"], pestStatus["daysToNext"]
 
+		// Round 46: the allergens on the menu.
+		allergens, err := c.binderAllergens()
+		if err != nil {
+			return nil, err
+		}
+
 		servicesDue, permitsExpired, safetyProblems := 0, 0, 0
 		for _, x := range services {
 			if st := x["status"]; st == "overdue" || st == "never" {
@@ -197,11 +203,12 @@ func (c *C) binderBuild(days int, pub string) (M, error) {
 		body := M{
 			"business": s["business_name"], "address": s["business_address"], "phone": s["business_phone"], "from": from, "to": to, "days": days,
 			"summary": M{"servicesDue": servicesDue, "permitsExpired": permitsExpired, "safetyProblems": safetyProblems, "tempReadings": len(readings), "tempsOut": out,
-				"tempsOutNoAction": noAction, "certsExpired": certsExpired, "pestOpen": pestStatus["open"]},
+				"tempsOutNoAction": noAction, "certsExpired": certsExpired, "pestOpen": pestStatus["open"], "allergensNoInfo": allergens["noInfo"]},
 			"services": services, "permits": permits, "safety": safety,
 			"temps":        M{"units": unitList, "readings": readings},
 			"certificates": certs,
 			"pest":         pest,
+			"allergens":    allergens,
 		}
 		if pub == "" {
 			return body, nil
@@ -281,6 +288,74 @@ func (c *C) binderBuild(days int, pub string) (M, error) {
 		body["pest"] = ppest
 		return body, nil
 	}
+}
+
+// binderAllergens is binderAllergens(): every active dish with the allergens marked on it, only the allergens that
+// are used, the dishes with nothing marked at all (no allergens and no diet tags), and when allergen info last changed.
+func (c *C) binderAllergens() (M, error) {
+	rows, err := c.All(`SELECT id, name, category, sort, allergens, diet FROM menu_items WHERE active = 1`)
+	if err != nil {
+		return nil, err
+	}
+	strs := func(v any) []any {
+		out := []any{}
+		for _, x := range deskJList(v) {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if ca, cb := str(a["category"]), str(b["category"]); ca != cb {
+			return ca < cb
+		}
+		if sa, sb := i64(a["sort"]), i64(b["sort"]); sa != sb {
+			return sa < sb
+		}
+		if na, nb := str(a["name"]), str(b["name"]); na != nb {
+			return na < nb
+		}
+		return i64(a["id"]) < i64(b["id"])
+	})
+	dishes := []M{}
+	seen := map[string]bool{}
+	extra := []any{}
+	noInfo := 0
+	for _, m := range rows {
+		al := strs(m["allergens"])
+		none := len(al) == 0 && len(strs(m["diet"])) == 0
+		if none {
+			noInfo++
+		}
+		for _, x := range al {
+			k := x.(string)
+			if !seen[k] {
+				seen[k] = true
+				known := false
+				for _, a := range reachAllergens {
+					known = known || a == k
+				}
+				if !known {
+					extra = append(extra, k)
+				}
+			}
+		}
+		dishes = append(dishes, M{"name": m["name"], "category": str(m["category"]), "allergens": al, "noInfo": none})
+	}
+	used := []any{}
+	for _, a := range reachAllergens {
+		if seen[a] {
+			used = append(used, a)
+		}
+	}
+	used = append(used, extra...)
+	last, err := c.Val(`SELECT MAX(ts) t FROM audit WHERE action = 'menu.details'`)
+	if err != nil {
+		return nil, err
+	}
+	return M{"used": used, "dishes": dishes, "noInfo": noInfo, "updatedAt": orNil(last)}, nil
 }
 
 func binderCopy(m M) M {

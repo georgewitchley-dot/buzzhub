@@ -3,7 +3,9 @@
 // Two-step codes and device approval (guard.js) apply the same way as after a PIN.
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { db, getSettings, setSettings, audit, registerSchema, localToday, currentTz } from './db.js';
+import { db, getSettings, setSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
+import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 import { activeRules } from './plus.js';
 import { ROLE_RANK } from './security.js';
 
@@ -17,6 +19,8 @@ registerSchema((db) => {
   db.exec('CREATE TABLE IF NOT EXISTS command_layouts (user_id INTEGER PRIMARY KEY, sections TEXT NOT NULL, updated_at TEXT NOT NULL)');
   // The owner's sales goal for each weekday (0 = Sunday), for the goal line on Sales by the hour.
   db.exec('CREATE TABLE IF NOT EXISTS command_goals (wd INTEGER PRIMARY KEY, cents INTEGER NOT NULL)');
+  // One push a day about yesterday against its goal; the goal is kept as it was that day.
+  db.exec('CREATE TABLE IF NOT EXISTS command_goal_results (day TEXT PRIMARY KEY, goal_cents INTEGER NOT NULL, sales_cents INTEGER NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL)');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -230,6 +234,58 @@ export function registerCommand({ app, staff, h }) {
     audit(req.user, 'command.goals', 'Changed the daily sales goals', clientIp(req));
     res.json(goalsView());
   });
+
+  /* ===== Goal results: the last days against their goals, and one push a day about yesterday ===== */
+  const salesOn = (day) => db.prepare(`SELECT COALESCE(SUM(total_cents), 0) c, COUNT(*) n FROM orders WHERE ${PAID} AND localdate(paid_at) = ?`).get(day);
+  const usd = (c) => `$${(Math.abs(c) / 100).toFixed(2)}`;
+  // Days in a row the goal was hit, counting back from yesterday (up to a year); days without a goal are skipped.
+  const goalStreak = (today, kept) => {
+    let streak = 0;
+    for (let k = 1; k <= 366; k += 1) {
+      const day = shift(today, -k); const goal = kept.has(day) ? kept.get(day) : goalFor(wdOf(day));
+      if (goal <= 0) continue;
+      if (salesOn(day).c >= goal) streak += 1; else break;
+    }
+    return streak;
+  };
+  const keptGoals = () => new Map(db.prepare('SELECT day, goal_cents FROM command_goal_results').all().map((r) => [r.day, r.goal_cents]));
+  const goalResults = (n) => {
+    const today = localToday(); const kept = keptGoals();
+    const days = [];
+    for (let k = n - 1; k >= 0; k -= 1) {
+      const day = shift(today, -k); const wd = wdOf(day); const s = salesOn(day);
+      const goal = kept.has(day) ? kept.get(day) : goalFor(wd);
+      days.push({ day, weekday: WD[wd], goalCents: goal, salesCents: s.c, checks: s.n, today: day === today, hit: goal > 0 ? s.c >= goal : null });
+    }
+    const streak = goalStreak(today, kept);
+    const past = days.filter((d) => !d.today && d.goalCents > 0);
+    return { days, streak, hitDays: past.filter((d) => d.hit).length, goalDays: past.length };
+  };
+  const goalText = (day, goal, sales, streak) => {
+    const pc = Math.round((sales * 100) / goal);
+    if (sales >= goal) return `${WD[wdOf(day)]}: ${usd(sales)}, goal ${usd(goal)}. Goal hit by ${usd(sales - goal)}${streak > 1 ? `, ${streak} days in a row` : ''}.`;
+    return `${WD[wdOf(day)]}: ${usd(sales)}, goal ${usd(goal)}. Missed by ${usd(goal - sales)} (${pc}% of the goal).`;
+  };
+  h.goalResultSweep = () => {
+    const day = shift(localToday(), -1); const goal = goalFor(wdOf(day));
+    if (goal <= 0 || db.prepare('SELECT 1 FROM command_goal_results WHERE day = ?').get(day)) return 0;
+    const sales = salesOn(day).c;
+    const streak = goalStreak(localToday(), keptGoals());
+    const text = goalText(day, goal, sales, streak);
+    if (!db.prepare('INSERT OR IGNORE INTO command_goal_results (day, goal_cents, sales_cents, text, at) VALUES (?, ?, ?, ?, ?)').run(day, goal, sales, text, new Date().toISOString().replace('T', ' ').slice(0, 19)).changes) return 0;
+    pushToUsers(['owner', 'manager'], { title: `${getSettings().business_name}: yesterday's sales goal`, body: text, tag: `goal-${day}`, url: '/command/#sales/when' }).catch(() => {});
+    return 1;
+  };
+  every('goal results', 60 * 60_000, () => forEachLocation(() => h.goalResultSweep()).catch(() => {}));
+  const goalView = (req) => {
+    const raw = String(req.query.days ?? '');
+    const n = /^\d{1,2}$/.test(raw) && Number(raw) >= 1 ? Math.min(28, Number(raw)) : 7;
+    const r = goalResults(n);
+    const last = db.prepare('SELECT day, text, at FROM command_goal_results ORDER BY day DESC LIMIT 1').get();
+    return { ...r, lastPush: last ? { day: last.day, text: last.text, at: last.at } : null };
+  };
+  staff.get('/command/goals/results', mgr, (req, res) => res.json(goalView(req)));
+  staff.post('/command/goals/results/check', mgr, (req, res) => { const sent = h.goalResultSweep(); res.json({ sent, ...goalView(req) }); });
 
   /* ===== When the store sells: average sales and people on the clock by weekday and hour ===== */
   staff.get('/command/heatmap', mgr, (req, res) => {

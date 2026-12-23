@@ -6,8 +6,10 @@ package server
 // catering "use what's on hand" all count stock less what is held (caterholdHeld), and Purchasing shows "Held for
 // <event>". A hold can be released, or marked used on or after the event day, which takes the amounts off stock like
 // a stock adjustment (backAdjustStock). Holds not acted on 2 days after the event let go on their own (autopilot job
-// "catering holds") and managers are told.
-// (The tables are created by migrations/0036_catering_holds_price_schedules.sql.)
+// "catering holds") and managers are told. On the prep day (the event day, or the day before when "Prep the day before"
+// is ticked) the hold shows on that day's prep list as its own group "For <event>" (caterholdPrep), ticked off like
+// other prep (prep_log kind 'catering'). Released and expired holds drop off the list.
+// (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040.)
 
 import (
 	"fmt"
@@ -64,6 +66,30 @@ func (c *C) caterholdHeld(except int64) (map[int64]*caterholdEntry, error) {
 	return m, nil
 }
 
+// caterholdPrep is cateringPrep(date): the catering groups on one day's prep list, for holds still held (or already
+// marked used) whose prep day is that date. Each line says who ticked it off that day on any kitchen screen.
+func (c *C) caterholdPrep(date string) ([]M, error) {
+	holds, err := c.All(`SELECT * FROM catering_holds WHERE status IN ('held','used') AND ((prep_day_before = 0 AND event_date = ?) OR (prep_day_before = 1 AND event_date = ?))
+		ORDER BY event_date, id`, date, addDays(date, 1))
+	if err != nil {
+		return nil, err
+	}
+	out := []M{}
+	for _, h := range holds {
+		lines, err := c.All(`SELECT l.id, l.ingredient_id, l.name, l.unit, l.qty, (SELECT p.by_label FROM prep_log p WHERE p.kind = 'catering' AND p.ref_id = l.id AND p.day = ? ORDER BY p.id LIMIT 1) done_by
+			FROM catering_hold_lines l WHERE l.hold_id = ? ORDER BY l.id`, date, h["id"])
+		if err != nil {
+			return nil, err
+		}
+		ls := []M{}
+		for _, l := range lines {
+			ls = append(ls, M{"id": l["id"], "ingredientId": l["ingredient_id"], "name": l["name"], "unit": l["unit"], "qty": backRound(f64(l["qty"]), 2), "doneBy": orNil(l["done_by"])})
+		}
+		out = append(out, M{"holdId": h["id"], "name": h["name"], "title": "For " + str(h["name"]), "eventDate": h["event_date"], "dayBefore": str(h["event_date"]) != date, "lines": ls})
+	}
+	return out, nil
+}
+
 // caterholdQty is heldQty(ingredientId).
 func (c *C) caterholdQty(id int64) (float64, error) {
 	m, err := c.caterholdHeld(0)
@@ -97,8 +123,13 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	}
 	held := str(h["status"]) == "held"
 	ev := str(h["event_date"])
+	dayBefore := i64(h["prep_day_before"]) == 1
+	prepOn := ev
+	if dayBefore {
+		prepOn = addDays(ev, -1)
+	}
 	return M{"id": h["id"], "name": h["name"], "eventDate": ev, "status": h["status"], "active": held && ev >= today, "canUse": held && today >= ev,
-		"releaseOn": addDays(ev, caterholdReleaseDays), "by": by, "createdAt": h["created_at"], "doneAt": orNil(h["done_at"]), "doneBy": doneBy, "lines": ls}, nil
+		"releaseOn": addDays(ev, caterholdReleaseDays), "prepDayBefore": dayBefore, "prepOn": prepOn, "by": by, "createdAt": h["created_at"], "doneAt": orNil(h["done_at"]), "doneBy": doneBy, "lines": ls}, nil
 }
 
 func (c *C) caterholdViewID(id any) (M, error) {
@@ -207,7 +238,8 @@ func (a *App) registerCaterHold(rt *router) {
 	})
 	rt.staff("POST /catering-holds", "manager", func(c *C) error {
 		b, err := c.Body(valid.Ordered("name", valid.String().Max(200).Default(""), "eventDate", valid.String().Max(20).Default(""),
-			"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6))).Max(100).Default([]any{})))
+			"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6))).Max(100).Default([]any{}),
+			"prepDayBefore", valid.Bool().Default(false)))
 		if err != nil {
 			return err
 		}
@@ -267,7 +299,11 @@ func (a *App) registerCaterHold(rt *router) {
 			}
 			l.name, l.unit = str(g["name"]), str(g["unit"])
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id) VALUES (?,?,?)`, name, ev, c.U.ID)
+		prepDay := 0
+		if b["prepDayBefore"] == true {
+			prepDay = 1
+		}
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before) VALUES (?,?,?,?)`, name, ev, c.U.ID, prepDay)
 		if err != nil {
 			return err
 		}
@@ -329,6 +365,35 @@ func (a *App) registerCaterHold(rt *router) {
 			return err
 		}
 		if err := c.Audit("catering.hold_release", fmt.Sprintf("%s (%s)", str(h["name"]), str(h["event_date"]))); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(h["id"])
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("POST /catering-holds/{id}/prep-day", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("dayBefore", valid.Bool()))
+		if err != nil {
+			return err
+		}
+		h, err := hold(c)
+		if err != nil {
+			return err
+		}
+		if str(h["status"]) != "held" {
+			return conflict("This hold is already closed")
+		}
+		on, what := 0, "prep on the day"
+		if b["dayBefore"] == true {
+			on, what = 1, "prep the day before"
+		}
+		if _, err := c.Run(`UPDATE catering_holds SET prep_day_before = ? WHERE id = ?`, on, h["id"]); err != nil {
+			return err
+		}
+		if err := c.Audit("catering.hold_prep_day", fmt.Sprintf("%s (%s): %s", str(h["name"]), str(h["event_date"]), what)); err != nil {
 			return err
 		}
 		c.Notify("menu")

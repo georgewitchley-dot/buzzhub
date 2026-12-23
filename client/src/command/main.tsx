@@ -61,7 +61,7 @@ type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
-  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules']] },
+  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes']] },
   { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
@@ -579,6 +579,7 @@ function HourCurve({ hc }: { hc: any }) {
   );
 }
 const clock12 = (hm: string) => { const [h, m] = hm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const fmtDay = (ts: string) => new Date(`${String(ts).replace(' ', 'T').slice(0, 19)}Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const fmtClock = (ts: string) => new Date(`${String(ts).replace(' ', 'T')}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function DaysChart({ ov }: { ov: any }) {
@@ -609,6 +610,8 @@ function WhenYouSell({ isOwner, busy, act }: any) {
     api(`/staff/command/heatmap?weeks=${weeks}`).then((r) => { if (live) setHm(r); }).catch((e: any) => { if (live) setMsg(e?.message || 'Could not load sales by hour'); });
     return () => { live = false; };
   }, [weeks]);
+  const [gr, setGr] = useState<any>(null);
+  useEffect(() => { api('/staff/command/goals/results?days=7').then(setGr).catch(() => setGr(null)); }, [goals]);
   useEffect(() => { api('/staff/command/goals').then((r: any) => { setGoals(r.goals); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); }).catch(() => setGoals([])); }, []);
   const cells = new Map<string, any>((hm?.cells || []).map((c: any) => [`${c.wd}-${c.h}`, c]));
   const used = (hm?.cells || []).filter((c: any) => c.cents > 0).map((c: any) => c.h);
@@ -654,6 +657,22 @@ function WhenYouSell({ isOwner, busy, act }: any) {
           </>
         ))}
       </section>
+      {gr && gr.days.some((x: any) => x.goalCents > 0) && (
+        <section className="card"><h2>Last 7 days against the goal <small>{gr.goalDays ? `hit ${gr.hitDays} of ${gr.goalDays}` : ''}{gr.streak > 1 ? ` · ${gr.streak} days in a row` : ''}</small></h2>
+          <div className="goal-days">{gr.days.map((x: any) => {
+            const pc = x.goalCents ? Math.min(100, Math.round((x.salesCents * 100) / x.goalCents)) : 0;
+            return (
+              <div key={x.day} className={`goal-day ${x.goalCents ? (x.hit ? 'hit' : x.today ? 'now' : 'miss') : 'none'}`}>
+                <span>{x.weekday.slice(0, 3)}{x.today ? ' (today)' : ''}</span>
+                <b>{money(x.salesCents)}</b>
+                <small>{x.goalCents ? `goal ${money(x.goalCents)}` : 'no goal'}</small>
+                {x.goalCents > 0 && <i style={{ ['--w' as any]: `${pc}%` }} aria-label={`${pc}% of the goal`} />}
+              </div>
+            );
+          })}</div>
+          {gr.lastPush && <p className="row-m" style={{ marginTop: 8 }}>Last morning push: {gr.lastPush.text}</p>}
+        </section>
+      )}
       <section className="card"><h2>Daily sales goal <small>shows as a line on Sales by the hour</small></h2>
         {!goals ? <p className="row-m">Loading…</p> : (
           <>
@@ -729,7 +748,54 @@ function Sales({ d, section, busy, act, isOwner }: any) {
   );
 }
 
+// Planned price changes still to come, and recent ones with how they did (from the Price Desk).
+function PriceChanges() {
+  const [sch, setSch] = useState<any>(null);
+  const [res, setRes] = useState<any>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => {
+    let live = true;
+    Promise.all([api('/staff/price-schedule'), api('/staff/price-desk/results?days=14')])
+      .then(([a, b]) => { if (live) { setSch(a); setRes(b); } }).catch((e: any) => { if (live) setMsg(e?.message || 'Could not load price changes'); });
+    return () => { live = false; };
+  }, []);
+  const when = (local: string) => { const [day, t] = local.split(' '); const dt = new Date(`${day}T12:00:00Z`); return `${dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}${t ? `, ${clock12(t)}` : ''}`; };
+  const pctTxt = (v: number | null) => (v === null || v === undefined ? '—' : `${v >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(v))}%`);
+  if (msg) return <p className="err" role="alert">{msg}</p>;
+  if (!sch || !res) return <p className="row-m">Loading…</p>;
+  const changes = (res.changes || []).slice(0, 30);
+  return (
+    <div className="cols">
+      <section className="card"><h2>Coming up <small>planned on the Price Desk</small></h2>
+        {!sch.pending.length ? <p className="empty">No price changes planned.</p> : (
+          <div className="rows">{sch.pending.map((p: any) => (
+            <div key={p.id} className="row">
+              <div className="grow"><div className="row-t">{when(p.startLocal)}</div>
+                <p className="row-m">{p.summary}{p.items.length > 1 ? ` · ${p.items.length} dishes` : ''}{p.by ? ` · by ${p.by}` : ''}</p>
+                {p.items.some((i: any) => i.note) && <p className="row-m warn-t">{p.items.filter((i: any) => i.note).map((i: any) => `${i.name}: ${i.note}`).join(' · ')}</p>}
+              </div>
+            </div>
+          ))}</div>
+        )}
+        {sch.done.some((p: any) => p.status === 'skipped' || p.note) && <p className="row-m" style={{ marginTop: 8 }}>Some planned changes were left out; see the Price Desk.</p>}
+        <p className="row-m" style={{ marginTop: 8 }}><a href="/price-desk">Plan or cancel on the Price Desk</a></p>
+      </section>
+      <section className="card"><h2>Recent changes <small>sales per day for {res.days} days before and after</small></h2>
+        {!changes.length ? <p className="empty">No price changes in the last {res.lookbackDays} days.</p> : (
+          <div className="rows">{changes.map((c: any) => (
+            <div key={c.id} className="row">
+              <div className="grow"><div className="row-t">{c.name}: {money(c.oldCents)} → {money(c.newCents)}{c.worse ? <span className="tag bad">Doing worse</span> : c.complete ? <span className="tag ok">Result in</span> : null}</div>
+                <p className="row-m">{fmtDay(c.at)} · {c.daysAfter ? `${c.daysAfter} of ${res.days} days so far · sold ${pctTxt(c.unitsPct)}, sales ${pctTxt(c.salesPct)}` : 'too soon to tell'}{c.putBackAt ? ' · old price put back' : ''}</p>
+              </div>
+            </div>
+          ))}</div>
+        )}
+      </section>
+    </div>
+  );
+}
 function Menu({ d, section, busy, act }: any) {
+  if (section === 'changes') return <PriceChanges />;
   const ov = d.ov;
   if (!ov) return <p className="empty">The menu isn't available right now.</p>;
   if (section === 'online') {

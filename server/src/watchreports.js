@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { db, getSettings, registerSchema, currentTz, forEachLocation, audit } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
+import { shortName } from './binder.js';
 
 // The monthly summary sent to owners on the 1st (staff_watch_months remembers which months were sent).
 registerSchema((db) => {
@@ -27,6 +28,14 @@ registerSchema((db) => {
   db.exec(`CREATE TABLE IF NOT EXISTS staff_watch_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, month TEXT NOT NULL, text TEXT NOT NULL,
     talked_on TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE INDEX IF NOT EXISTS idx_staff_watch_notes_user ON staff_watch_notes(user_id, month);`);
+  // Round 47: an optional "check again on" date. follow_up_sent_at: the reminder went out; follow_up_closed: 'done' or
+  // 'dismissed' (with when and who).
+  const cols = db.prepare('PRAGMA table_info(staff_watch_notes)').all().map((c) => c.name);
+  if (!cols.includes('follow_up_on')) {
+    db.exec(`ALTER TABLE staff_watch_notes ADD COLUMN follow_up_on TEXT; ALTER TABLE staff_watch_notes ADD COLUMN follow_up_sent_at TEXT;
+      ALTER TABLE staff_watch_notes ADD COLUMN follow_up_closed TEXT; ALTER TABLE staff_watch_notes ADD COLUMN follow_up_closed_at TEXT;
+      ALTER TABLE staff_watch_notes ADD COLUMN follow_up_closed_by INTEGER`);
+  }
 });
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -204,9 +213,13 @@ export function registerWatchReports({ staff, h }) {
 
   /* ---------- private notes on a person's month (managers and owners only, never the person themselves) ---------- */
   const monthLabel = (month) => `${MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
-  const noteView = (n, me) => ({ id: n.id, month: n.month, text: n.text, talkedOn: n.talked_on || null, by: n.by_name || null, at: n.created_at,
-    mine: n.created_by === me.id, canDelete: n.created_by === me.id || me.role === 'owner' });
-  const noteSql = 'SELECT n.*, a.name by_name FROM staff_watch_notes n LEFT JOIN users a ON a.id = n.created_by';
+  // followUpStatus: null (no date), 'waiting' (date still ahead), 'due' (today or past, still open), 'done', 'dismissed'
+  const followUpStatus = (n, t) => (!n.follow_up_on ? null : n.follow_up_closed || (n.follow_up_on <= t ? 'due' : 'waiting'));
+  const noteView = (n, me, t = today()) => ({ id: n.id, month: n.month, text: n.text, talkedOn: n.talked_on || null, by: n.by_name || null, at: n.created_at,
+    mine: n.created_by === me.id, canDelete: n.created_by === me.id || me.role === 'owner',
+    followUpOn: n.follow_up_on || null, followUpStatus: followUpStatus(n, t), followUpSent: Boolean(n.follow_up_sent_at),
+    followUpClosedAt: n.follow_up_closed_at || null, followUpClosedBy: n.closed_by_name || null });
+  const noteSql = 'SELECT n.*, a.name by_name, cb.name closed_by_name FROM staff_watch_notes n LEFT JOIN users a ON a.id = n.created_by LEFT JOIN users cb ON cb.id = n.follow_up_closed_by';
   staff.get('/watch-reports/staff/:id/notes', mgr, (req, res) => {
     const uid = h.idParam(req);
     const u = db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid);
@@ -216,7 +229,8 @@ export function registerWatchReports({ staff, h }) {
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const validDay = (d) => { if (typeof d !== 'string' || !DAY_RE.test(d)) return false; const x = new Date(`${d}T12:00:00Z`); return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d; };
   const noteSchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Pick a month'), text: z.string().trim().min(1, 'Write a note').max(1000),
-    talkedOn: z.string().refine(validDay, 'Pick a valid date').nullable().optional() });
+    talkedOn: z.string().refine(validDay, 'Pick a valid date').nullable().optional(),
+    followUpOn: z.string().refine(validDay, 'Pick a valid follow-up date').nullable().optional() });
   staff.post('/watch-reports/staff/:id/notes', mgr, (req, res) => {
     const uid = h.idParam(req);
     const u = db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid);
@@ -226,8 +240,9 @@ export function registerWatchReports({ staff, h }) {
     const t = today();
     if (b.month > t.slice(0, 7)) throw Object.assign(new Error('That month has not started yet'), { status: 400 });
     if (b.talkedOn && b.talkedOn > t) throw Object.assign(new Error('That date is in the future'), { status: 400 });
-    const id = Number(db.prepare('INSERT INTO staff_watch_notes (user_id, month, text, talked_on, created_by) VALUES (?, ?, ?, ?, ?)').run(uid, b.month, b.text, b.talkedOn || null, req.user.id).lastInsertRowid);
-    audit(req.user, 'watch.note', `about ${u.name}, ${monthLabel(b.month)}`, h.clientIp(req));
+    if (b.followUpOn && (b.followUpOn <= t || b.followUpOn > addDays(t, 365))) throw Object.assign(new Error('Pick a follow-up date from tomorrow up to a year from now'), { status: 400 });
+    const id = Number(db.prepare('INSERT INTO staff_watch_notes (user_id, month, text, talked_on, created_by, follow_up_on) VALUES (?, ?, ?, ?, ?, ?)').run(uid, b.month, b.text, b.talkedOn || null, req.user.id, b.followUpOn || null).lastInsertRowid);
+    audit(req.user, 'watch.note', `about ${u.name}, ${monthLabel(b.month)}${b.followUpOn ? `, follow up on ${b.followUpOn}` : ''}`, h.clientIp(req));
     h.notifyStaff('watchreports');
     res.json(noteView(db.prepare(`${noteSql} WHERE n.id = ?`).get(id), req.user));
   });
@@ -239,6 +254,65 @@ export function registerWatchReports({ staff, h }) {
     audit(req.user, 'watch.note_delete', `about ${n.about || 'Unknown'}, ${monthLabel(n.month)}`, h.clientIp(req));
     h.notifyStaff('watchreports');
     res.json({ ok: true });
+  });
+
+  // Mark a note's follow-up done, or dismiss it. The writer or an owner, like deleting.
+  staff.post('/watch-reports/notes/:id/follow-up', mgr, (req, res) => {
+    const n = db.prepare('SELECT n.*, u.name about FROM staff_watch_notes n LEFT JOIN users u ON u.id = n.user_id WHERE n.id = ?').get(h.idParam(req));
+    if (!n || n.user_id === req.user.id) throw Object.assign(new Error('Not found'), { status: 404 });
+    if (n.created_by !== req.user.id && req.user.role !== 'owner') throw Object.assign(new Error('Only the person who wrote this note or an owner can change its follow-up'), { status: 403 });
+    const b = h.parse(z.object({ action: z.string().max(20).default('') }), req.body);
+    if (b.action !== 'done' && b.action !== 'dismiss') throw Object.assign(new Error('Pick done or dismiss'), { status: 400 });
+    if (!n.follow_up_on) throw Object.assign(new Error('This note has no follow-up date'), { status: 409 });
+    if (n.follow_up_closed) throw Object.assign(new Error('This follow-up is already closed'), { status: 409 });
+    const closed = b.action === 'done' ? 'done' : 'dismissed';
+    db.prepare('UPDATE staff_watch_notes SET follow_up_closed = ?, follow_up_closed_at = ?, follow_up_closed_by = ? WHERE id = ?').run(closed, nowSql(), req.user.id, n.id);
+    audit(req.user, 'watch.note_follow_up', `${closed}: about ${n.about || 'Unknown'}, ${monthLabel(n.month)}`, h.clientIp(req));
+    h.notifyStaff('watchreports');
+    res.json(noteView(db.prepare(`${noteSql} WHERE n.id = ?`).get(n.id), req.user));
+  });
+
+  /* On the follow-up day, remind the note's writer (or the owners, if the writer no longer manages here). The push names
+     the person and the note's month, never the note itself, and never goes to the person the note is about. */
+  const followUpSweep = () => {
+    const t = today(); const biz = getSettings().business_name; let sent = 0;
+    const due = db.prepare(`SELECT n.id, n.user_id, n.month, n.created_by, u.name about, w.name writer, w.active writer_active, w.role writer_role FROM staff_watch_notes n
+      LEFT JOIN users u ON u.id = n.user_id LEFT JOIN users w ON w.id = n.created_by
+      WHERE n.follow_up_on IS NOT NULL AND n.follow_up_on <= ? AND n.follow_up_sent_at IS NULL AND n.follow_up_closed IS NULL ORDER BY n.follow_up_on, n.id`).all(t);
+    for (const n of due) {
+      db.prepare('UPDATE staff_watch_notes SET follow_up_sent_at = ? WHERE id = ?').run(nowSql(), n.id);
+      sent += 1;
+      const who = shortName(n.about) || 'someone';
+      const from = n.month.slice(0, 4) === t.slice(0, 4) ? MONTHS[Number(n.month.slice(5, 7)) - 1] : monthLabel(n.month);
+      const writerOk = n.writer_active === 1 && (n.writer_role === 'manager' || n.writer_role === 'owner') && n.created_by !== n.user_id;
+      const payload = (by) => ({ title: `${biz}: follow-up today`, body: `Check in on ${who}: ${by} planned to follow up today (note from ${from}).`, tag: `watch-note-${n.id}`, url: '/watch-reports' });
+      if (writerOk) { pushToUsers(['manager', 'owner'], payload('you'), n.created_by).catch(() => {}); continue; }
+      const by = shortName(n.writer) || 'a manager';
+      for (const o of db.prepare("SELECT id FROM users WHERE role = 'owner' AND active = 1 AND id <> ? ORDER BY id").all(n.user_id)) {
+        pushToUsers(['owner'], payload(by), o.id).catch(() => {});
+      }
+    }
+    return sent;
+  };
+  staff.post('/watch-reports/follow-ups/check', mgr, (req, res) => {
+    const sent = followUpSweep();
+    if (sent) h.notifyStaff('watchreports');
+    const t = today();
+    const open = db.prepare("SELECT COUNT(*) n FROM staff_watch_notes WHERE follow_up_on IS NOT NULL AND follow_up_on <= ? AND follow_up_closed IS NULL AND user_id <> ?").get(t, req.user.id).n;
+    res.json({ sent, open });
+  });
+  every('staff note follow-ups', 60 * 60_000, () => forEachLocation(() => { if (followUpSweep()) h.notifyStaff('watchreports'); }));
+
+  // A person's manager notes from the last 12 months, newest first, for the pay review screen (read-only there).
+  // Nothing when someone looks at their own pay.
+  staff.get('/watch-reports/staff/:id/recent-notes', mgr, (req, res) => {
+    const uid = h.idParam(req);
+    const u = db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid);
+    const t = today(); const y = Number(t.slice(0, 4)); const m = Number(t.slice(5, 7));
+    const idx = y * 12 + (m - 1) - 11; const since = `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}`;
+    const notes = !u || uid === req.user.id ? [] : db.prepare(`${noteSql} WHERE n.user_id = ? AND n.month >= ? ORDER BY n.month DESC, n.id DESC LIMIT 100`).all(uid, since)
+      .map((n) => ({ id: n.id, month: n.month, text: n.text, talkedOn: n.talked_on || null, by: n.by_name || null, at: n.created_at, followUpOn: n.follow_up_on || null, followUpStatus: followUpStatus(n, t) }));
+    res.json({ userId: uid, name: u ? u.name : 'Unknown', since, self: uid === req.user.id, notes });
   });
 
   // Last month's summary (what the 1st-of-the-month notification says), and "send it now" for the owner.

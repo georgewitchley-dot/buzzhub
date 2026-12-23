@@ -119,6 +119,16 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     st, hg = call(base, 'GET', '/api/staff/command/hours', jar=jar)
     r.append([st, hg['goalDay'] >= 40000, sum(x['goal'] for x in hg['hours']) in (0, hg['goalDay'], hg['goalDay'] - 1, hg['goalDay'] + 1, hg['goalDay'] - 2, hg['goalDay'] + 2), hg['soFar']['goal'] == sum(x['goal'] for x in hg['hours'] if x['h'] <= hg['hourNow'])])
     r.append(C('PUT', '/command/goals', {'goals': [{'wd': 3, 'cents': 0}]}))
+    # Round 46: the last days against their goals, and the morning push about yesterday
+    r.append(C('GET', '/command/goals/results', j=sj)[0])
+    st, g1 = C('GET', '/command/goals/results')
+    r.append([st, len(g1['days']), [sorted(x.keys()) for x in g1['days']][:1], [(x['weekday'], x['goalCents'], x['salesCents'], x['checks'], x['today'], x['hit']) for x in g1['days']], g1['streak'], g1['hitDays'], g1['goalDays'], g1['lastPush']])
+    st, c1 = C('POST', '/command/goals/results/check', {})
+    r.append([st, c1['sent'], (c1['lastPush'] or {}).get('text'), (c1['lastPush'] or {}).get('day')])
+    r.append(C('POST', '/command/goals/results/check', {})[1]['sent'])
+    for q in ('?days=28', '?days=99', '?days=0', '?days=x'):
+        st, gq = C('GET', f'/command/goals/results{q}')
+        r.append([st, len(gq['days']), gq['days'][-1]['today'], gq['streak']])
     r.append(C('GET', '/command/heatmap', j=sj)[0])
     for q in ('', '?weeks=4', '?weeks=99', '?weeks=0', '?weeks=x'):
         st, hm = call(base, 'GET', f'/api/staff/command/heatmap{q}', jar=jar)
@@ -165,5 +175,8 @@ gl = [x for x in res['node'] if isinstance(x, list) and len(x) == 4 and x[1] is 
 check('goal spread over the hours', any(x[3] for x in gl), gl)
 hmx = [x for x in res['node'] if isinstance(x, list) and len(x) == 7 and x[0] == 200]
 check('heatmap has sales and weeks', len(hmx) == 5 and hmx[0][1] == 8 and hmx[1][1] == 4 and hmx[2][1] == 26 and hmx[3][1] == 8 and hmx[0][6] > 0, hmx[:2])
+gres = [x for x in res['node'] if isinstance(x, list) and len(x) == 8 and x[0] == 200 and isinstance(x[1], int) and x[1] == 7]
+check('goal results show 7 days ending today', len(gres) >= 1 and gres[0][3][-1][4] is True, gres[:1])
+check('day counts for ?days', [x[1] for x in res['node'] if isinstance(x, list) and len(x) == 4 and x[0] == 200 and isinstance(x[2], bool)][-4:] == [28, 28, 7, 7], None)
 check('same number of steps', len(res['node']) == len(res['go']))
 done()

@@ -99,6 +99,7 @@ function WaiveModal({ change, onClose }: { change: any; onClose: () => void }) {
 }
 
 /* ================= pay rates ================= */
+const noteMonth = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 export function PayRates() {
   const [d] = useLive(['payroll', 'staff'], () => api('/staff/pay-rates'));
   const [person, setPerson] = useState<any>(null);
@@ -139,6 +140,7 @@ function RateModal({ p, onClose }: { p: any; onClose: () => void }) {
   const [rate, setRate] = useState(((p.hourlyCents || 0) / 100).toFixed(2));
   const [reason, setReason] = useState(''); const [note, setNote] = useState('');
   const [hist] = useLive(['payroll'], () => api(`/staff/pay-rates/${p.userId}`), [p.userId]);
+  const [notes] = useLive(['watchreports'], () => api(`/staff/watch-reports/staff/${p.userId}/recent-notes`).catch(() => null), [p.userId]);
   const cents = dollars(rate);
   const saveRate = () => run(toast, api(`/staff/users/${p.userId}/wage`, { method: 'PUT', body: { hourlyCents: cents, reason } }), 'Rate saved').then((r) => { if (r) onClose(); });
   const review = () => run(toast, api(`/staff/pay-rates/${p.userId}/review`, { method: 'POST', body: { note } }), 'Review logged').then((r) => { if (r) onClose(); });
@@ -152,6 +154,21 @@ function RateModal({ p, onClose }: { p: any; onClose: () => void }) {
           <F label="Log a review without a change"><input className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Strong year; revisit in 3 months" /></F>
           <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" disabled={!note.trim()} onClick={review}>Log review</button></div>
         </div>
+        {notes && !notes.self && (
+          <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+            <div className="row"><b className="grow" style={{ fontSize: 13.5 }}>Manager notes, last 12 months</b><Link className="dim" style={{ fontSize: 12.5 }} to="/watch-reports">Open Staff and guest watch</Link></div>
+            {!notes.notes.length ? <span className="dim" style={{ fontSize: 13 }}>No manager notes about {p.name} in the last 12 months.</span> : notes.notes.map((n: any) => (
+              <div key={n.id} className="panel" style={{ padding: 8 }}>
+                <div className="row" style={{ gap: 8, fontSize: 12.5 }}>
+                  <b className="grow">{noteMonth(n.month)}{n.talkedOn ? ` · talked on ${niceY(n.talkedOn)}` : ''}</b>
+                  <span className="dim">{n.by || 'Someone'}</span>
+                </div>
+                <div style={{ fontSize: 13.5, whiteSpace: 'pre-wrap', marginTop: 4 }}>{n.text}</div>
+              </div>
+            ))}
+            <span className="dim" style={{ fontSize: 12 }}>Only managers and owners see these. {p.name} never does.</span>
+          </div>
+        )}
         {hist?.history?.length > 0 && <table className="list"><tbody>{hist.history.map((r: any) => (
           <tr key={r.id}><td>{niceY(r.at.slice(0, 10))}</td><td>{r.kind === 'review' ? 'Review' : r.kind === 'hired' ? `Hired at ${money(r.newCents)}` : `${money(r.oldCents || 0)} → ${money(r.newCents)}`}</td><td className="dim">{r.reason}</td></tr>
         ))}</tbody></table>}

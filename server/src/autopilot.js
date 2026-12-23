@@ -193,6 +193,11 @@ export function registerAutopilot({ app, staff, h }) {
     if (pace.behind) add('pace', 'soon', `Sales are at ${pace.ratio}% of a normal ${WEEKDAY[new Date(`${pace.today}T12:00:00Z`).getUTCDay()]}`, 'Counted up to this time of day.', now, 'sales');
     const locks = h.lockChangesLate ? h.lockChangesLate() : 0;
     if (locks) add('lock-changes', 'soon', plural(locks, 'lock or alarm code still to change', 'locks or alarm codes still to change'), 'A key, fob or code went missing over a week ago. See Back office, Keys and gear.', now, 'store');
+    const pest = h.pestStatus ? h.pestStatus() : null;
+    if (pest?.overdue) add('pest-visit', 'soon', 'Pest control visit is overdue', `It was due on ${pest.nextDue}. Book it, then log the visit in the Pest control log.`, now, 'store');
+    else if (pest?.nextDue && pest.daysToNext <= 7) {
+      add('pest-visit', 'info', pest.daysToNext === 0 ? 'Pest control visit is due today' : `Pest control visit due in ${plural(pest.daysToNext, 'day', 'days')}`, `Due on ${pest.nextDue}. Check it is booked.`, now, 'store');
+    }
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

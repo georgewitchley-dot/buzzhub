@@ -537,7 +537,7 @@ func (a *App) registerTable(rt *router) {
 			return err
 		}
 		b, err := c.Body(valid.Ordered(
-			"kind", valid.Enum("item", "ingredient"),
+			"kind", valid.Enum("item", "ingredient", "catering"),
 			"refId", valid.Int(),
 			"qty", valid.Number().Min(0).Max(1e6),
 			"done", valid.Bool(),
@@ -565,6 +565,8 @@ func (a *App) registerTable(rt *router) {
 		q := `SELECT name FROM ingredients WHERE id = ?`
 		if b["kind"] == "item" {
 			q = `SELECT name FROM menu_items WHERE id = ?`
+		} else if b["kind"] == "catering" { // a line of a catering hold on today's prep list (refId is the hold line)
+			q = `SELECT name FROM catering_hold_lines WHERE id = ?`
 		}
 		nr, err := c.One(q, b["refId"])
 		if err != nil {

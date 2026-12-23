@@ -214,6 +214,7 @@ export function registerFloorLog({ staff, h }) {
     }
     return q / 4;
   };
+  h.usualIn86 = usualIn; // the Sold out too early report (soldearly.js) uses the same estimate
   staff.get('/eighty-six', mgr, (req, res) => {
     h.sync86();
     const days = Math.min(90, Math.max(1, Math.floor(Number(req.query.days)) || 30));

@@ -1,9 +1,10 @@
 // Round 36 (backroom): pest control log, driver cash check-out, monthly comp limits per manager, time-off blackout
 // dates, and holiday / premium pay days that payroll applies on its own.
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday } from './db.js';
+import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -21,6 +22,9 @@ registerSchema((db) => {
   CREATE TABLE IF NOT EXISTS premium_days (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL UNIQUE, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'multiplier',
     multiplier REAL NOT NULL DEFAULT 1.5, bonus_cents INTEGER NOT NULL DEFAULT 0, created_by INTEGER, at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_pest_sightings_day ON pest_sightings(day);`);
+  // Round 47: the next-visit reminders already sent, once per due date and stage ('soon' = 7 days before, 'overdue-1',
+  // 'overdue-2', ... = each week it stays overdue).
+  db.exec('CREATE TABLE IF NOT EXISTS pest_visit_reminders (due TEXT NOT NULL, stage TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (due, stage))');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -82,6 +86,32 @@ export function registerBackroom({ staff, h }) {
     return { open: db.prepare('SELECT COUNT(*) n FROM pest_sightings WHERE resolved_at IS NULL').get().n, lastVisit: last?.day || null, nextDue,
       overdue: Boolean(nextDue && nextDue < today), daysToNext: nextDue ? Math.round((Date.parse(`${nextDue}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400000) : null };
   };
+  /* Remind managers and owners about the next pest control visit: once 7 days before it is due, once when it becomes
+     overdue, then at most once a week while it stays overdue. */
+  const PEST_SOON_DAYS = 7;
+  const pestStage = (st) => {
+    if (!st.nextDue || st.daysToNext > PEST_SOON_DAYS) return null;
+    return st.daysToNext >= 0 ? 'soon' : `overdue-${Math.floor((-st.daysToNext - 1) / 7) + 1}`;
+  };
+  const pestReminders = (due) => (due ? db.prepare('SELECT stage, at FROM pest_visit_reminders WHERE due = ? ORDER BY at, stage').all(due) : []);
+  h.pestReminderSweep = () => {
+    const st = h.pestStatus(); const stage = pestStage(st);
+    if (!stage) return 0;
+    const r = db.prepare('INSERT OR IGNORE INTO pest_visit_reminders (due, stage, at) VALUES (?,?,?)').run(st.nextDue, stage, nowSql());
+    if (!r.changes) return 0;
+    const last = db.prepare('SELECT company FROM pest_visits ORDER BY day DESC, id DESC LIMIT 1').get();
+    const biz = getSettings().business_name; const n = Math.abs(st.daysToNext);
+    const msg = stage === 'soon'
+      ? { title: `${biz}: pest control visit coming up`, body: `The next pest control visit is due ${n === 0 ? 'today' : `in ${n} day${n === 1 ? '' : 's'}`} (${st.nextDue}). Check it is booked${last?.company ? ` with ${last.company}` : ''}.` }
+      : { title: `${biz}: pest control visit overdue`, body: `The pest control visit was due on ${st.nextDue}, ${n} day${n === 1 ? '' : 's'} ago. Book it, then log the visit in the Pest control log.` };
+    pushToUsers(['manager', 'owner'], { ...msg, tag: 'pest-due', url: '/pest-log' }).catch(() => {});
+    return 1;
+  };
+  staff.post('/pest/reminders/check', mgr, (req, res) => {
+    const sent = h.pestReminderSweep(); const status = h.pestStatus();
+    res.json({ sent, stage: pestStage(status), status, reminders: pestReminders(status.nextDue) });
+  });
+  every('pest visit reminders', 60 * 60_000, () => forEachLocation(() => { h.pestReminderSweep(); }));
   staff.get('/pest', mgr, (req, res) => {
     const today = localToday(); const since = addDays(today, -89);
     const sightings = db.prepare('SELECT s.*, u.name user_name, r.name resolved_by_name FROM pest_sightings s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.resolved_by WHERE s.resolved_at IS NULL OR s.day >= ? ORDER BY s.day DESC, s.id DESC LIMIT 200').all(since);

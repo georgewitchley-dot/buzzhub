@@ -299,3 +299,15 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
 .goal-grid input { width: 100%; min-width: 0; }
 @media (max-width: 640px) { .goal-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media print { .heat-c { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* Round 46: goal results, price changes */
+.goal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.goal-day { display: flex; flex-direction: column; gap: 3px; padding: 10px; border-radius: 8px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06); min-width: 0; }
+.goal-day span, .goal-day small { color: var(--slate); font-size: 12px; }
+.goal-day b { font-variant-numeric: tabular-nums; }
+.goal-day i { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); position: relative; overflow: hidden; }
+.goal-day i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--warn); }
+.goal-day.hit i::after { background: var(--ok); } .goal-day.miss i::after { background: var(--bad); }
+.goal-day.hit { border-color: rgba(63,207,142,.35); }
+.warn-t { color: var(--warn); }
+@media (max-width: 640px) { .goal-days { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

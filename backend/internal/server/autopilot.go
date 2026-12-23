@@ -407,6 +407,19 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	if locks > 0 {
 		add("lock-changes", "soon", plural(locks, "lock or alarm code still to change", "locks or alarm codes still to change"), "A key, fob or code went missing over a week ago. See Back office, Keys and gear.", now, "store")
 	}
+	pest, err := c.backroomPestStatus()
+	if err != nil {
+		return nil, nil, err
+	}
+	if pest["overdue"] == true {
+		add("pest-visit", "soon", "Pest control visit is overdue", fmt.Sprintf("It was due on %s. Book it, then log the visit in the Pest control log.", str(pest["nextDue"])), now, "store")
+	} else if nd := str(pest["nextDue"]); nd != "" && i64(pest["daysToNext"]) <= 7 {
+		title := "Pest control visit is due today"
+		if d := i64(pest["daysToNext"]); d != 0 {
+			title = "Pest control visit due in " + plural(int(d), "day", "days")
+		}
+		add("pest-visit", "info", title, fmt.Sprintf("Due on %s. Check it is booked.", nd), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

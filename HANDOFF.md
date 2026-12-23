@@ -697,3 +697,15 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Staff month notes:** `staff_watch_notes` (0037); `GET/POST /watch-reports/staff/:id/notes`, `DELETE /watch-reports/notes/:id`; never shown to the person they're about; audit without the text; trend months carry `notes`.
 - **Pest control in the inspector binder:** `pest` section (sightings, visits, last visit, next due) and `summary.pestOpen`, in the binder and the inspector's link copy (short names).
 - **Command Center:** Sales → When you sell (`GET /command/heatmap?weeks=`) and daily sales goals (`GET/PUT /command/goals`, owner; table `command_goals`, migration 0038); `/command/hours` adds `goal` per hour, `soFar.goal` and `goalDay`.
+
+### Round 46: schedule check, goal results, pest visit reminders, catering on the prep list, price changes in the Command Center, allergens in the binder, sold out too early, note follow-ups, notes at pay review
+- **Schedule check:** `GET /schedule-check?weekStart=` (schedcheck.js / schedcheck.go): scheduled people per hour against the last 8 weeks' sales for that weekday and hour; flags "Too few people" and "More people than sales". Panel on Shifts.
+- **Goal results:** `GET /command/goals/results?days=`, `POST .../check`; job `goal-results` pushes owners and managers once a morning about yesterday (table `command_goal_results`, migration 0042, keeps the goal as it was). Command Center: Sales → When you sell shows the last 7 days against the goal.
+- **Pest visit reminders:** job `pest-visit-reminders`: 7 days before the next visit, the day it is overdue, then weekly (table `pest_visit_reminders`, migration 0039); `POST /pest/reminders/check`; in Needs you.
+- **Catering on the prep list:** `catering_holds.prep_day_before` (migration 0040); `GET /prep` and `GET /api/kds/prep` add `catering` groups ("For <event>"); ticked through `/api/kds/prep-log` kind `catering`; `POST /catering-holds/:id/prep-day`.
+- **Price changes in the Command Center:** Menu → Price changes (client only; reads `/price-schedule` and `/price-desk/results`).
+- **Allergens in the inspector binder:** `allergens` section and `summary.allergensNoInfo`, in the binder and the inspector's link copy.
+- **Sold out too early:** `GET /eighty-six/too-early`, `POST .../send` (soldearly.js / soldearly.go); job `sold-out-early` (Mondays from 8am, top 3, only when there are any).
+- **Note follow-ups:** `staff_watch_notes` follow-up columns (0039); `followUpOn` on new notes; `POST /watch-reports/notes/:id/follow-up` (done or dismiss); job `staff-note-follow-ups` pushes the writer (owners if the writer left), never the note text; `POST /watch-reports/follow-ups/check`.
+- **Notes at pay review:** `GET /watch-reports/staff/:id/recent-notes` (12 months, nothing for yourself), shown on the pay rates screen.
+- **Known, already on main before this round:** `contract_reach.py` "/go page identical" (Node 200, Go 500) and `contract_desk.py` (stops: no supplier 1) fail the same way on main.
