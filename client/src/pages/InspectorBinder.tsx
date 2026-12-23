@@ -186,6 +186,8 @@ export function InspectorBinder() {
 /* ===== share with an inspector: a read-only link that stops working on its own ===== */
 const VALID = [1, 3, 7, 14, 30];
 const ago = (ts: string) => (ts ? when(ts) : '');
+/** "Dec 24, 9:12 AM" from a database time (UTC). */
+const openedAt = (ts: string) => new Date(`${ts.replace(' ', 'T')}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 function SharePanel({ days }: { days: number }) {
   const toast = useToast();
   const [links, reload] = useLive(['binder'], () => api('/staff/inspector-binder/links'));
@@ -220,7 +222,7 @@ function SharePanel({ days }: { days: number }) {
         {links?.length > 0 && <table className="list"><thead><tr><th>Made</th><th>Shows</th><th>Works until</th><th>Opened</th><th /></tr></thead>
           <tbody>{links.map((l: any) => (
             <tr key={l.id}><td>{ago(l.createdAt)}{l.by && <div className="dim" style={{ fontSize: 12 }}>by {l.by}</div>}</td><td>Last {l.days} day{l.days === 1 ? '' : 's'}</td><td>{when(l.expiresAt)}</td>
-              <td>{l.views ? `${l.views} time${l.views === 1 ? '' : 's'}, last ${ago(l.lastViewedAt)}` : 'Not yet'}</td>
+              <td>{l.firstViewedAt && <div>Opened {openedAt(l.firstViewedAt)}</div>}{l.views ? <div className={l.firstViewedAt ? 'dim' : undefined} style={l.firstViewedAt ? { fontSize: 12 } : undefined}>{`${l.views} time${l.views === 1 ? '' : 's'}, last ${ago(l.lastViewedAt)}`}</div> : 'Not yet'}</td>
               <td className="num"><button className="btn sm ghost" onClick={() => turnOff(l)}>Turn off</button></td></tr>
           ))}</tbody></table>}
       </div>

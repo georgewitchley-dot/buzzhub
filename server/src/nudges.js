@@ -1,7 +1,8 @@
 // Owner nudges:
 //  - "Send someone home": when, for the last few full hours of today, every hour had at least 2 people on the clock and
 //    sales per person on the clock stayed under the owner's target, managers get one push a day suggesting someone
-//    could go home (settings sendhome_per_person_cents, 0 is off, and sendhome_hours).
+//    could go home (settings sendhome_per_person_cents, 0 is off, and sendhome_hours). The push names who, by the labor
+//    screen's rule (more.js pickSendHome); when that rule names nobody it keeps "Someone could go home."
 //  - "Price change result": when a price change's 14-day "Did it work?" window is complete, the owner gets one push
 //    about that change. Only windows that completed in the last 3 days are pushed, so turning this on never floods old
 //    changes.
@@ -11,6 +12,7 @@ import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 import { staffByHour } from './command.js';
 import { priceResults, LOW_STARS } from './pricedesk.js';
+import { laborNow, pickSendHome } from './more.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -58,10 +60,13 @@ export function sendHomeView(nowMs = Date.now()) {
   else if (hours.some((x) => !x.under)) note = 'Sales per person reached the target in one of those hours';
   else if (onNow < SENDHOME_MIN_STAFF) note = `Fewer than ${SENDHOME_MIN_STAFF} people are on the clock now`;
   const sent = db.prepare('SELECT text, at FROM sendhome_nudges WHERE day = ?').get(today);
+  // who could go home, by the labor screen's rule (longest on first, keeping the minimum crew); none means the old text
+  const suggest = target ? pickSendHome(laborNow().people, s.staff_min) : [];
+  const who = suggest.length ? `${suggest.map((p) => `${p.name} (${p.hours} h)`).join(' or ')} could go home.` : 'Someone could go home.';
   return {
     enabled: target > 0, targetCents: target, hours: n, today, hourNow, checked: hours, onNow, perPersonCents,
     wouldSend: !note, note,
-    text: target ? `Sales per person on the clock have been under ${cash(target)} for ${n} ${n === 1 ? 'hour' : 'hours'} (${onNow} on, ${cash(perPersonCents ?? 0)} an hour). Someone could go home.` : null,
+    text: target ? `Sales per person on the clock have been under ${cash(target)} for ${n} ${n === 1 ? 'hour' : 'hours'} (${onNow} on, ${cash(perPersonCents ?? 0)} an hour). ${who}` : null, suggest,
     sentToday: Boolean(sent), sentText: sent ? sent.text : null, sentAt: sent ? sent.at : null,
   };
 }

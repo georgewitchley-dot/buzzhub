@@ -345,7 +345,7 @@ func (a *App) registerBinder(rt *router) {
 		}
 		out := []M{}
 		for _, l := range rows {
-			out = append(out, M{"id": l["id"], "days": l["days"], "createdAt": l["created_at"], "expiresAt": l["expires_at"], "by": orNil(l["by_name"]), "views": l["views"], "lastViewedAt": l["last_viewed_at"]})
+			out = append(out, M{"id": l["id"], "days": l["days"], "createdAt": l["created_at"], "expiresAt": l["expires_at"], "by": orNil(l["by_name"]), "views": l["views"], "lastViewedAt": l["last_viewed_at"], "firstViewedAt": orNil(l["first_viewed_at"])})
 		}
 		return c.JSON(out)
 	})
@@ -443,6 +443,9 @@ func (a *App) registerBinder(rt *router) {
 		if _, err := c.Run(`UPDATE binder_links SET views = views + 1, last_viewed_at = datetime('now') WHERE id = ?`, l["id"]); err != nil {
 			return err
 		}
+		if err := c.binderOpenedPush(l); err != nil {
+			return err
+		}
 		b, err := c.binderBuild(int(i64(l["days"])), c.Param("token"))
 		if err != nil {
 			return err
@@ -484,4 +487,27 @@ func (a *App) registerBinder(rt *router) {
 		}
 		return photo(c, fmt.Sprintf("cert:%v", ct["id"]))
 	}, a.publicLim())
+}
+
+// binderOpenedPush: the first time a link is opened, one push to the manager who made it and to the owners. Nothing
+// about the viewer is kept or sent, and a failed push never changes the inspector's answer.
+func (c *C) binderOpenedPush(l M) error {
+	r, err := c.Run(`UPDATE binder_links SET first_viewed_at = datetime('now') WHERE id = ? AND first_viewed_at IS NULL`, l["id"])
+	if err != nil || r.Changes == 0 {
+		return err
+	}
+	c.Notify("binder")
+	by, err := c.One(`SELECT id, role FROM users WHERE id = ?`, l["created_by"])
+	if err != nil {
+		return err
+	}
+	made := parseTS(str(l["created_at"])).In(loadTZ(opsTZ(c))).Format("Jan 2")
+	msg := M{"title": c.S()["business_name"] + ": binder link opened", "body": "The inspector opened your binder link (made " + made + ").",
+		"tag": fmt.Sprintf("binder-open-%d", i64(l["id"])), "url": "/inspector-binder"}
+	defer func() { _ = recover() }()
+	c.a.pushToUsers(c.Ctx, c.Tx, []string{"owner"}, msg, 0)
+	if by != nil && str(by["role"]) != "owner" {
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{str(by["role"])}, msg, i64(by["id"]))
+	}
+	return nil
 }
