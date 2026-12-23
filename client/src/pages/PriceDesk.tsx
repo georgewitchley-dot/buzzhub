@@ -146,9 +146,15 @@ function verdict(c: any) {
 }
 
 function PriceResults() {
+  const toast = useToast();
+  const { can } = useCC();
   const [days, setDays] = useState(14);
-  const [d] = useLive(['menu', 'orders'], () => api(`/staff/price-desk/results?days=${days}`), [days]);
+  const [d, reload] = useLive(['menu', 'orders'], () => api(`/staff/price-desk/results?days=${days}`), [days]);
   if (!d) return null;
+  const putBack = async (c: any) => {
+    if (!confirm(`Put ${c.name} back to ${money(c.oldCents)}? It changes on the menu, the register and online ordering right away.`)) return;
+    if (await run(toast, api(`/staff/price-desk/put-back/${c.id}`, { method: 'POST', body: {} }), `${c.name} is back to ${money(c.oldCents)}`)) reload();
+  };
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
       <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}><h3>Did it work?</h3><span className="grow" />
@@ -168,7 +174,11 @@ function PriceResults() {
             <tbody>{d.changes.map((c: any) => (
               <tr key={c.id}>
                 <td><b>{c.name}</b><div className="dim" style={{ fontSize: 12 }}>Changed {day(c.at)} · {c.complete ? `${d.days} days after` : <span className="chip amber" style={{ fontSize: 11 }}>Still collecting: {c.daysAfter} of {d.days} days</span>}</div>
-                  <div style={{ fontSize: 12.5, marginTop: 2 }}>{verdict(c)}</div></td>
+                  <div style={{ fontSize: 12.5, marginTop: 2 }}>{verdict(c)}</div>
+                  {c.putBackAt ? <div style={{ marginTop: 4 }}><span className="chip">Old price put back {day(c.putBackAt)}</span></div>
+                    : c.worse && (c.canPutBack ? (can('owner') ? <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => putBack(c)}>Put the old price back ({money(c.oldCents)})</button></div>
+                      : <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>The owner can put the old price back.</div>)
+                      : c.putBackNote && <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>{c.putBackNote}, so the old price can't be put back from here.</div>)}</td>
                 <td className="num">{money(c.oldCents)} → <b>{money(c.newCents)}</b>{c.pricePct !== null && <div className="dim" style={{ fontSize: 12 }}>{c.pricePct > 0 ? '+' : ''}{c.pricePct}%</div>}</td>
                 <td className="num">{c.before.units} → {c.daysAfter ? c.after.units : '-'}</td>
                 <td className="num">{money(c.before.salesCents)} → {c.daysAfter ? money(c.after.salesCents) : '-'}</td>
@@ -222,6 +232,7 @@ function ReviewsDesk() {
   const toast = useToast();
   const [refresh, setRefresh] = useState(0);
   const [d] = useLive(['reviews', 'settings'], () => api(`/staff/reviews-desk${refresh ? '?refresh=1' : ''}`), [refresh]);
+  const [w] = useLive(['reviews'], () => api('/staff/reviews-desk/waiting'), [refresh]);
   const [draft, setDraft] = useState<any>(null);
   if (!d) return null;
   if (!d.configured) {
@@ -247,11 +258,25 @@ function ReviewsDesk() {
   const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => toast('Reply copied', 'ok')).catch(() => toast('Could not copy. Select the text and copy it.', 'err'));
   return (
     <>
-      <div className="grid-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 16 }}>
+      <div className="grid-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', marginBottom: 16 }}>
         <section className="panel stat"><b>{d.rating ?? '-'}</b><span>Google rating</span></section>
         <section className="panel stat"><b>{d.count}</b><span>reviews on Google</span></section>
         <section className="panel stat"><b>{d.reviews.filter((r: any) => !r.replied).length}</b><span>shown here not answered yet</span></section>
+        <section className={`panel stat${w?.count ? ' warn' : ''}`}><b>{w ? w.count : '-'}</b><span>low reviews waiting for a reply</span></section>
       </div>
+      {w?.count > 0 && (
+        <section className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-h"><h3>Low reviews waiting for a reply</h3></div>
+          <div className="panel-b dim" style={{ fontSize: 12.5 }}>Reviews of {w.stars} stars or fewer that nobody has marked as answered. Managers get one reminder about each after {w.afterDays} days.</div>
+          <table className="list"><tbody>{w.reviews.map((rv: any) => (
+            <tr key={rv.key}><td><b>{rv.author}</b> <span style={{ color: '#e0a400' }}>{stars(rv.rating)}</span>
+              <div className="dim" style={{ fontSize: 12 }}>{rv.days === 0 ? 'Today' : `${rv.days} ${rv.days === 1 ? 'day' : 'days'} ago`}{rv.remindedAt ? ' · reminder sent' : ''}</div>
+              {rv.text && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{rv.text}</div>}</td>
+              <td className="num" style={{ whiteSpace: 'nowrap' }}><button className="btn sm" onClick={() => getDraft(rv)}>Write a reply</button>
+                <div style={{ marginTop: 6 }}><button className="btn ghost sm" onClick={() => mark(rv, '')}>Mark replied</button></div></td></tr>
+          ))}</tbody></table>
+        </section>
+      )}
       <RatingTrend />
       <section className="panel"><div className="panel-h"><h3>Latest reviews</h3><span className="grow" /><button className="btn ghost sm" onClick={() => setRefresh(refresh + 1)}>Refresh</button></div>
         {!d.reviews.length ? <div className="panel-b muted">Google did not send any reviews yet.</div> : (
@@ -260,7 +285,8 @@ function ReviewsDesk() {
               {rv.text && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{rv.text}</div>}
               {rv.replied && <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>Answered {when(rv.repliedAt)}{rv.repliedBy ? ` by ${rv.repliedBy}` : ''}</div>}</td>
               <td className="num" style={{ whiteSpace: 'nowrap' }}>{rv.replied ? <span className="chip teal">Answered</span> : <span className="chip amber">Needs a reply</span>}
-                <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => getDraft(rv)}>{rv.replied ? 'See reply' : 'Write a reply'}</button></div></td></tr>
+                <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => getDraft(rv)}>{rv.replied ? 'See reply' : 'Write a reply'}</button></div>
+                {!rv.replied && <div style={{ marginTop: 6 }}><button className="btn ghost sm" onClick={() => mark(rv, '')}>Mark replied</button></div>}</td></tr>
           ))}</tbody></table>
         )}
         <div className="panel-b dim" style={{ fontSize: 12.5 }}>Updated {new Date(d.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Google refreshes these about every 30 minutes.</div>
