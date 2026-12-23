@@ -1124,9 +1124,14 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .cmd-loc:first-child { border-top: 0; }
 .cmd-loc small { display: block; font-size: 12.5px; }
 @media (max-width: 820px) { .cmd-grid.two { grid-template-columns: 1fr; } }
-/* Command Center: sales by the hour, and arranging sections */
-.cmd-sec { display: contents; }
-.cmd-hours .cmd-bar { position: relative; }
-.cmd-hours .cmd-bar.later span { background: transparent; }
-.cmd-hours .cmd-bar .usual { position: absolute; left: 12%; right: 12%; height: 0; border-top: 2px dashed rgba(255,255,255,.55); pointer-events: none; }
-.cmd-arrange label { cursor: pointer; }
+
+/* Scale for catering: the prep sheet prints on its own, in plain black on white. */
+.prep-print { display: none; }
+@media print {
+  body.printing-prep > *:not(.prep-print) { display: none !important; }
+  body.printing-prep .prep-print { display: block; color: #111; background: #fff; }
+  .prep-print .panel, .prep-print .claim { background: #fff !important; border-color: #ccc !important; color: #111 !important; }
+  .prep-print .muted, .prep-print .dim { color: #555 !important; }
+  .prep-print .chip { border: 1px solid #999; background: #fff !important; color: #111 !important; }
+  .prep-print .scale-dish { break-inside: avoid; }
+}

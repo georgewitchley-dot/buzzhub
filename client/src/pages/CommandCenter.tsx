@@ -24,6 +24,7 @@ import { Marketing, Tips } from './Team';
 import { Insights, Payroll, Purchasing } from './Back';
 import { Deliveries, PaymentClaims } from './Field';
 import { Catering, Memberships } from './Club';
+import { CateringScale } from './CateringScale';
 import { Chats, MyShifts, Performance, useUnreadChats } from './People';
 import { Checklists, Deposits, Events, Prep } from './House';
 import { Deals, Goals, Training } from './Plus';
@@ -218,6 +219,7 @@ const NAV = [
   { g: 'guests', to: '/marketing', icon: 'bell', label: 'Marketing', min: 'manager' },
   { g: 'guests', to: '/memberships', icon: 'star', label: 'Memberships', min: 'manager' },
   { g: 'guests', to: '/catering', icon: 'calendar', label: 'Catering', min: 'manager' },
+  { g: 'guests', to: '/catering-scale', icon: 'list', label: 'Scale for catering', min: 'manager' },
   { g: 'guests', to: '/catering-gear', icon: 'box', label: 'Catering equipment', min: 'manager' },
   { g: 'guests', to: '/local-events', icon: 'calendar', label: 'Local events', min: 'manager' },
   { g: 'guests', to: '/donations', icon: 'gift', label: 'Donations', min: 'manager' },
@@ -682,6 +684,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="performance" element={<Performance />} />}
                   {can('manager') && <Route path="memberships" element={<Memberships />} />}
                   {can('manager') && <Route path="catering" element={<Catering />} />}
+                  {can('manager') && <Route path="catering-scale" element={<CateringScale />} />}
                   <Route path="register" element={<Register />} />
                   <Route path="orders" element={<Orders />} />
                   {can('manager') && <Route path="menu" element={<MenuAdmin />} />}
