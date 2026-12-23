@@ -149,6 +149,7 @@ function PersonDetail({ person, days, cur, onClose }: { person: any; days: numbe
             </div>
           )}
           <span className="dim" style={{ fontSize: 12.5 }}>Discounts are the money off on checks this person rang (comps on those checks are listed separately). Voids are whole checks.</span>
+          <MonthByMonth userId={person.userId} cur={cur} />
         </div>
       )}
     </Modal>
@@ -180,5 +181,85 @@ function MonthlySummary() {
         </div>
       </div>
     </section>
+  );
+}
+
+/* One person month by month: a small chart per kind (their share of sales against the team's) and a table. */
+function ShareChart({ rows, k }: { rows: any[]; k: string }) {
+  const W = 280; const H = 84; const P = 6;
+  const vals = rows.flatMap((r) => [r[k].pct, r[k].teamPct]).filter((v) => v !== null && v !== undefined) as number[];
+  const top = Math.max(1, ...vals);
+  const x = (i: number) => P + (rows.length === 1 ? (W - 2 * P) / 2 : (i * (W - 2 * P)) / (rows.length - 1));
+  const y = (v: number) => H - P - (v / top) * (H - 2 * P);
+  // Lines break at months with nothing to show (no sales), so an empty month never looks like a zero.
+  const runs = (get: (r: any) => number | null) => {
+    const out: string[][] = []; let cur: string[] = [];
+    rows.forEach((r, i) => { const v = get(r); if (v === null || v === undefined) { if (cur.length) out.push(cur); cur = []; } else cur.push(`${x(i)},${y(v)}`); });
+    if (cur.length) out.push(cur);
+    return out;
+  };
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label="Share of sales by month, this person against the team">
+      <line x1={P} x2={W - P} y1={H - P} y2={H - P} stroke="var(--line)" />
+      {runs((r) => r[k].teamPct).map((pts, i) => (pts.length > 1
+        ? <polyline key={`t${i}`} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeWidth={2} strokeDasharray="4 3" points={pts.join(' ')} />
+        : <circle key={`t${i}`} cx={pts[0].split(',')[0]} cy={pts[0].split(',')[1]} r={2.5} fill="currentColor" fillOpacity={0.35} />))}
+      {runs((r) => r[k].pct).map((pts, i) => (pts.length > 1
+        ? <polyline key={`p${i}`} fill="none" stroke="var(--accent)" strokeWidth={2} points={pts.join(' ')} />
+        : null))}
+      {rows.map((r, i) => (r[k].pct === null ? null : (
+        <circle key={i} cx={x(i)} cy={y(r[k].pct)} r={r[k].flag ? 4.5 : 3} fill={r[k].flag ? 'var(--dirty)' : 'var(--accent)'}>
+          <title>{`${monthName(r.month)}: ${pctText(r[k].pct)} (team ${pctText(r[k].teamPct)})${r[k].flag ? ', stood out' : ''}`}</title>
+        </circle>
+      )))}
+    </svg>
+  );
+}
+
+function MonthByMonth({ userId, cur }: { userId: number; cur?: string }) {
+  const [n, setN] = useState(12);
+  const [t] = useLive(['orders'], () => api(`/staff/watch-reports/staff/${userId}/trend?months=${n}`), [userId, n]);
+  return (
+    <div className="stack" style={{ marginTop: 8 }}>
+      <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+        <h4 className="grow" style={{ margin: 0 }}>Month by month</h4>
+        <select className="input" style={{ width: 'auto' }} value={n} onChange={(e) => setN(Number(e.target.value))}>
+          {[6, 12, 24].map((m) => <option key={m} value={m}>Last {m} months</option>)}
+        </select>
+      </div>
+      {!t ? <div className="muted">Loading…</div> : (
+        <>
+          <div className="dim" style={{ fontSize: 13 }}>
+            {t.flaggedMonths ? `Stood out in ${t.flaggedMonths} of the last ${t.months} months.` : `Did not stand out in any of the last ${t.months} months.`}{' '}
+            The solid line is this person's share of their sales, the dashed line is the team's. A red dot is a month they stood out
+            (at least twice the team share, {t.minEvents} or more times). Months with no sales are left blank.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            {METRICS.map(([k, l]) => (
+              <div key={k} className="panel" style={{ padding: 8 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{l}</div>
+                <ShareChart rows={t.trend} k={k} />
+              </div>
+            ))}
+          </div>
+          <div style={scroll}>
+            <table className="list" style={{ minWidth: 620 }}>
+              <thead><tr><th>Month</th><th className="num">Sales</th>{METRICS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
+              <tbody>{[...t.trend].reverse().map((r: any) => (
+                <tr key={r.month}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{monthName(r.month)}{r.partial && <div className="dim" style={{ fontSize: 12 }}>so far</div>}</td>
+                  <td className="num">{r.hasSales ? money(r.salesCents, cur) : <span className="dim">No sales</span>}</td>
+                  {METRICS.map(([k]) => (
+                    <td key={k} className="num" style={r[k].flag ? flagCell : undefined}>
+                      {r[k].count || r.hasSales ? <><b>{pctText(r[k].pct)}</b><div style={{ fontSize: 12 }} className={r[k].flag ? '' : 'dim'}>{r[k].count} · {money(r[k].cents, cur)} · team {pctText(r[k].teamPct)}</div></> : <span className="dim">-</span>}
+                    </td>
+                  ))}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

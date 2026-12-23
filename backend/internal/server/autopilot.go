@@ -400,6 +400,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	if pace["behind"] == true {
 		add("pace", "soon", fmt.Sprintf("Sales are at %v%% of a normal %s", pace["ratio"], pace["weekday"]), "Counted up to this time of day.", now, "sales")
 	}
+	locks, err := c.lockchangeLate()
+	if err != nil {
+		return nil, nil, err
+	}
+	if locks > 0 {
+		add("lock-changes", "soon", plural(locks, "lock or alarm code still to change", "locks or alarm codes still to change"), "A key, fob or code went missing over a week ago. See Back office, Keys and gear.", now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

@@ -60,7 +60,7 @@ var licSuspendedReadOK = map[string]bool{
 // Guest-facing pages (client/src/main.tsx routes before the staff app's "/*"); keep in step with license.js.
 var licPublicPages = []string{"/b/", "/join", "/account", "/f/", "/p/", "/order", "/t/", "/gift", "/pay/", "/r/", "/kiosk", "/i/", "/w/", "/go",
 	"/screen", "/display", "/catering-order", "/timeclock", "/allergens", "/rate/", "/kds", "/print-agent", "/menuboard", "/event-rooms",
-	"/event-room/", "/events", "/ticket/", "/sds", "/c/", "/spot/"}
+	"/event-room/", "/events", "/ticket/", "/sds", "/c/", "/spot/", "/inspect/"}
 
 func licIsPublicPage(p string) bool {
 	for _, x := range licPublicPages {

@@ -165,6 +165,35 @@ export function registerWatchReports({ staff, h }) {
     res.json({ userId: uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, days, from, to, totals, events: list });
   });
 
+  // One person month by month (calendar months in the owner's local time, the current month so far): their sales and, for
+  // each kind, how many, how much and the share of their sales, next to the team's share that month, and whether they
+  // stood out that month (the same rule as the report above, worked out on that month alone). A month with no sales has
+  // no share (null), not a share of zero.
+  staff.get('/watch-reports/staff/:id/trend', mgr, (req, res) => {
+    const uid = h.idParam(req);
+    const months = qInt(req.query.months, 12, 1, 24);
+    const t = today();
+    const y0 = Number(t.slice(0, 4)); const m0 = Number(t.slice(5, 7));
+    const u = db.prepare('SELECT id, name, role FROM users WHERE id = ?').get(uid);
+    const list = [];
+    for (let i = months - 1; i >= 0; i -= 1) {
+      const idx = y0 * 12 + (m0 - 1) - i; const y = Math.floor(idx / 12); const m = (idx % 12) + 1;
+      const month = `${y}-${String(m).padStart(2, '0')}`; const from = `${month}-01`;
+      const nidx = idx + 1; const last = addDays(`${Math.floor(nidx / 12)}-${String((nidx % 12) + 1).padStart(2, '0')}-01`, -1);
+      const to = last < t ? last : t;
+      const { team, people } = staffWatch(from, to);
+      const p = people.find((x) => x.userId === uid);
+      const row = { month, from, to, partial: last > t, salesCents: p ? p.salesCents : 0, checks: p ? p.checks : 0, hasSales: Boolean(p && p.salesCents > 0),
+        teamSalesCents: team.salesCents, flags: p ? p.flags : 0, flagged: Boolean(p && p.flags > 0) };
+      for (const k of WATCH_METRICS) {
+        row[k] = { count: p ? p[k].count : 0, cents: p ? p[k].cents : 0, pct: p ? p[k].pct : null, teamPct: team[k].pct, flag: p ? p[k].flag : false };
+      }
+      list.push(row);
+    }
+    res.json({ userId: uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, months, from: list[0].from, to: t, minEvents: WATCH_MIN_EVENTS,
+      flaggedMonths: list.filter((r) => r.flagged).length, trend: list });
+  });
+
   // Last month's summary (what the 1st-of-the-month notification says), and "send it now" for the owner.
   staff.get('/watch-reports/monthly', mgr, (req, res) => res.json(monthlySummary()));
   staff.post('/watch-reports/monthly/send', h.requireAuth('owner'), (req, res) => {

@@ -22,6 +22,32 @@ const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 // Compared against when no account matches, so a wrong email takes as long as a wrong password.
 const DUMMY = bcrypt.hashSync('not-a-real-password-for-timing', 12);
 
+// Who was on the clock in each hour of today: every shift is walked in five-minute steps from its clock-in to its
+// clock-out (or now), and each step that falls on today marks its hour. Shifts left open count back 36 hours at most.
+// Shared with the "send someone home" nudge (nudges.js).
+const STEP = 5 * 60 * 1000;
+const addDay = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+export function staffByHour(today) { // today: any local day, YYYY-MM-DD
+  const tz = currentTz();
+  const dayF = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const hourF = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' });
+  const out = Array.from({ length: 24 }, () => new Set());
+  const now = Date.now();
+  const ms = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
+  const lo = ms(`${addDay(today, -1)} 00:00:00`);
+  for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE (clock_out IS NULL OR clock_out >= ?) AND clock_in < ? ORDER BY id').all(`${addDay(today, -1)} 00:00:00`, `${addDay(today, 2)} 00:00:00`)) {
+    const end = Math.min(s.clock_out ? ms(s.clock_out) : now, now);
+    // A closed shift is walked from the day before at the earliest; one left open counts back 36 hours at most.
+    const start = s.clock_out ? Math.max(ms(s.clock_in), lo) : Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
+    if (!(start < end)) continue;
+    for (let t = start; t < end; t += STEP) {
+      const d = new Date(t);
+      if (dayF.format(d) === today) out[Number(hourF.format(d))].add(s.user_id);
+    }
+  }
+  return out;
+}
+
 export function registerCommand({ app, staff, h }) {
   const { wrap, parse, idParam, clientIp, requireAuth, notifyStaff, authLimiter, issueSession, loginBlocked, recordLoginFail, clearLoginFails } = h;
   const mgr = requireAuth('manager');
@@ -156,6 +182,8 @@ export function registerCommand({ app, staff, h }) {
   /* ===== Sales by the hour: today against a normal day (the same weekday over the last four weeks) ===== */
   const PAID = "paid_at IS NOT NULL AND status <> 'void'";
   const hourOf = (ts) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`)));
+  // "13:05": the time of a timestamp in the business's time zone
+  const clockOf = (ts) => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`));
   const weekdayOf = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
   staff.get('/command/hours', mgr, (req, res) => {
     const today = localToday(); const hourNow = hourOf(new Date().toISOString().replace('T', ' ').slice(0, 19));
@@ -179,27 +207,6 @@ export function registerCommand({ app, staff, h }) {
       usualDay: hours.reduce((a, x) => a + x.usual, 0), peakHour: peak ? peak.h : null });
   });
 
-  // Who was on the clock in each hour of today: every shift is walked in five-minute steps from its clock-in to its
-  // clock-out (or now), and each step that falls on today marks its hour. Shifts left open count back 36 hours at most.
-  const STEP = 5 * 60 * 1000;
-  const staffByHour = (today) => {
-    const tz = currentTz();
-    const dayF = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const hourF = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' });
-    const out = Array.from({ length: 24 }, () => new Set());
-    const now = Date.now();
-    const ms = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
-    for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE clock_out IS NULL OR clock_out >= ? ORDER BY id').all(`${shift(today, -1)} 00:00:00`)) {
-      const end = Math.min(s.clock_out ? ms(s.clock_out) : now, now);
-      const start = Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
-      if (!(start < end)) continue;
-      for (let t = start; t < end; t += STEP) {
-        const d = new Date(t);
-        if (dayF.format(d) === today) out[Number(hourF.format(d))].add(s.user_id);
-      }
-    }
-    return out;
-  };
   // One hour of today: the checks paid in it and who was on the clock.
   staff.get('/command/hours/:hour', mgr, (req, res) => {
     const raw = String(req.params.hour);
@@ -210,16 +217,20 @@ export function registerCommand({ app, staff, h }) {
         (SELECT name FROM users WHERE id = orders.created_by) taken_by
       FROM orders WHERE ${PAID} AND localdate(paid_at) = ? ORDER BY paid_at, id`).all(today)
       .filter((o) => hourOf(o.paid_at) === hr)
-      .map((o) => ({ id: o.id, number: o.number, paidAt: o.paid_at, cents: o.total_cents, tipCents: o.tip_cents, source: o.source,
+      .map((o) => ({ id: o.id, number: o.number, paidAt: o.paid_at, clock: clockOf(o.paid_at), cents: o.total_cents, tipCents: o.tip_cents, source: o.source,
         customer: o.customer_name || null, items: Number(o.items), takenBy: o.taken_by || null }));
-    const ids = [...staffByHour(today)[hr]];
-    const people = ids.length ? db.prepare(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name, id`).all(...ids).map((u) => u.name) : [];
-    res.json({ today, h: hr, cents: orders.reduce((a, o) => a + o.cents, 0), checks: orders.length, orders, staff: people });
+    const namesOf = (set) => { const ids = [...set]; return ids.length ? db.prepare(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name, id`).all(...ids).map((u) => u.name) : []; };
+    const people = namesOf(staffByHour(today)[hr]);
+    // The same hour a week ago, to compare.
+    const week = shift(today, -7);
+    const before = db.prepare(`SELECT paid_at, total_cents FROM orders WHERE ${PAID} AND localdate(paid_at) = ? ORDER BY paid_at, id`).all(week).filter((o) => hourOf(o.paid_at) === hr);
+    const lastWeek = { day: week, cents: before.reduce((a, o) => a + o.total_cents, 0), checks: before.length, staff: namesOf(staffByHour(week)[hr]) };
+    res.json({ today, h: hr, cents: orders.reduce((a, o) => a + o.cents, 0), checks: orders.length, orders, staff: people, lastWeek });
   });
 
   /* ===== Each person's Today page in the Command Center: which widgets show, and in what order ===== */
-  const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
-  const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot']); // the standard layout; the rest start hidden
+  const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'inspect', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
+  const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot', 'inspect']); // the standard layout; the rest start hidden
   // The owner can set a standard layout for the team (kept as user 0); a person's own layout wins over it.
   const TEAM = 0;
   const layoutOf = (userId) => {

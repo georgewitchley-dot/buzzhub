@@ -79,8 +79,52 @@ type scaleShop struct {
 	usedIn     []string
 }
 
+// scaleOpen is what is still to come in on supplier orders that were sent but not received yet (openOrders in Node).
+type scaleOpen struct {
+	byIng map[int64]float64
+	pos   map[int64][]int64
+	info  map[int64]M
+}
+
+// scaleOpenOrders reads the open supplier orders: status 'sent' (drafts are not ordered yet, and an order is received in
+// one go, which closes it). Each line counts what is still to be received (qty less anything already received). Order
+// lines are always in the ingredient's own unit, so no conversion is needed.
+func (c *C) scaleOpenOrders() (*scaleOpen, error) {
+	rows, err := c.All(`SELECT l.po_id, l.ingredient_id, l.qty, l.received_qty, p.sent_at, s.name supplier FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id
+		LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.status = 'sent' ORDER BY l.po_id, l.id`)
+	if err != nil {
+		return nil, err
+	}
+	o := &scaleOpen{byIng: map[int64]float64{}, pos: map[int64][]int64{}, info: map[int64]M{}}
+	for _, r := range rows {
+		left := math.Max(0, f64(r["qty"])-f64(r["received_qty"]))
+		if left <= 0 {
+			continue
+		}
+		gid, pid := i64(r["ingredient_id"]), i64(r["po_id"])
+		o.byIng[gid] += left
+		has := false
+		for _, x := range o.pos[gid] {
+			if x == pid {
+				has = true
+			}
+		}
+		if !has {
+			o.pos[gid] = append(o.pos[gid], pid)
+		}
+		if o.info[pid] == nil {
+			sup := str(r["supplier"])
+			if r["supplier"] == nil || sup == "" {
+				sup = "Unknown supplier"
+			}
+			o.info[pid] = M{"poId": pid, "supplier": sup, "sentAt": r["sent_at"]}
+		}
+	}
+	return o, nil
+}
+
 // scaleSheet scales the dishes; gives the sheet plus the raw (unrounded) amount of each ingredient, sorted, for ordering.
-func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, error) {
+func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, *scaleOpen, error) {
 	{
 		lines, _ := b["lines"].([]any)
 		items := []M{}
@@ -91,14 +135,14 @@ func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, error) {
 			portions := f64(l["portions"])
 			m, err := c.One(`SELECT id, name, category, price_cents FROM menu_items WHERE id = ?`, i64(l["itemId"]))
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			if m == nil {
-				return nil, nil, notFound("That dish was not found")
+				return nil, nil, nil, notFound("That dish was not found")
 			}
 			cd, err := c.One(`SELECT * FROM recipe_cards WHERE item_id = ?`, m["id"])
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			yieldQty := 1.0
 			if cd != nil && f64(cd["yield_qty"]) > 0 {
@@ -107,7 +151,7 @@ func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, error) {
 			factor := portions / yieldQty
 			ings, err := c.All(`SELECT g.id, g.name, g.unit, g.cost_cents, r.qty FROM item_recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id = ?`, m["id"])
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			sort.SliceStable(ings, func(i, j int) bool {
 				x, y := str(ings[i]["name"]), str(ings[j]["name"])
@@ -178,11 +222,15 @@ func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, error) {
 			}
 			return shopOrder[i].id < shopOrder[j].id
 		})
+		open, err := c.scaleOpenOrders()
+		if err != nil {
+			return nil, nil, nil, err
+		}
 		shopping := []M{}
 		for _, s := range shopOrder {
 			amt, au := scaleFriendly(s.qty, s.unit)
 			shopping = append(shopping, M{"ingredientId": s.id, "name": s.name, "unit": s.unit, "qty": scaleNice(s.qty), "amount": amt, "amountUnit": au,
-				"costCents": huddleR2(s.qty * s.cents), "usedIn": s.usedIn})
+				"costCents": huddleR2(s.qty * s.cents), "usedIn": s.usedIn, "onOrder": scaleNice(open.byIng[s.id])})
 		}
 		var total int64
 		totalPortions, pricedPortions := 0.0, 0.0
@@ -207,7 +255,7 @@ func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, error) {
 			name = n
 		}
 		return M{"name": name, "portions": totalPortions, "items": items, "shopping": shopping, "costCents": total,
-			"costPerPortionCents": perPortion, "missing": missing}, shopOrder, nil
+			"costPerPortionCents": perPortion, "missing": missing}, shopOrder, open, nil
 	}
 }
 
@@ -244,7 +292,7 @@ func (a *App) registerRecipeScale(rt *router) {
 		if err != nil {
 			return err
 		}
-		sheet, _, err := c.scaleSheet(b)
+		sheet, _, _, err := c.scaleSheet(b)
 		if err != nil {
 			return err
 		}
@@ -252,17 +300,21 @@ func (a *App) registerRecipeScale(rt *router) {
 	})
 
 	// Turn the catering shopping list into draft supplier orders: one draft per supplier, made the same way as a draft made
-	// in Purchasing (createDraftPo in back.go). Optionally uses what is on hand first (only ingredients that track stock).
+	// in Purchasing (createDraftPo in back.go). Optionally uses what is on hand first (only ingredients that track stock),
+	// and what is already on order (sent to the supplier, not received yet).
 	rt.staff("POST /recipes/scale/order", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered("lines", linesSchema(), "name", valid.String().Trim().Max(80).Optional(), "subtractOnHand", valid.Bool().Optional()))
+		b, err := c.Body(valid.Ordered("lines", linesSchema(), "name", valid.String().Trim().Max(80).Optional(), "subtractOnHand", valid.Bool().Optional(),
+			"subtractOnOrder", valid.Bool().Optional()))
 		if err != nil {
 			return err
 		}
-		sheet, raw, err := c.scaleSheet(b)
+		sheet, raw, open, err := c.scaleSheet(b)
 		if err != nil {
 			return err
 		}
 		subtract := truthy(b["subtractOnHand"])
+		subtractOrder := truthy(b["subtractOnOrder"])
+		counted := map[int64]bool{}
 		type group struct {
 			id       int64
 			supplier string
@@ -277,14 +329,23 @@ func (a *App) registerRecipeScale(rt *router) {
 			if err != nil {
 				return err
 			}
-			var onHand any
+			var onHand, onOrder any
 			need := s.qty
 			if subtract && g["stock"] != nil {
 				oh := math.Max(0, f64(g["stock"]))
-				onHand, need = scaleNice(oh), s.qty-oh
+				onHand, need = scaleNice(oh), need-oh
+			}
+			if subtractOrder {
+				oo := open.byIng[s.id]
+				onOrder, need = scaleNice(oo), need-oo
+				if oo != 0 {
+					for _, id := range open.pos[s.id] {
+						counted[id] = true
+					}
+				}
 			}
 			base := func() M {
-				return M{"ingredientId": s.id, "name": s.name, "unit": s.unit, "needed": scaleNice(s.qty), "onHand": onHand}
+				return M{"ingredientId": s.id, "name": s.name, "unit": s.unit, "needed": scaleNice(s.qty), "onHand": onHand, "onOrder": onOrder}
 			}
 			if need <= 1e-9 {
 				covered = append(covered, base())
@@ -314,8 +375,15 @@ func (a *App) registerRecipeScale(rt *router) {
 			label = n
 		}
 		notes := "For catering: " + label
+		after := []string{}
 		if subtract {
-			notes += " (after using what is on hand)"
+			after = append(after, "what is on hand")
+		}
+		if subtractOrder {
+			after = append(after, "what is already on order")
+		}
+		if len(after) > 0 {
+			notes += " (after using " + strings.Join(after, " and ") + ")"
 		}
 		sort.SliceStable(groups, func(i, j int) bool {
 			if groups[i].supplier != groups[j].supplier {
@@ -348,7 +416,16 @@ func (a *App) registerRecipeScale(rt *router) {
 			orders = append(orders, M{"poId": po["id"], "status": po["status"], "supplierId": e.id, "supplier": e.supplier, "notes": po["notes"],
 				"totalCents": po["totalCents"], "lines": e.lines})
 		}
-		return c.JSON(M{"name": sheet["name"], "subtractOnHand": subtract, "orders": orders, "totalCents": total,
+		ids := []int64{}
+		for id := range counted {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		countedOrders := []M{}
+		for _, id := range ids {
+			countedOrders = append(countedOrders, open.info[id])
+		}
+		return c.JSON(M{"name": sheet["name"], "subtractOnHand": subtract, "subtractOnOrder": subtractOrder, "countedOrders": countedOrders, "orders": orders, "totalCents": total,
 			"noSupplier": noSupplier, "noSupplierCents": roundJS(noSupCents), "covered": covered, "missing": sheet["missing"]})
 	})
 }

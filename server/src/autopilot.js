@@ -191,6 +191,8 @@ export function registerAutopilot({ app, staff, h }) {
     if (o.online.enabled && o.online.level === 'paused') add('online-paused', 'soon', 'Online ordering is paused', "Guests can't order online until it resumes.", now, 'menu');
     const pace = h.paceView();
     if (pace.behind) add('pace', 'soon', `Sales are at ${pace.ratio}% of a normal ${WEEKDAY[new Date(`${pace.today}T12:00:00Z`).getUTCDay()]}`, 'Counted up to this time of day.', now, 'sales');
+    const locks = h.lockChangesLate ? h.lockChangesLate() : 0;
+    if (locks) add('lock-changes', 'soon', plural(locks, 'lock or alarm code still to change', 'locks or alarm codes still to change'), 'A key, fob or code went missing over a week ago. See Back office, Keys and gear.', now, 'store');
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

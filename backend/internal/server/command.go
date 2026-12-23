@@ -604,15 +604,18 @@ func (a *App) registerCommandMore(rt *router) {
 				takenBy = s
 			}
 			total += i64(o["total_cents"])
-			orders = append(orders, M{"id": o["id"], "number": o["number"], "paidAt": o["paid_at"], "cents": o["total_cents"], "tipCents": o["tip_cents"],
+			orders = append(orders, M{"id": o["id"], "number": o["number"], "paidAt": o["paid_at"], "clock": parseTS(strings.Replace(str(o["paid_at"]), "T", " ", 1)).In(loc).Format("15:04"), "cents": o["total_cents"], "tipCents": o["tip_cents"],
 				"source": o["source"], "customer": customer, "items": i64(o["items"]), "takenBy": takenBy})
 		}
 		onClock, err := c.commandStaffByHour(today, loc)
 		if err != nil {
 			return err
 		}
-		people := []string{}
-		if ids := onClock[hr]; len(ids) > 0 {
+		namesOf := func(ids map[int64]bool) ([]string, error) {
+			people := []string{}
+			if len(ids) == 0 {
+				return people, nil
+			}
 			args := []any{}
 			marks := []string{}
 			for id := range ids {
@@ -621,13 +624,40 @@ func (a *App) registerCommandMore(rt *router) {
 			}
 			us, err := c.All(`SELECT name FROM users WHERE id IN (`+strings.Join(marks, ",")+`) ORDER BY name, id`, args...)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			for _, u := range us {
 				people = append(people, str(u["name"]))
 			}
+			return people, nil
 		}
-		return c.JSON(M{"today": today, "h": hr, "cents": total, "checks": len(orders), "orders": orders, "staff": people})
+		people, err := namesOf(onClock[hr])
+		if err != nil {
+			return err
+		}
+		// The same hour a week ago, to compare.
+		week := addDays(today, -7)
+		before, err := c.All(`SELECT paid_at, total_cents FROM orders WHERE `+watchPaid+` AND localdate(paid_at) = ? ORDER BY paid_at, id`, week)
+		if err != nil {
+			return err
+		}
+		var wCents, wChecks int64
+		for _, o := range before {
+			if parseTS(strings.Replace(str(o["paid_at"]), "T", " ", 1)).In(loc).Hour() == hr {
+				wCents += i64(o["total_cents"])
+				wChecks++
+			}
+		}
+		weekClock, err := c.commandStaffByHour(week, loc)
+		if err != nil {
+			return err
+		}
+		weekPeople, err := namesOf(weekClock[hr])
+		if err != nil {
+			return err
+		}
+		return c.JSON(M{"today": today, "h": hr, "cents": total, "checks": len(orders), "orders": orders, "staff": people,
+			"lastWeek": M{"day": week, "cents": wCents, "checks": wChecks, "staff": weekPeople}})
 	})
 
 	// Each person's Today page in the Command Center: which widgets show, and in what order.
@@ -748,18 +778,24 @@ func (c *C) commandStaffByHour(today string, loc *time.Location) ([]map[int64]bo
 	for i := range out {
 		out[i] = map[int64]bool{}
 	}
-	rows, err := c.All(`SELECT user_id, clock_in, clock_out FROM shifts WHERE clock_out IS NULL OR clock_out >= ? ORDER BY id`, addDays(today, -1)+" 00:00:00")
+	rows, err := c.All(`SELECT user_id, clock_in, clock_out FROM shifts WHERE (clock_out IS NULL OR clock_out >= ?) AND clock_in < ? ORDER BY id`, addDays(today, -1)+" 00:00:00", addDays(today, 2)+" 00:00:00")
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
 	ms := func(ts any) int64 { return parseTS(strings.Replace(str(ts), "T", " ", 1)).UnixMilli() }
+	lo := ms(addDays(today, -1) + " 00:00:00")
 	for _, s := range rows {
 		end := now
-		if s["clock_out"] != nil && str(s["clock_out"]) != "" {
+		closed := s["clock_out"] != nil && str(s["clock_out"]) != ""
+		if closed {
 			end = min(ms(s["clock_out"]), now)
 		}
+		// A closed shift is walked from the day before at the earliest; one left open counts back 36 hours at most.
 		start := max(ms(s["clock_in"]), now-36*3600*1000)
+		if closed {
+			start = max(ms(s["clock_in"]), lo)
+		}
 		uid := i64(s["user_id"])
 		for t := start; t < end; t += 5 * 60 * 1000 {
 			d := time.UnixMilli(t).In(loc)
@@ -771,10 +807,10 @@ func (c *C) commandStaffByHour(today string, loc *time.Location) ([]map[int64]bo
 	return out, nil
 }
 
-var commandSections = []string{"needs", "kpi", "hours", "autopilot", "chart", "best", "products", "close", "rules", "live", "locations"}
+var commandSections = []string{"needs", "kpi", "hours", "autopilot", "inspect", "chart", "best", "products", "close", "rules", "live", "locations"}
 
 // commandShown is the standard layout; the other widgets start hidden.
-var commandShown = map[string]bool{"needs": true, "kpi": true, "hours": true, "autopilot": true}
+var commandShown = map[string]bool{"needs": true, "kpi": true, "hours": true, "autopilot": true, "inspect": true}
 
 // commandLayout is layoutOf(): the saved order first (unknown or repeated ids dropped), then any section not saved yet.
 func (c *C) commandLayout() (M, error) {

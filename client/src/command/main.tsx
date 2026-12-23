@@ -159,14 +159,15 @@ function Console({ business, user, onOut }: { business: any; user: User; onOut: 
   const load = useCallback(async () => {
     try {
       const ap = await api('/staff/command/autopilot');
-      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout] = await Promise.all([
+      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout, binder] = await Promise.all([
         safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')),
         safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')), safe(api('/staff/meters')), safe(api('/staff/donations')),
         isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
         safe(api('/staff/me/login')), isOwner ? safe(api('/staff/command-logins')) : null,
         safe(api('/staff/license')), safe(api('/staff/command/hours')), safe(api('/staff/command/layout')),
+        safe(api('/staff/inspector-binder?days=30')),
       ]);
-      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout }); setAt(new Date()); setOffline(false);
+      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout, binder }); setAt(new Date()); setOffline(false);
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403) onOut(); else setOffline(true);
     }
@@ -387,6 +388,7 @@ function Today(p: any) {
   const widgets: Record<string, () => React.ReactNode> = {
     needs: () => <NeedsBox needs={needs} at={at} now={now} busy={busy} act={act} />,
     kpi: () => W('kpi', 'Key numbers', ['Sales', href('sales')], <KpiStrip d={d} />),
+    inspect: () => (d.binder ? W('inspect', 'Ready for an inspection?', ['Inspector binder', '/inspector-binder'], <InspectReady b={d.binder} />) : null),
     hours: () => (d.hc ? W('hours', 'Sales by the hour', ['Sales', href('sales')], <HourCurve hc={d.hc} />) : null),
     autopilot: () => (
       <section className="sec auto" aria-labelledby="ap-h">
@@ -427,10 +429,34 @@ const WIDGET_NAMES: Record<string, [string, string]> = {
   needs: ['Needs you', 'What is waiting on you'], kpi: ['Key numbers', 'Sales, checks and labor today'], hours: ['Sales by the hour', 'Today against a normal day'],
   autopilot: ['Autopilot', 'Jobs that run on their own'], chart: ['Sales, last 14 days', 'Day by day'], best: ['Best sellers', 'Top dishes and customers, 30 days'],
   products: ['Products', 'Sold out, running low and turned off'], close: ['Last close', 'Checklists, drawer and temperatures'], rules: ['Price rules', 'Happy hour and timed prices'],
+  inspect: ['Ready for an inspection?', 'Services, permits, safety gear, temperatures and certificates'],
   live: ['Live now', 'Open orders, staff on the clock, tips'], locations: ['Your locations', 'Every location today'],
 };
-const DEFAULT_WIDGETS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations']
-  .map((id, i) => ({ id, hidden: i > 3 }));
+const DEFAULT_WIDGETS = ['needs', 'kpi', 'hours', 'autopilot', 'inspect', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations']
+  .map((id, i) => ({ id, hidden: i > 4 }));
+
+/** At a glance: what an inspector would find from the inspector binder, last 30 days. */
+function InspectReady({ b }: { b: any }) {
+  const s = b.summary || {};
+  const items: [number, string, string][] = [
+    [s.servicesDue || 0, 'required service visits overdue or never done', 'Hood, grease trap and fire system'],
+    [s.permitsExpired || 0, 'permits expired', 'Licenses and permits'],
+    [s.safetyProblems || 0, 'safety items need a check', 'Extinguishers, exit lights and more'],
+    [s.tempsOutNoAction || 0, 'temperatures out of range with nothing written down', `${s.tempsOut || 0} out of range in ${s.tempReadings || 0} readings`],
+    [s.certsExpired || 0, 'staff certificates expired', 'Food handler and alcohol server'],
+  ];
+  const bad = items.filter((x) => x[0] > 0);
+  return (
+    <div className="rows">
+      {!bad.length ? <p className="empty">Nothing an inspector would flag in the last 30 days.</p> : bad.map(([n, t, sub]) => (
+        <div key={t} className="row">
+          <div className="grow"><div className="row-t">{n} {t}</div><p className="row-m">{sub}</p></div>
+          <a className="ghost sm" href="/inspector-binder">Open</a>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Choose which widgets Today shows and their order; saved per person on the server. */
 function Arrange({ layout, multi, isOwner, teamStandard, onDone }: { layout: any[]; multi: boolean; isOwner: boolean; teamStandard: boolean; onDone: (l: any) => void }) {
@@ -532,11 +558,12 @@ function HourCurve({ hc }: { hc: any }) {
           {hr && (
             <>
               <p className="row-m">{money(hr.cents)} from {hr.checks} {hr.checks === 1 ? 'check' : 'checks'}{hr.staff.length ? ` · ${hr.staff.length} on the clock (${hr.staff.join(', ')}) · ${per(hr.cents, hr.staff.length)} a person` : ' · nobody on the clock'}</p>
+              {hr.lastWeek && <p className="row-m">Same hour last week: {money(hr.lastWeek.cents)} from {hr.lastWeek.checks} {hr.lastWeek.checks === 1 ? 'check' : 'checks'}{hr.lastWeek.staff.length ? ` · ${hr.lastWeek.staff.length} on the clock · ${per(hr.lastWeek.cents, hr.lastWeek.staff.length)} a person` : ''}{hr.lastWeek.cents ? (Math.abs(hr.cents - hr.lastWeek.cents) * 100 < hr.lastWeek.cents ? ' (about the same)' : ` (this week ${hr.cents >= hr.lastWeek.cents ? '▲' : '▼'} ${Math.abs(Math.round(((hr.cents - hr.lastWeek.cents) * 100) / hr.lastWeek.cents))}%)`) : ''}</p>}
               {!hr.orders.length ? <p className="empty">No checks paid in this hour.</p> : (
                 <div className="rows">{hr.orders.map((o: any) => (
                   <div key={o.id} className="row">
                     <div className="grow"><div className="row-t">#{o.number} · {SOURCE[o.source] || o.source}{o.customer ? ` · ${o.customer}` : ''}</div>
-                      <p className="row-m">{fmtClock(o.paidAt)} · {o.items} {o.items === 1 ? 'item' : 'items'}{o.takenBy ? ` · ${o.takenBy}` : ''}{o.tipCents ? ` · tip ${money(o.tipCents)}` : ''}</p></div>
+                      <p className="row-m">{o.clock ? clock12(o.clock) : fmtClock(o.paidAt)} · {o.items} {o.items === 1 ? 'item' : 'items'}{o.takenBy ? ` · ${o.takenBy}` : ''}{o.tipCents ? ` · tip ${money(o.tipCents)}` : ''}</p></div>
                     <strong>{money(o.cents)}</strong>
                   </div>
                 ))}</div>
@@ -548,6 +575,7 @@ function HourCurve({ hc }: { hc: any }) {
     </div>
   );
 }
+const clock12 = (hm: string) => { const [h, m] = hm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 const fmtClock = (ts: string) => new Date(`${String(ts).replace(' ', 'T')}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function DaysChart({ ov }: { ov: any }) {

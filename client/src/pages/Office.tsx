@@ -164,7 +164,8 @@ function KeyCheckManager() {
             <tr key={x.loanId}><td><b>{x.userName}</b>{!x.userActive && <div className="dim" style={{ fontSize: 12 }}>No longer works here</div>}</td><td>{gearLabel(x)}{x.tag && <span className="dim"> · {x.tag}</span>}</td>
               <td className="muted">{x.confirmedAt ? day(x.confirmedAt) : 'Never'}</td>
               <td><span className={`chip ${STATE_CHIP[x.state][0]}`}>{STATE_CHIP[x.state][1]}</span>{x.daysWaiting > 0 && <div className="dim" style={{ fontSize: 12 }}>Asked {x.daysWaiting} day{x.daysWaiting === 1 ? '' : 's'} ago</div>}</td>
-              <td className="num">{x.state === 'gone' && <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+              <td className="num">{x.state !== 'gone' && <button className="btn sm ghost" onClick={() => confirm(`Mark ${gearLabel(x)} as lost? ${LOCK_KINDS.includes(x.kind) ? 'BuzzHub will add it to “Locks and codes to change”.' : ''}`) && run(toast, api(`/staff/office/gear/loans/${x.loanId}/lost`, { method: 'POST' }), 'Marked as lost')}>Lost</button>}
+                {x.state === 'gone' && <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
                 <button className="btn sm" onClick={() => run(toast, api(`/staff/office/gear/${x.gearId}/back`, { method: 'POST' }), 'Checked in')}>{x.kind === 'alarm_code' ? 'Code deleted' : 'Got it back'}</button>
                 <button className="btn sm ghost" onClick={() => run(toast, api(`/staff/office/gear/loans/${x.loanId}/clear`, { method: 'POST' }), 'Marked as still with them')}>They still have it</button></div>}</td></tr>
           ))}</tbody></table>
@@ -172,6 +173,49 @@ function KeyCheckManager() {
         <button className="btn sm ghost" style={{ justifySelf: 'start' }} onClick={() => setAll(!all)}>{all ? 'Show only what needs you' : `Show everyone (${d.items.length})`}</button>
         {attention.some((x) => x.state === 'gone') && <span className="dim" style={{ fontSize: 12.5 }}>For a lost key, think about changing the lock. For a code, delete it at the panel.</span>}
       </div></section>
+  );
+}
+
+/* ===== locks and codes to change (after a key, fob or code went missing) ===== */
+const LOCK_KINDS = ['key', 'fob', 'alarm_code'];
+const LOCK_REASON = { gone: 'They said they don’t have it anymore', lost: 'Marked as lost', left: 'Left the team still holding it' };
+function LockChanges() {
+  const toast = useToast();
+  const [d] = useLive(['office'], () => api('/staff/office/lock-changes'));
+  const [done, setDone] = useState(null);
+  const [showDone, setShowDone] = useState(false);
+  if (!d || (!d.open.length && !d.done.length)) return null;
+  const save = () => run(toast, api(`/staff/office/lock-changes/${done.id}/done`, { method: 'POST', body: { doneOn: done.doneOn || undefined, costCents: done.cost ? dollars(done.cost) : undefined, vendor: done.vendor || undefined, note: done.note || undefined } }).then(() => setDone(null)), 'Marked as done');
+  const skip = (x) => confirm(`No need to ${x.task.toLowerCase()} for ${x.name}?`) && run(toast, api(`/staff/office/lock-changes/${x.id}/skip`, { method: 'POST', body: {} }), 'Taken off the list');
+  return (
+    <section className="panel" style={d.counts.late ? { borderColor: 'var(--amber, #f59e0b)' } : undefined}><div className="panel-h"><h3 className="grow">Locks and codes to change</h3>
+      {d.counts.late > 0 && <span className="chip amber">{d.counts.late} waiting over a week</span>}{d.counts.open > 0 && <span className="chip rose">{d.counts.open} to do</span>}</div>
+      <div className="panel-b stack" style={{ gap: 8 }}>
+        {d.open.length === 0 ? <span className="dim" style={{ fontSize: 13.5 }}>Nothing to change right now.</span> : (
+          <table className="list"><thead><tr><th>What to do</th><th>Why</th><th>Since</th><th /></tr></thead><tbody>{d.open.map((x) => (
+            <tr key={x.id}><td><b>{x.task}</b><div className="dim" style={{ fontSize: 12 }}>{gearLabel(x)}{x.tag && ` · ${x.tag}`}</div></td>
+              <td>{LOCK_REASON[x.reason] || cap(x.reason)}{x.holder && <div className="dim" style={{ fontSize: 12 }}>{x.holder}</div>}</td>
+              <td>{day(x.openedAt)}{x.late && <div><span className="chip amber">{x.daysOpen} days</span></div>}</td>
+              <td className="num"><div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                <button className="btn sm primary" onClick={() => setDone({ ...x, doneOn: '', cost: '', vendor: '', note: '' })}>Mark done</button>
+                <button className="btn sm ghost" onClick={() => skip(x)}>Not needed</button></div></td></tr>
+          ))}</tbody></table>
+        )}
+        {d.done.length > 0 && <button className="btn sm ghost" style={{ justifySelf: 'start' }} onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide finished ones' : `Show finished ones (${d.done.length})`}</button>}
+        {showDone && <table className="list"><thead><tr><th>What</th><th>Done</th><th className="num">Cost</th><th>Who did it / note</th></tr></thead><tbody>{d.done.map((x) => (
+          <tr key={x.id}><td>{x.task}<div className="dim" style={{ fontSize: 12 }}>{gearLabel(x)}</div></td>
+            <td>{x.status === 'skipped' ? <span className="chip">Not needed</span> : nice(x.doneOn)}{x.doneBy && <div className="dim" style={{ fontSize: 12 }}>by {x.doneBy}</div>}</td>
+            <td className="num">{x.costCents ? money(x.costCents) : '—'}</td><td>{x.vendor || ''}{x.note && <div className="dim" style={{ fontSize: 12 }}>{x.note}</div>}</td></tr>
+        ))}</tbody></table>}
+      </div>
+      {done && <Modal title={`${done.task}: ${done.name}`} onClose={() => setDone(null)}>
+        <label className="field"><span>Done on (leave empty for today)</span><input className="input" type="date" value={done.doneOn} onChange={(e) => setDone({ ...done, doneOn: e.target.value })} /></label>
+        <label className="field"><span>Cost (optional)</span><input className="input" inputMode="decimal" placeholder="$0.00" value={done.cost} onChange={(e) => setDone({ ...done, cost: e.target.value })} /></label>
+        <label className="field"><span>Who did it (optional)</span><input className="input" maxLength={80} placeholder="Locksmith or alarm company" value={done.vendor} onChange={(e) => setDone({ ...done, vendor: e.target.value })} /></label>
+        <label className="field"><span>Note (optional)</span><input className="input" maxLength={300} placeholder="New keys given to…" value={done.note} onChange={(e) => setDone({ ...done, note: e.target.value })} /></label>
+        <button className="btn primary lg block" onClick={save}>Mark done</button>
+      </Modal>}
+    </section>
   );
 }
 
@@ -190,6 +234,7 @@ function Gear() {
       <div className="row wrap"><span className="muted grow" style={{ fontSize: 14 }}>{list.length ? `${out} of ${list.length} signed out right now.` : 'Track keys, tablets, radios, uniforms and tools so you always know who has what.'}</span>{can('manager') && <button className="btn primary" onClick={() => setAdd({ name: '', kind: 'key', tag: '' })}><Icon name="plus" size={16} />Add an item</button>}</div>
       <MyKeyCheck />
       {can('manager') && <KeyCheckManager />}
+      {can('manager') && <LockChanges />}
       {collect?.length > 0 && <section className="panel" style={{ borderColor: 'var(--rose, #e11d48)' }}><div className="panel-h"><h3 className="grow">Collect from people who left</h3><span className="chip rose">{collect.length}</span></div>
         <div className="panel-b stack" style={{ gap: 6 }}>{collect.map((c) => <div key={c.gearId} className="row wrap" style={{ fontSize: 14 }}><b className="grow">{c.userName}</b><span>{c.name}{c.tag && <span className="dim"> · {c.tag}</span>}</span><span className="chip">{GEAR_LABEL[c.kind] || cap(c.kind)}</span>
           {c.kind === 'alarm_code' ? <button className="btn sm" onClick={() => confirm(`Did you delete ${c.userName}'s code at ${c.name}?`) && run(toast, api(`/staff/office/gear/${c.gearId}/back`, { method: 'POST' }), 'Marked as deleted')}>Code deleted</button>

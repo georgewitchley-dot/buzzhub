@@ -52,6 +52,37 @@ function PaceCard() {
   );
 }
 
+function SendHomeCard() {
+  const toast = useToast();
+  const [p, reload] = useLive(['watchalerts', 'orders', 'shifts'], () => api('/staff/watch-alerts/send-home'));
+  const [f, setF] = useState<any>(null);
+  useEffect(() => { if (p && !f) setF({ target: p.targetCents ? (p.targetCents / 100).toString() : '', hours: String(p.hours) }); }, [p, f]);
+  if (!p || !f) return <section className="panel" />;
+  const save = () => run(toast, api('/staff/settings', { method: 'PUT', body: { sendhome_per_person_cents: dollars(f.target), sendhome_hours: f.hours } }), 'Saved').then(() => reload());
+  const check = () => run(toast, api('/staff/watch-alerts/send-home/check', { method: 'POST', body: {} })).then((r: any) => { if (r) toast(r.sent ? 'Sent to managers' : r.sentToday ? 'Already sent today' : r.note || 'Nothing to send right now', r.sent ? 'ok' : undefined); reload(); });
+  return (
+    <section className="panel"><div className="panel-h"><h3>Send someone home</h3>{p.wouldSend && !p.sentToday && <span className="chip amber">Quiet</span>}{p.sentToday && <span className="chip">Sent today</span>}</div>
+      <div className="panel-b stack">
+        <span className="dim" style={{ fontSize: 13 }}>When at least 2 people are on the clock and each one brings in less than your amount an hour, hour after hour, managers get a nudge that someone could go home.</span>
+        {p.enabled && p.checked.length > 0 && (
+          <table className="list"><tbody>{p.checked.map((x: any) => (
+            <tr key={x.h}><td>{hourName(x.h)}</td><td className="num">{money(x.cents)}</td><td className="num">{x.staff} on</td><td className="num"><b>{x.perPersonCents === null ? '-' : money(x.perPersonCents)}</b> each</td>
+              <td>{x.under ? <span className="chip amber">Under</span> : <span className="chip teal">OK</span>}</td></tr>
+          ))}</tbody></table>
+        )}
+        {p.enabled && <div className="dim" style={{ fontSize: 12.5 }}>{p.sentToday ? `Sent today: ${p.sentText}` : p.wouldSend ? 'Managers will get the nudge at the next check.' : p.note}</div>}
+        <div className="row wrap" style={{ alignItems: 'flex-end', borderTop: '1px solid var(--line, #e5e7eb)', paddingTop: 12 }}>
+          <F label="Sales per person each hour under ($)" grow={false}><input className="input" inputMode="decimal" placeholder="Off" style={{ width: 110 }} value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} /></F>
+          <F label="For how many hours in a row" grow={false}><select className="input" value={f.hours} onChange={(e) => setF({ ...f, hours: e.target.value })}>{[1, 2, 3, 4, 5, 6].map((h) => <option key={h} value={h}>{h} {h === 1 ? 'hour' : 'hours'}</option>)}</select></F>
+          <button className="btn primary" onClick={save}>Save</button>
+          {p.enabled && <button className="btn ghost" onClick={check}>Check now</button>}
+        </div>
+        <span className="dim" style={{ fontSize: 12.5 }}>Leave the amount empty to turn it off. We check every 10 minutes and send at most one nudge a day.</span>
+      </div>
+    </section>
+  );
+}
+
 function BigCard() {
   const toast = useToast();
   const { can } = useCC();
@@ -89,9 +120,9 @@ function BigCard() {
 export function WatchAlerts() {
   return (
     <>
-      <PageHead title="Watch alerts" sub="A heads-up when sales are slow, and a push to the owner when something unusually large happens." />
+      <PageHead title="Watch alerts" sub="A heads-up when sales are slow or more people are on than you need, and a push to the owner when something unusually large happens." />
       <div className="grid-2" style={{ alignItems: 'start' }}>
-        <PaceCard />
+        <div className="stack"><PaceCard /><SendHomeCard /></div>
         <BigCard />
       </div>
     </>

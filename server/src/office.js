@@ -189,6 +189,7 @@ export function registerOffice({ app, staff, h }) {
     if (!held.length) return held;
     const list = held.map((g) => (g.kind === 'alarm_code' ? `${g.name} (alarm code)` : g.name)).join(', ');
     const code = held.some((g) => g.kind === 'alarm_code') ? ' Delete their alarm code at the panel.' : '';
+    h.lockChangesForLeaver?.(user.id); // a task to change the lock, reprogram the fob or change the code
     h.alertOwners?.(`${getSettings().business_name}: ${user.name} still has keys or codes`, `${user.name} left and still has: ${list}.${code}`, 'gear');
     return held;
   };

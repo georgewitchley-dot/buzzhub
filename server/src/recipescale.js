@@ -50,6 +50,23 @@ export function registerRecipeScale({ staff, h }) {
   const linesSchema = z.array(z.object({ itemId: z.number().int(), portions: z.number().positive().max(100000) })).min(1).max(40);
   const nameSchema = z.string().trim().max(80).optional();
 
+  /** What is still to come in on supplier orders that were sent but not received yet (status 'sent'; drafts are not
+   * ordered yet, and an order is received in one go, which closes it). Each line counts what is still to be received
+   * (qty less anything already received). Order lines are always in the ingredient's own unit, so no conversion is needed.
+   * Gives { byIng: Map(ingredientId -> qty), pos: Map(ingredientId -> Set(poId)), info: Map(poId -> {poId, supplier, sentAt}) }. */
+  function openOrders() {
+    const rows = db.prepare(`SELECT l.po_id, l.ingredient_id, l.qty, l.received_qty, p.sent_at, s.name supplier FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id
+      LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.status = 'sent' ORDER BY l.po_id, l.id`).all();
+    const byIng = new Map(); const pos = new Map(); const info = new Map();
+    for (const r of rows) {
+      const left = Math.max(0, r.qty - (r.received_qty ?? 0)); if (left <= 0) continue;
+      byIng.set(r.ingredient_id, (byIng.get(r.ingredient_id) || 0) + left);
+      const set = pos.get(r.ingredient_id) || new Set(); set.add(r.po_id); pos.set(r.ingredient_id, set);
+      if (!info.has(r.po_id)) info.set(r.po_id, { poId: r.po_id, supplier: r.supplier || 'Unknown supplier', sentAt: r.sent_at });
+    }
+    return { byIng, pos, info };
+  }
+
   /** Scales the dishes; gives the sheet plus the raw (unrounded) amount of each ingredient for ordering. */
   function scale(b) {
     const items = []; const shop = new Map();
@@ -76,13 +93,15 @@ export function registerRecipeScale({ staff, h }) {
         steps: steps.map((s) => s.text), notes: c?.notes || '', ingredients: lines,
         costCents: has ? costCents : null, costPerPortionCents: has ? Math.round(costCents / l.portions) : null });
     }
+    const open = openOrders();
     const shopping = [...shop.values()].sort((x, y) => cmp(x.name, y.name) || x.ingredientId - y.ingredientId)
-      .map((s) => ({ ingredientId: s.ingredientId, name: s.name, unit: s.unit, qty: nice(s.qty), ...friendly(s.qty, s.unit), costCents: r2(s.qty * s.cents), usedIn: s.usedIn }));
+      .map((s) => ({ ingredientId: s.ingredientId, name: s.name, unit: s.unit, qty: nice(s.qty), ...friendly(s.qty, s.unit), costCents: r2(s.qty * s.cents), usedIn: s.usedIn,
+        onOrder: nice(open.byIng.get(s.ingredientId) || 0) }));
     const priced = items.filter((i) => i.hasRecipe);
     const costCents = priced.reduce((a, i) => a + i.costCents, 0); const pricedPortions = priced.reduce((a, i) => a + i.portions, 0);
     return { sheet: { name: b.name || null, portions: items.reduce((a, i) => a + i.portions, 0), items, shopping, costCents,
       costPerPortionCents: pricedPortions ? Math.round(costCents / pricedPortions) : null, missing: items.filter((i) => !i.hasRecipe).map((i) => i.name) },
-    raw: [...shop.values()].sort((x, y) => cmp(x.name, y.name) || x.ingredientId - y.ingredientId) };
+    raw: [...shop.values()].sort((x, y) => cmp(x.name, y.name) || x.ingredientId - y.ingredientId), open };
   }
 
   staff.post('/recipes/scale', mgr, (req, res) => {
@@ -91,30 +110,35 @@ export function registerRecipeScale({ staff, h }) {
   });
 
   // Turn the catering shopping list into draft supplier orders: one draft per supplier, made the same way as a draft
-  // made in Purchasing (h.createDraftPo in back.js). Optionally uses what is on hand first (only ingredients that track stock).
+  // made in Purchasing (h.createDraftPo in back.js). Optionally uses what is on hand first (only ingredients that track stock),
+  // and what is already on order (sent to the supplier, not received yet).
   staff.post('/recipes/scale/order', mgr, (req, res) => {
-    const b = parse(z.object({ lines: linesSchema, name: nameSchema, subtractOnHand: z.boolean().optional() }), req.body);
-    const { sheet, raw } = scale(b);
-    const bySup = new Map(); const noSupplier = []; const covered = [];
+    const b = parse(z.object({ lines: linesSchema, name: nameSchema, subtractOnHand: z.boolean().optional(), subtractOnOrder: z.boolean().optional() }), req.body);
+    const { sheet, raw, open } = scale(b);
+    const bySup = new Map(); const noSupplier = []; const covered = []; const counted = new Set();
     for (const s of raw) {
       const g = db.prepare('SELECT i.stock, i.supplier_id, s.name supplier FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id AND s.active = 1 WHERE i.id = ?').get(s.ingredientId);
       const onHand = b.subtractOnHand && g.stock !== null ? Math.max(0, g.stock) : null;
-      const need = s.qty - (onHand ?? 0);
-      const base = { ingredientId: s.ingredientId, name: s.name, unit: s.unit, needed: nice(s.qty), onHand: onHand === null ? null : nice(onHand) };
+      const onOrder = b.subtractOnOrder ? (open.byIng.get(s.ingredientId) || 0) : null;
+      if (onOrder) for (const id of open.pos.get(s.ingredientId)) counted.add(id);
+      const need = s.qty - (onHand ?? 0) - (onOrder ?? 0);
+      const base = { ingredientId: s.ingredientId, name: s.name, unit: s.unit, needed: nice(s.qty), onHand: onHand === null ? null : nice(onHand), onOrder: onOrder === null ? null : nice(onOrder) };
       if (need <= 1e-9) { covered.push(base); continue; }
       const qty = orderQty(need, s.unit);
       if (!g.supplier) { noSupplier.push({ ...base, qty, costCents: r2(qty * s.cents) }); continue; }
       const e = bySup.get(g.supplier_id) || { supplierId: g.supplier_id, supplier: g.supplier, lines: [] };
       e.lines.push({ ...base, qty }); bySup.set(g.supplier_id, e);
     }
-    const notes = `For catering: ${b.name || 'catering order'}${b.subtractOnHand ? ' (after using what is on hand)' : ''}`;
+    const after = [b.subtractOnHand && 'what is on hand', b.subtractOnOrder && 'what is already on order'].filter(Boolean);
+    const notes = `For catering: ${b.name || 'catering order'}${after.length ? ` (after using ${after.join(' and ')})` : ''}`;
     const groups = [...bySup.values()].sort((x, y) => cmp(x.supplier, y.supplier) || x.supplierId - y.supplierId);
     const orders = db.transaction(() => groups.map((e) => {
       const po = h.createDraftPo({ supplierId: e.supplierId, notes, lines: e.lines.map((l) => ({ ingredientId: l.ingredientId, qty: l.qty })) }, req.user, clientIp(req));
       return { poId: po.id, status: po.status, supplierId: e.supplierId, supplier: e.supplier, notes: po.notes, totalCents: po.totalCents,
         lines: e.lines.map((l) => { const pl = po.lines.find((x) => x.ingredient_id === l.ingredientId); return { ...l, costCents: pl.cost_cents, lineCents: pl.lineCents }; }) };
     }))();
-    res.json({ name: sheet.name, subtractOnHand: Boolean(b.subtractOnHand), orders, totalCents: orders.reduce((a, o) => a + o.totalCents, 0),
+    const countedOrders = [...counted].sort((x, y) => x - y).map((id) => open.info.get(id));
+    res.json({ name: sheet.name, subtractOnHand: Boolean(b.subtractOnHand), subtractOnOrder: Boolean(b.subtractOnOrder), countedOrders, orders, totalCents: orders.reduce((a, o) => a + o.totalCents, 0),
       noSupplier, noSupplierCents: Math.round(noSupplier.reduce((a, l) => a + l.costCents, 0)), covered, missing: sheet.missing });
   });
 }

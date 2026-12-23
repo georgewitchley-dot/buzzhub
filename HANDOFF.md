@@ -677,3 +677,13 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Key check-in every 3 months:** `gear_loans` check columns and `gear_check_rounds` (migration 0032); `/office/gear/checkin*`, `/office/gear/loans/:id/{answer,clear}`; asked on the lock screen after PIN (`gear_check`); autopilot job `gear-checkin`; setting `gear_checkin`.
 - **Catering to supplier orders:** `POST /recipes/scale/order` makes one draft purchase order per supplier through the shared `createDraftPo`.
 - **Command Center:** each hour in `/command/hours` has `staff` (people on the clock); `GET /command/hours/:hour` lists that hour's checks and who worked; `PUT/DELETE /command/layout/standard` (owner) sets the team's standard Today layout (`command_layouts` row user 0).
+
+### Round 44: send-home nudge, price result push, inspector share link, lock changes, on-order for catering, hour vs last week, staff trend, inspection widget, review reply speed
+- **Send someone home:** settings `sendhome_per_person_cents` (0 = off) and `sendhome_hours`; autopilot job `send-home`; `GET /watch-alerts/send-home`, `POST /watch-alerts/send-home/check`; table `sendhome_nudges` (migration 0033). Shares `staffByHour` (command.js, now exported; walks any day).
+- **Price result ready:** autopilot job `price-results` pushes the owner once per change when its 14-day window completes (within 3 days); `GET /price-desk/results/ready`, `POST .../check`; table `price_result_pushes`.
+- **Review reply speed:** `GET /reviews-desk/reply-speed?months=`.
+- **Inspector share link:** `GET/POST/DELETE /inspector-binder/links`; public `GET /api/public/binder/:token` (+ `/service/:id`, `/cert/:id` photos); only a SHA-256 hash of the token is stored (`binder_links`, migration 0034); page `/inspect/:token` (in license PUBLIC_PAGES).
+- **Lock changes:** `lock_changes` opened when a key, fob or code is reported gone, marked lost (`POST /office/gear/loans/:id/lost`) or held by someone turned off; `GET /office/lock-changes`, `POST .../:id/done|skip`; open ones older than 7 days in the Command Center's Needs you.
+- **Catering on order:** `subtractOnOrder` on `POST /recipes/scale/order` counts what is still to come on sent purchase orders.
+- **Staff trend:** `GET /watch-reports/staff/:id/trend?months=`.
+- **Command Center:** `/command/hours/:hour` adds `lastWeek` and each order's `clock` (business time); new Today widget `inspect` (shown by default) from the inspector binder summary.

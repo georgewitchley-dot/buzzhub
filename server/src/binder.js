@@ -2,12 +2,34 @@
 // required service visits (hood, grease trap, fire suppression) with the vendor's certificate, licenses and permits,
 // fire and safety gear checks, temperature logs for the chosen period (out-of-range readings with what was done about
 // them), and the team's food handler and other certificates. The page prints cleanly; the owner saves it as a PDF.
-import { db, getSettings, localToday } from './db.js';
+// Round 44: a read-only link for an inspector (/inspect/:token). Only a SHA-256 hash of the token is kept; the
+// link shows the binder without anything private (no phone numbers, staff as first name and last initial) and stops
+// working when it expires or is turned off. Every bad, expired or turned-off link gets the same answer.
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { db, getSettings, localToday, audit, registerSchema, currentSlug } from './db.js';
 import { dayBounds } from './ops.js';
+
+registerSchema((db) => {
+  db.exec(`CREATE TABLE IF NOT EXISTS binder_links (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, days INTEGER NOT NULL, expires_at TEXT NOT NULL,
+    created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), revoked_at TEXT, revoked_by INTEGER, views INTEGER NOT NULL DEFAULT 0, last_viewed_at TEXT)`);
+});
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
+export const BINDER_LINK_GONE = 'This link has expired';
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const num = (v) => (/^\d{1,15}$/.test(String(v)) ? Number(v) : 0);
+const tokenHash = (t) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
+/** "Ann Sample" -> "Ann S."; a single name stays as it is. */
+export const shortName = (n) => {
+  const parts = String(n || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  return parts.length === 1 ? parts[0] : `${parts[0]} ${[...parts[parts.length - 1]][0]}.`;
+};
 
 /** ?days=N: whole days back from today, 1 to 365; anything else means 30. */
 export const binderDays = (v) => {
@@ -16,13 +38,13 @@ export const binderDays = (v) => {
   return n < 1 ? 30 : Math.min(365, n);
 };
 
-export function registerBinder({ staff, h }) {
-  const { requireAuth } = h;
+export function registerBinder({ app, staff, h }) {
+  const { requireAuth, parse, idParam, clientIp, notifyStaff, publicBase, publicLimiter } = h;
   const mgr = requireAuth('manager');
 
-  staff.get('/inspector-binder', mgr, (req, res) => {
+  /** The binder for the last `days` days. With `pub` (the link's token), the public version for an inspector. */
+  const build = (days, pub = null) => {
     const s = getSettings();
-    const days = binderDays(req.query.days);
     const to = localToday(); const from = addDays(to, -(days - 1));
     const start = dayBounds(from).start; const end = dayBounds(to).end;
 
@@ -39,16 +61,16 @@ export function registerBinder({ staff, h }) {
       return { name: u.name, scale: u.scale, min: u.min_temp, max: u.max_temp, readings: mine.length, outOfRange: mine.filter((r) => !r.ok).length };
     });
 
-    const certificates = db.prepare('SELECT c.id, c.kind, c.number, c.issued, c.expires, c.photo_version, c.verified_by, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1').all()
-      .sort((a, b) => cmp(a.name, b.name) || cmp(a.kind, b.kind) || a.id - b.id)
-      .map((c) => {
+    const certRows = db.prepare('SELECT c.id, c.kind, c.number, c.issued, c.expires, c.photo_version, c.verified_by, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1').all()
+      .sort((a, b) => cmp(a.name, b.name) || cmp(a.kind, b.kind) || a.id - b.id);
+    const certificates = certRows.map((c) => {
         const left = c.expires ? daysBetween(to, c.expires) : null;
         return { name: c.name, kind: c.kind, number: c.number || null, issued: c.issued || null, expires: c.expires || null, daysLeft: left,
           status: left === null ? 'ok' : left < 0 ? 'expired' : left <= 30 ? 'soon' : 'ok', verified: c.verified_by !== null, photo: c.photo_version !== '0' ? `/api/staff/certificates/${c.id}/photo?v=${c.photo_version}` : null };
       });
 
     const out = readings.filter((r) => !r.ok);
-    res.json({
+    const body = {
       business: s.business_name, address: s.business_address || '', phone: s.business_phone || '', from, to, days,
       summary: {
         servicesDue: services.filter((x) => x.status === 'overdue' || x.status === 'never').length,
@@ -60,6 +82,77 @@ export function registerBinder({ staff, h }) {
       services, permits, safety,
       temps: { units: unitList, readings: readings.map(({ unitId, ...r }) => r) },
       certificates,
-    });
+    };
+    if (!pub) return body;
+    // the inspector's copy: nothing private, staff as "Ann S.", photos only through the link
+    const q = currentSlug() === 'main' ? '' : `?l=${currentSlug()}`;
+    const base = `/api/public/binder/${pub}`;
+    return {
+      ...body,
+      services: services.map((x) => ({ kind: x.kind, kindLabel: x.kindLabel, name: x.name, vendor: x.vendor || null, everyDays: x.everyDays, lastVisit: x.lastVisit, nextDue: x.nextDue,
+        daysLeft: x.daysLeft, overdue: x.overdue, status: x.status,
+        lastCertificate: x.lastCertificate ? { number: x.lastCertificate.number || null, at: x.lastCertificate.at, photo: x.lastCertificate.hasPhoto ? `${base}/service/${x.lastCertificate.eventId}${q}` : null } : null })),
+      permits: permits.map((p) => ({ name: p.name, kind: p.kind, number: p.number || null, issuer: p.issuer || null, expires_on: p.expires_on, days_left: p.days_left, status: p.status })),
+      safety: safety.map((g) => ({ name: g.name, kind: g.kind, location: g.location || null, everyDays: g.everyDays, expires: g.expires, expiresIn: g.expiresIn, expiring: g.expiring,
+        lastCheck: g.lastCheck ? { at: g.lastCheck.at, by: shortName(g.lastCheck.by), ok: g.lastCheck.ok, note: g.lastCheck.note || null } : null, nextDue: g.nextDue, status: g.status })),
+      temps: { units: unitList, readings: readings.map(({ unitId, by, ...r }) => ({ ...r, by: shortName(by) })) },
+      certificates: certificates.map((c, i) => ({ ...c, name: shortName(c.name), photo: c.photo ? `${base}/cert/${certRows[i].id}${q}` : null })),
+    };
+  };
+
+  staff.get('/inspector-binder', mgr, (req, res) => res.json(build(binderDays(req.query.days))));
+
+  /* ===== read-only links for an inspector ===== */
+  const linkView = (l) => ({ id: l.id, days: l.days, createdAt: l.created_at, expiresAt: l.expires_at, by: l.by_name || null, views: l.views, lastViewedAt: l.last_viewed_at });
+  staff.get('/inspector-binder/links', mgr, (req, res) => {
+    res.json(db.prepare("SELECT l.*, u.name by_name FROM binder_links l LEFT JOIN users u ON u.id = l.created_by WHERE l.revoked_at IS NULL AND l.expires_at > datetime('now') ORDER BY l.id DESC").all().map(linkView));
+  });
+  staff.post('/inspector-binder/links', mgr, (req, res) => {
+    const b = parse(z.object({ days: z.number().int().min(1).max(365).default(30), validDays: z.number().int().min(1).max(30).default(7) }), req.body);
+    const token = crypto.randomBytes(32).toString('base64url');
+    const id = Number(db.prepare("INSERT INTO binder_links (token_hash, days, expires_at, created_by) VALUES (?, ?, datetime('now', ?), ?)").run(tokenHash(token), b.days, `+${b.validDays} days`, req.user.id).lastInsertRowid);
+    const l = db.prepare('SELECT * FROM binder_links WHERE id = ?').get(id);
+    audit(req.user, 'binder.share', `last ${b.days} day${b.days === 1 ? '' : 's'}, works for ${b.validDays} day${b.validDays === 1 ? '' : 's'}`, clientIp(req));
+    notifyStaff('binder');
+    res.json({ id, token, link: `${publicBase(req)}/inspect/${token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`, days: b.days, expiresAt: l.expires_at });
+  });
+  staff.delete('/inspector-binder/links/:id', mgr, (req, res) => {
+    const l = db.prepare("SELECT * FROM binder_links WHERE id = ? AND revoked_at IS NULL AND expires_at > datetime('now')").get(idParam(req));
+    if (!l) throw err('Not found', 404);
+    db.prepare("UPDATE binder_links SET revoked_at = datetime('now'), revoked_by = ? WHERE id = ?").run(req.user.id, l.id);
+    audit(req.user, 'binder.unshare', `link made ${l.created_at}`, clientIp(req));
+    notifyStaff('binder');
+    res.json({ ok: true });
+  });
+
+  /** The link for a token, or null: unknown, badly formed, turned off and expired all look the same. */
+  const linkFor = (token) => {
+    if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
+    return db.prepare("SELECT * FROM binder_links WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > datetime('now')").get(tokenHash(token)) || null;
+  };
+  const gone = (res) => res.status(404).set('Cache-Control', 'no-store').json({ error: BINDER_LINK_GONE });
+  const quiet = (res) => res.set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex, nofollow').set('Referrer-Policy', 'no-referrer');
+  app.get('/api/public/binder/:token', publicLimiter, (req, res) => {
+    const l = linkFor(req.params.token); if (!l) return gone(res);
+    db.prepare("UPDATE binder_links SET views = views + 1, last_viewed_at = datetime('now') WHERE id = ?").run(l.id);
+    quiet(res).json({ ...build(l.days, req.params.token), expiresAt: l.expires_at });
+  });
+  const photo = (res, key) => {
+    const a = db.prepare('SELECT mime, data FROM assets WHERE key = ?').get(key); if (!a) return gone(res);
+    quiet(res).set('Content-Type', a.mime).set('X-Content-Type-Options', 'nosniff').send(a.data);
+  };
+  // a certificate photo only while the link works, and only one the binder shows
+  app.get('/api/public/binder/:token/service/:id', publicLimiter, (req, res) => {
+    if (!linkFor(req.params.token)) return gone(res);
+    const id = num(req.params.id);
+    const ok = (h.requiredServicesList ? h.requiredServicesList() : []).some((x) => x.lastCertificate?.hasPhoto && x.lastCertificate.eventId === id);
+    if (!ok) return gone(res);
+    photo(res, `eqcert:${id}`);
+  });
+  app.get('/api/public/binder/:token/cert/:id', publicLimiter, (req, res) => {
+    if (!linkFor(req.params.token)) return gone(res);
+    const c = db.prepare("SELECT c.id FROM certificates c JOIN users u ON u.id = c.user_id WHERE c.id = ? AND u.active = 1 AND c.photo_version <> '0'").get(num(req.params.id));
+    if (!c) return gone(res);
+    photo(res, `cert:${c.id}`);
   });
 }

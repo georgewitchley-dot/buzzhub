@@ -76,12 +76,14 @@ import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
 import { registerBinder } from './binder.js';
 import { registerKeyCheck } from './keycheck.js';
+import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
 import { registerAutopilot, every } from './autopilot.js';
 import { licenseGate, registerLicense, startLicenseChecks } from './license.js';
 import { registerPriceDesk } from './pricedesk.js';
+import { registerNudges } from './nudges.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
 import { registerFloorPay } from './floorpay.js';
@@ -749,6 +751,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     staff_watch_monthly: z.enum(['0', '1']),
     pace_alert_pct: z.coerce.number().int().min(1).max(100),
     pace_alert_hour: z.coerce.number().int().min(0).max(23),
+    sendhome_per_person_cents: z.coerce.number().int().min(0).max(10_000_000),
+    sendhome_hours: z.coerce.number().int().min(1).max(6),
     bigticket_order_cents: z.coerce.number().int().min(0).max(100_000_000),
     bigticket_refund_cents: z.coerce.number().int().min(0).max(100_000_000),
     bigticket_drawer_cents: z.coerce.number().int().min(0).max(100_000_000),
@@ -1452,10 +1456,12 @@ registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
 registerBinder({ app, staff, io, h: G });
 registerKeyCheck({ app, staff, io, h: G });
+registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });
 registerPriceDesk({ app, staff, io, h: G });
+registerNudges({ app, staff, io, h: G });
 registerAutopilot({ app, staff, h: Object.assign(G, { paceView, currentSlug }) });
 registerLicense({ staff, requireAuth });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
