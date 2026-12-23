@@ -2,6 +2,7 @@
 // and how many new guests come back within 30, 60 and 90 days.
 import { useState } from 'react';
 import { api, money } from '../lib';
+import { Modal } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 
 const METRICS: [string, string][] = [['discount', 'Discounts'], ['comp', 'Comps'], ['void', 'Voids'], ['refund', 'Refunds']];
@@ -17,6 +18,7 @@ export default function WatchReports() {
   const [months, setMonths] = useState(6);
   const [s] = useLive(['orders'], () => api(`/staff/watch-reports/staff?days=${days}`), [days]);
   const [g] = useLive(['orders', 'bookings'], () => api(`/staff/watch-reports/returns?months=${months}`), [months]);
+  const [who, setWho] = useState<any>(null);
   const flagged = s ? s.people.filter((p: any) => p.flags > 0) : [];
   return (
     <>
@@ -46,7 +48,7 @@ export default function WatchReports() {
                 <thead><tr><th>Who</th><th className="num">Sales</th>{METRICS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
                 <tbody>
                   {s.people.map((p: any) => (
-                    <tr key={p.userId}>
+                    <tr key={p.userId} onClick={() => setWho(p)} style={{ cursor: 'pointer' }} title="See each one">
                       <td><b>{p.name}</b><div className="dim" style={{ fontSize: 12 }}>{p.checks} {p.checks === 1 ? 'check' : 'checks'}</div></td>
                       <td className="num">{money(p.salesCents, cur)}</td>
                       {METRICS.map(([k]) => (
@@ -66,11 +68,13 @@ export default function WatchReports() {
             </div>
             <div className="panel-b dim" style={{ fontSize: 12.5 }}>
               Sales are before discounts, from checks that were not voided, credited to the person who rang them. Discounts are on their checks;
-              comps, voids and refunds are credited to the person who did them.
+              comps, voids and refunds are credited to the person who did them. Tap a person to see each one.
             </div>
           </>
         )}
       </section>
+
+      {who && <PersonDetail person={who} days={days} cur={cur} onClose={() => setWho(null)} />}
 
       <section className="panel">
         <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -107,5 +111,44 @@ export default function WatchReports() {
         )}
       </section>
     </>
+  );
+}
+
+const KIND: Record<string, string> = { discount: 'Discount', comp: 'Comp', void: 'Void', refund: 'Refund' };
+const when = (ts: string) => (ts ? new Date(`${ts.replace(' ', 'T').slice(0, 19)}Z`).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+
+// Every discount, comp, void and refund behind one person's row, from the same records as the totals.
+function PersonDetail({ person, days, cur, onClose }: { person: any; days: number; cur?: string; onClose: () => void }) {
+  const [d] = useLive(['orders'], () => api(`/staff/watch-reports/staff/${person.userId}?days=${days}`), [person.userId, days]);
+  return (
+    <Modal title={`${person.name}: last ${days} days`} onClose={onClose} width={680}>
+      {!d ? <div className="muted">Loading…</div> : (
+        <div className="stack">
+          <div className="row wrap" style={{ gap: 14, fontSize: 13.5 }}>
+            {METRICS.map(([k, l]) => <span key={k}>{l}: <b>{d.totals[k].count}</b> · {money(d.totals[k].cents, cur)}</span>)}
+          </div>
+          {!d.events.length ? <div className="muted">No discounts, comps, voids or refunds in this period.</div> : (
+            <div style={scroll}>
+              <table className="list" style={{ minWidth: 560 }}>
+                <thead><tr><th>When</th><th>What</th><th>Check</th><th className="num">Amount</th><th>Why</th></tr></thead>
+                <tbody>{d.events.map((e: any, i: number) => (
+                  <tr key={`${e.kind}-${e.orderId}-${i}`}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{when(e.at)}</td>
+                    <td><b>{KIND[e.kind] || e.kind}</b></td>
+                    <td>{e.orderNumber ? `#${e.orderNumber}` : <span className="dim">-</span>}
+                      {e.items.length > 0 && <div className="dim" style={{ fontSize: 12 }}>{e.items.map((it: any) => (it.qty > 1 ? `${it.qty} × ${it.name}` : it.name)).join(', ')}</div>}</td>
+                    <td className="num">{money(e.amountCents, cur)}</td>
+                    <td>{e.reason || (e.note ? '' : <span className="dim">No reason given</span>)}
+                      {e.note && <div className="dim" style={{ fontSize: 12 }}>{e.note}</div>}
+                      {e.approvedBy && <div className="dim" style={{ fontSize: 12 }}>Approved by {e.approvedBy}</div>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+          <span className="dim" style={{ fontSize: 12.5 }}>Discounts are the money off on checks this person rang (comps on those checks are listed separately). Voids are whole checks.</span>
+        </div>
+      )}
+    </Modal>
   );
 }

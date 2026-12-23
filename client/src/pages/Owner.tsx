@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, money } from '../lib';
+import { api, imageToPng, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { DowntimeBox, useEquipmentDown } from './Upkeep';
@@ -165,6 +165,49 @@ export function LogBanner() {
   return <div className="claims"><div className="row claim" role="status" style={{ cursor: 'pointer' }} onClick={() => nav('/logbook')}><Icon name="bell" size={16} /><span className="grow">{d.n} log note{d.n === 1 ? '' : 's'} to read before your shift.</span><button className="btn sm primary">Read now</button></div></div>;
 }
 
+/* ================= Required service visits ================= */
+// Vendor certificates are shrunk to a JPEG small enough to upload (the server takes up to about 300 KB).
+const certPhoto = async (f: Blob) => {
+  for (const [m, q] of [[1400, 0.7], [1100, 0.6], [800, 0.5]]) { const d = await imageToPng(f, m, 'image/jpeg', q); if (d.length <= 400000) return d; }
+  throw new Error('That photo is too big. Try again a little closer.');
+};
+const REQ_KINDS = [['hood', 'Hood cleaning'], ['grease_trap', 'Grease trap pumping'], ['fire_suppression', 'Fire suppression inspection'], ['other', 'Something else']];
+function RequiredServices({ onOpen }: { onOpen: (id: number) => void }) {
+  const { can } = useCC(); const toast = useToast();
+  const [d, reload] = useLive(['equipment'], () => api('/staff/required-services'));
+  const [add, setAdd] = useState<any>(null);
+  if (!d) return null;
+  const setup = () => api('/staff/required-services/setup', { method: 'POST', body: {} }).then((r) => { toast(r.added.length ? `Added ${r.added.join(', ')}` : 'They are all on your list already', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  const save = () => api('/staff/required-services', { method: 'POST', body: { kind: add.kind, name: add.name.trim() || undefined, vendor: add.vendor.trim() || undefined, vendorPhone: add.phone.trim() || undefined, everyDays: add.days ? Number(add.days) : undefined, lastVisit: add.last || '' } }).then(() => { setAdd(null); reload(); }).catch((e) => toast(e.message, 'err'));
+  const chip = (s) => (s.status === 'never' ? <span className="chip amber">No visit on record</span> : s.status === 'overdue' ? <span className="chip rose">{-s.daysLeft} days overdue</span> : s.status === 'due_soon' ? <span className="chip amber">{s.daysLeft === 0 ? 'Due today' : `Due in ${s.daysLeft} days`}</span> : s.daysLeft === null ? null : <span className="chip teal">{s.daysLeft} days left</span>);
+  return (
+    <section className="panel">
+      <div className="panel-h"><h3 className="grow">Required services</h3>{d.overdue > 0 && <span className="chip rose">{d.overdue} overdue</span>}
+        {can('manager') && d.missing.length > 0 && <button className="btn sm primary" onClick={setup}>Add required services</button>}
+        {can('manager') && <button className="btn sm ghost" onClick={() => setAdd({ kind: d.missing[0] || 'other', name: '', vendor: '', phone: '', days: '', last: '' })}><Icon name="plus" size={14} />Add one</button>}</div>
+      <div className="panel-b stack" style={{ gap: 8 }}>
+        {d.services.length === 0 && <span className="muted" style={{ fontSize: 14 }}>Hood cleaning, grease trap pumping and fire suppression inspections are required by your fire marshal and health inspector. Add them to get a reminder before each one is due and keep the vendor's certificate on file.</span>}
+        {d.services.map((s) => (
+          <div key={s.id} className="row wrap" style={{ gap: 8, fontSize: 14, cursor: 'pointer' }} onClick={() => onOpen(s.id)}>
+            <b className="grow">{s.name}</b>{chip(s)}
+            <span className="muted">{s.vendor || 'No vendor yet'}{s.vendorPhone ? `, ${s.vendorPhone}` : ''}</span>
+            <span className="dim">{s.lastVisit ? `Last visit ${s.lastVisit}` : 'Last visit not entered'}{s.nextDue ? ` · next by ${s.nextDue}` : ''}</span>
+            {s.lastCertificate ? <span className="dim">Certificate {s.lastCertificate.number || ''}{s.lastCertificate.hasPhoto && <> <a href={`/api/staff/equipment-events/${s.lastCertificate.eventId}/photo`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>photo</a></>}</span> : <span className="dim">No certificate on file</span>}
+          </div>
+        ))}
+        {d.services.length > 0 && <span className="dim" style={{ fontSize: 12.5 }}>Tap one to log a visit. Choose "Serviced" and add the certificate number and a photo of the vendor's report.</span>}
+      </div>
+      {add && <Modal title="Add a required service" onClose={() => setAdd(null)} width={520}>
+        <label className="field"><span>Which service</span><select className="input" value={add.kind} onChange={(e) => setAdd({ ...add, kind: e.target.value })}>{REQ_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        {add.kind === 'other' && <label className="field"><span>Name</span><input className="input" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} maxLength={60} placeholder="Backflow test" /></label>}
+        <div className="row"><label className="field grow"><span>Service company</span><input className="input" value={add.vendor} onChange={(e) => setAdd({ ...add, vendor: e.target.value })} maxLength={60} /></label><label className="field grow"><span>Their phone</span><input className="input" type="tel" value={add.phone} onChange={(e) => setAdd({ ...add, phone: e.target.value })} maxLength={30} /></label></div>
+        <div className="row"><label className="field grow"><span>Every (days)</span><input className="input" type="number" value={add.days} onChange={(e) => setAdd({ ...add, days: e.target.value })} placeholder={{ hood: '90', grease_trap: '30', fire_suppression: '180' }[add.kind] || '90'} /></label><label className="field grow"><span>Last visit</span><input className="input" type="date" value={add.last} onChange={(e) => setAdd({ ...add, last: e.target.value })} /></label></div>
+        <button className="btn primary lg block" disabled={add.kind === 'other' && !add.name.trim()} onClick={save}>Add</button>
+      </Modal>}
+    </section>
+  );
+}
+
 /* ================= Equipment ================= */
 export function Equipment() {
   const { settings, can } = useCC(); const cur = settings.currency; const toast = useToast();
@@ -172,11 +215,18 @@ export function Equipment() {
   const downList = useEquipmentDown();
   const [edit, setEdit] = useState(null);
   const [open, setOpen] = useState(null);
-  const [ev, setEv] = useState<any>({ kind: 'issue', notes: '', cost: '' });
+  const [ev, setEv] = useState<any>({ kind: 'issue', notes: '', cost: '', cert: '', photo: null });
   const [detail, reloadDetail] = useLive(['equipment'], () => (open ? api(`/staff/equipment/${open}`) : Promise.resolve(null)), [open]);
   if (!list) return null;
   const save = () => api(edit.id ? `/staff/equipment/${edit.id}` : '/staff/equipment', { method: edit.id ? 'PUT' : 'POST', body: { name: edit.name, location: edit.location || undefined, makeModel: edit.make_model || undefined, serial: edit.serial || undefined, vendor: edit.vendor || undefined, vendorPhone: edit.vendor_phone || undefined, warrantyUntil: edit.warranty_until || '', serviceEveryDays: edit.service_every_days ? Number(edit.service_every_days) : null, lastService: edit.last_service || '', notes: edit.notes || undefined } }).then(() => { setEdit(null); reload(); }).catch((e) => toast(e.message, 'err'));
-  const logEv = () => api(`/staff/equipment/${open}/events`, { method: 'POST', body: { kind: ev.kind, notes: ev.notes || undefined, costCents: dollars(ev.cost) } }).then(() => { setEv({ kind: 'issue', notes: '', cost: '' }); reloadDetail(); reload(); }).catch((e) => toast(e.message, 'err'));
+  const logEv = async () => {
+    try {
+      const withCert = ev.kind === 'service' || ev.kind === 'repair';
+      const photo = withCert && ev.photo ? await certPhoto(ev.photo) : undefined;
+      await api(`/staff/equipment/${open}/events`, { method: 'POST', body: { kind: ev.kind, notes: ev.notes || undefined, costCents: dollars(ev.cost), certNumber: (withCert && ev.cert.trim()) || undefined, photo } });
+      setEv({ kind: 'issue', notes: '', cost: '', cert: '', photo: null }); reloadDetail(); reload();
+    } catch (e) { toast(e.message, 'err'); }
+  };
   const dueChip = (e) => (e.dueInDays === null ? null : e.dueInDays < 0 ? <span className="chip rose">Service {-e.dueInDays} days late</span> : e.dueInDays <= 14 ? <span className="chip amber">Service in {e.dueInDays} days</span> : <span className="chip">Next service {e.nextService}</span>);
   const F = (k, label, type = 'text', ph = '') => <label className="field grow"><span>{label}</span><input className="input" type={type} value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} placeholder={ph} /></label>;
   return (
@@ -184,6 +234,7 @@ export function Equipment() {
       <PageHead title="Equipment" sub="Every machine with its service schedule, warranty, vendor and repair history. Anyone can report a problem; managers get an alert.">
         {can('manager') && <button className="btn primary" onClick={() => setEdit({ name: '' })}>Add equipment</button>}
       </PageHead>
+      <RequiredServices onOpen={setOpen} />
       {list.length === 0 && <div className="panel empty"><b>No equipment yet</b><span>Add your fridges, ovens, fryers, ice and coffee machines to track service and repairs.</span></div>}
       <div className="grid-2">{list.map((e) => (
         <section key={e.id} className="panel" style={{ cursor: 'pointer' }} onClick={() => setOpen(e.id)}>
@@ -202,7 +253,8 @@ export function Equipment() {
           {detail.vendor_phone && <a className="btn" href={`tel:${detail.vendor_phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={16} />Call {detail.vendor || 'the vendor'}</a>}
           <div className="seg" style={{ width: '100%' }}>{[['issue', 'Report a problem'], ['service', 'Serviced'], ['repair', 'Repaired'], ['note', 'Note']].map(([k, l]) => <button key={k} aria-pressed={ev.kind === k} onClick={() => setEv({ ...ev, kind: k })} style={{ flex: 1 }}>{l}</button>)}</div>
           <div className="row"><input className="input grow" placeholder={ev.kind === 'issue' ? "What's wrong?" : 'What was done?'} value={ev.notes} onChange={(e) => setEv({ ...ev, notes: e.target.value })} maxLength={500} />{can('manager') && ev.kind !== 'issue' && ev.kind !== 'note' && <input className="input" style={{ width: 100 }} inputMode="decimal" placeholder="Cost" value={ev.cost} onChange={(e) => setEv({ ...ev, cost: e.target.value })} />}<button className="btn primary" onClick={logEv}>Save</button></div>
-          <div className="stack" style={{ gap: 6, maxHeight: 280, overflow: 'auto' }}>{detail.events.map((x) => <div key={x.id} className="row" style={{ fontSize: 13.5 }}><span className={`chip ${x.kind === 'issue' ? (x.status === 'open' ? 'rose' : '') : x.kind === 'service' ? 'teal' : 'amber'}`}>{x.kind}</span><span className="grow">{x.notes}</span>{x.cost_cents > 0 && <span className="num">{money(x.cost_cents, cur)}</span>}<span className="dim">{x.by_name}, {when(x.at)}</span></div>)}</div>
+          {(ev.kind === 'service' || ev.kind === 'repair') && <div className="row wrap"><input className="input grow" placeholder="Certificate or report number (optional)" value={ev.cert} onChange={(e) => setEv({ ...ev, cert: e.target.value })} maxLength={60} /><label className="btn ghost"><Icon name="plus" size={16} />{ev.photo ? 'Photo added' : 'Photo of their certificate'}<input type="file" accept="image/*" capture="environment" className="sr" onChange={(e) => setEv({ ...ev, photo: e.target.files?.[0] || null })} /></label></div>}
+          <div className="stack" style={{ gap: 6, maxHeight: 280, overflow: 'auto' }}>{detail.events.map((x) => <div key={x.id} className="row" style={{ fontSize: 13.5 }}><span className={`chip ${x.kind === 'issue' ? (x.status === 'open' ? 'rose' : '') : x.kind === 'service' ? 'teal' : 'amber'}`}>{x.kind}</span><span className="grow">{x.notes}{x.cert_number && <span className="dim"> · Cert {x.cert_number}</span>}{x.has_photo ? <> · <a href={`/api/staff/equipment-events/${x.id}/photo`} target="_blank" rel="noreferrer">certificate photo</a></> : null}</span>{x.cost_cents > 0 && <span className="num">{money(x.cost_cents, cur)}</span>}<span className="dim">{x.by_name}, {when(x.at)}</span></div>)}</div>
           {can('manager') && <div className="row"><button className="btn ghost" onClick={() => { setEdit(detail); setOpen(null); }}>Edit details</button><button className="btn ghost" onClick={() => confirm(`Remove ${detail.name}?`) && api(`/staff/equipment/${detail.id}`, { method: 'DELETE' }).then(() => { setOpen(null); reload(); })}>Remove</button></div>}
         </Modal>
       )}

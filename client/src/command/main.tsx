@@ -159,14 +159,14 @@ function Console({ business, user, onOut }: { business: any; user: User; onOut: 
   const load = useCallback(async () => {
     try {
       const ap = await api('/staff/command/autopilot');
-      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, link, lic] = await Promise.all([
+      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout] = await Promise.all([
         safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')),
         safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')), safe(api('/staff/meters')), safe(api('/staff/donations')),
         isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
-        safe(api('/staff/me/login')), isOwner ? safe(api('/staff/command-logins')) : null, isOwner ? safe(api('/staff/command-link')) : null,
-        safe(api('/staff/license')),
+        safe(api('/staff/me/login')), isOwner ? safe(api('/staff/command-logins')) : null,
+        safe(api('/staff/license')), safe(api('/staff/command/hours')), safe(api('/staff/command/layout')),
       ]);
-      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, link, lic }); setAt(new Date()); setOffline(false);
+      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout }); setAt(new Date()); setOffline(false);
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403) onOut(); else setOffline(true);
     }
@@ -185,7 +185,7 @@ function Console({ business, user, onOut }: { business: any; user: User; onOut: 
   const sec = here.sections.find(([k]) => k === section) || here.sections[0];
   const needs = useMemo(() => (d ? buildNeeds(d, isOwner) : []), [d, isOwner]);
   const urgent = needs.filter((n) => n.severity === 'urgent').length;
-  const ctx = { d, user, isOwner, busy, act, now, at, needs, load, setToast };
+  const ctx = { d, setD, user, isOwner, busy, act, now, at, needs, load, setToast, multi };
   const title = here.id === 'today' ? 'Today' : sec[1];
 
   return (
@@ -374,16 +374,21 @@ function apCounts(jobs: any[], now: Date) {
 }
 
 function Today(p: any) {
-  const { d, needs, at, now, busy, act, isOwner } = p;
+  const { d, setD, needs, at, now, busy, act, isOwner, multi } = p;
+  const [arranging, setArranging] = useState(false);
   const jobs = d.ap?.jobs || []; const c = apCounts(jobs, now);
   const watch = jobs.filter((j: any) => (isPlatform(j) && !j.enabled) || j.streak > 0 || j.lastErr).slice(0, 6);
-  return (
-    <>
-      <NeedsBox needs={needs} at={at} now={now} busy={busy} act={act} />
-      <section className="sec" aria-labelledby="kpi-h">
-        <div className="sec-head"><h2 id="kpi-h">Key numbers</h2><span className="grow" /><a className="ghost sm" href={href('sales')}>Sales</a></div>
-        <KpiStrip d={d} />
-      </section>
+  const W = (id: string, title: string, link: [string, string] | null, body: React.ReactNode) => (
+    <section className="sec" aria-labelledby={`w-${id}`}>
+      <div className="sec-head"><h2 id={`w-${id}`}>{title}</h2><span className="grow" />{link && <a className="ghost sm" href={link[1]}>{link[0]}</a>}</div>
+      {body}
+    </section>
+  );
+  const widgets: Record<string, () => React.ReactNode> = {
+    needs: () => <NeedsBox needs={needs} at={at} now={now} busy={busy} act={act} />,
+    kpi: () => W('kpi', 'Key numbers', ['Sales', href('sales')], <KpiStrip d={d} />),
+    hours: () => (d.hc ? W('hours', 'Sales by the hour', ['Sales', href('sales')], <HourCurve hc={d.hc} />) : null),
+    autopilot: () => (
       <section className="sec auto" aria-labelledby="ap-h">
         <div className="sec-head"><h2 id="ap-h">Autopilot</h2><span className="dim grow" style={{ fontSize: 13 }}>{jobs.length} jobs run on their own, day and night</span><a className="ghost sm" href={href('autopilot')}>All jobs</a></div>
         <div>
@@ -398,7 +403,106 @@ function Today(p: any) {
         </div>
         <div className="ap-feed"><h3 className="sec-sub" style={{ marginTop: 8 }}>Handled for you</h3><Feed feed={d.ap?.feed || []} now={now} limit={8} /></div>
       </section>
+    ),
+    chart: () => (d.ov ? W('chart', 'Sales, last 14 days', ['Sales', href('sales')], <DaysChart ov={d.ov} />) : null),
+    best: () => W('best', 'Best sellers and customers', ['More', href('sales', 'best')], <Sales d={d} section="best" busy={busy} act={act} />),
+    products: () => W('products', 'Products', ['Menu', href('menu')], <Menu d={d} section="" busy={busy} act={act} />),
+    close: () => W('close', 'Last close', null, <Store d={d} section="close" />),
+    rules: () => W('rules', 'Price rules', null, <Menu d={d} section="prices" busy={busy} act={act} />),
+    live: () => W('live', 'Live now', ['Store', href('store')], <Store d={d} section="" />),
+    locations: () => (multi ? W('locations', 'Your locations', null, <Sales d={d} section="locations" busy={busy} act={act} />) : null),
+  };
+  const order: { id: string; hidden: boolean }[] = d.layout?.sections || DEFAULT_WIDGETS;
+  return (
+    <>
+      <div className="w-bar"><span className="dim">{arranging ? 'Choose what Today shows and in what order. Saved just for you.' : ''}</span>
+        <button className="ghost sm" onClick={() => setArranging(!arranging)} aria-pressed={arranging}>{arranging ? 'Close' : 'Customize'}</button></div>
+      {arranging && <Arrange layout={order} multi={multi} onDone={(l: any) => { if (l) setD({ ...d, layout: l }); setArranging(false); }} />}
+      {order.filter((x) => !x.hidden && widgets[x.id]).map((x) => <div key={x.id} className="w-slot">{widgets[x.id]()}</div>)}
     </>
+  );
+}
+
+const WIDGET_NAMES: Record<string, [string, string]> = {
+  needs: ['Needs you', 'What is waiting on you'], kpi: ['Key numbers', 'Sales, checks and labor today'], hours: ['Sales by the hour', 'Today against a normal day'],
+  autopilot: ['Autopilot', 'Jobs that run on their own'], chart: ['Sales, last 14 days', 'Day by day'], best: ['Best sellers', 'Top dishes and customers, 30 days'],
+  products: ['Products', 'Sold out, running low and turned off'], close: ['Last close', 'Checklists, drawer and temperatures'], rules: ['Price rules', 'Happy hour and timed prices'],
+  live: ['Live now', 'Open orders, staff on the clock, tips'], locations: ['Your locations', 'Every location today'],
+};
+const DEFAULT_WIDGETS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations']
+  .map((id, i) => ({ id, hidden: i > 3 }));
+
+/** Choose which widgets Today shows and their order; saved per person on the server. */
+function Arrange({ layout, multi, onDone }: { layout: any[]; multi: boolean; onDone: (l: any) => void }) {
+  const [list, setList] = useState<any[]>(layout.map((x) => ({ ...x })));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const move = (i: number, by: number) => { const n = [...list]; const j = i + by; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; setList(n); };
+  const save = async (reset?: boolean) => {
+    setBusy(true); setMsg('');
+    try { onDone(await api('/staff/command/layout', reset ? { method: 'DELETE' } : { method: 'PUT', body: { sections: list } })); } catch (e: any) { setMsg(e?.message || 'That did not work'); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card"><h2>Customize Today</h2>
+      <div className="rows">{list.map((x, i) => (
+        <div key={x.id} className="row">
+          <div className="grow"><div className="row-t">{WIDGET_NAMES[x.id]?.[0] || x.id}</div><p className="row-m">{WIDGET_NAMES[x.id]?.[1]}{x.id === 'locations' && !multi ? ' (shows when you have more than one)' : ''}</p></div>
+          <div className="row-acts">
+            <button className="ghost sm" aria-label={`Move ${WIDGET_NAMES[x.id]?.[0]} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button className="ghost sm" aria-label={`Move ${WIDGET_NAMES[x.id]?.[0]} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>↓</button>
+            <Sw on={!x.hidden} label={`Show ${WIDGET_NAMES[x.id]?.[0]}`} onChange={(v) => setList(list.map((y) => (y.id === x.id ? { ...y, hidden: !v } : y)))} />
+          </div>
+        </div>
+      ))}</div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      <div className="w-bar" style={{ marginTop: 16 }}>
+        <button className="ghost sm" disabled={busy} onClick={() => save(true)}>Back to the standard layout</button>
+        <span><button className="ghost sm" disabled={busy} onClick={() => onDone(null)}>Cancel</button> <button className="btn sm" disabled={busy} onClick={() => save()}>Save</button></span>
+      </div>
+    </section>
+  );
+}
+
+const hourShort = (h: number) => (h === 0 ? '12a' : h < 12 ? `${h}a` : h === 12 ? '12p' : `${h - 12}p`);
+const hourLong = (h: number) => (h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? '12 pm' : `${h - 12} pm`);
+/** Today's sales hour by hour, with a dashed marker for a normal day (same weekday, last four weeks). */
+function HourCurve({ hc }: { hc: any }) {
+  const used = hc.hours.filter((x: any) => x.cents > 0 || x.usual > 0).map((x: any) => x.h);
+  const from = used.length ? Math.min(...used, hc.hourNow) : Math.max(0, hc.hourNow - 6);
+  const to = used.length ? Math.max(...used, hc.hourNow) : Math.min(23, hc.hourNow + 6);
+  const rows = hc.hours.filter((x: any) => x.h >= from && x.h <= to);
+  const top = Math.max(1, ...rows.map((x: any) => Math.max(x.cents, x.usual)));
+  const pc = hc.soFar.usual ? Math.round(((hc.soFar.cents - hc.soFar.usual) * 100) / hc.soFar.usual) : null;
+  return (
+    <div>
+      <div className="chart hours" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }} role="img" aria-label="Sales by the hour today against a normal day">
+        {rows.map((x: any) => (
+          <div key={x.h} className={x.h === hc.hourNow ? 'today' : ''} title={`${hourLong(x.h)}: ${money(x.cents)} today${hc.weeks ? `, usually ${money(x.usual)}` : ''}`}>
+            <span className="col">
+              <span className="bar" style={{ height: `${x.h > hc.hourNow ? 0 : Math.max(x.cents ? 3 : 0, (x.cents / top) * 100)}%` }} />
+              {hc.weeks > 0 && x.usual > 0 && <i className="usual" style={{ bottom: `${(x.usual / top) * 100}%` }} />}
+            </span>
+            <small>{hourShort(x.h)}</small>
+          </div>
+        ))}
+      </div>
+      <p className="row-m" style={{ marginTop: 10 }}>
+        So far {money(hc.soFar.cents)}{hc.weeks > 0 ? `; a normal ${hc.weekday} has ${money(hc.soFar.usual)} by now${pc !== null ? ` (${pc >= 0 ? '▲' : '▼'} ${Math.abs(pc)}%)` : ''} and ${money(hc.usualDay)} for the day` : '. A normal day shows here once there are past weeks to compare'}{hc.peakHour !== null ? `. Busiest around ${hourLong(hc.peakHour)}.` : '.'}
+      </p>
+    </div>
+  );
+}
+
+function DaysChart({ ov }: { ov: any }) {
+  const max = Math.max(1, ...ov.days.map((x: any) => x.cents));
+  return (
+    <div className="chart" role="img" aria-label="Sales by day for the last 14 days">
+      {ov.days.map((x: any) => (
+        <div key={x.d} className={x.d === ov.today ? 'today' : ''} title={`${x.d}: ${money(x.cents)}, ${x.checks} checks`}>
+          <span className="bar" style={{ height: `${Math.max(x.cents ? 3 : 0, (x.cents / max) * 100)}%` }} /><small>{Number(x.d.slice(8))}</small>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -432,7 +536,6 @@ function Sales({ d, section, busy, act }: any) {
       </section>
     );
   }
-  const max = Math.max(1, ...ov.days.map((x: any) => x.cents));
   const chanTotal = ov.channels.reduce((a: number, x: any) => a + x.cents, 0) || 1;
   return (
     <>
@@ -444,14 +547,9 @@ function Sales({ d, section, busy, act }: any) {
       </div>
       <div className="cols">
         <section className="card"><h2>Sales, last 14 days <small>{S.today.checks} checks today</small></h2>
-          <div className="chart" role="img" aria-label="Sales by day for the last 14 days">
-            {ov.days.map((x: any) => (
-              <div key={x.d} className={x.d === ov.today ? 'today' : ''} title={`${x.d}: ${money(x.cents)}, ${x.checks} checks`}>
-                <span className="bar" style={{ height: `${Math.max(x.cents ? 3 : 0, (x.cents / max) * 100)}%` }} /><small>{Number(x.d.slice(8))}</small>
-              </div>
-            ))}
-          </div>
+          <DaysChart ov={ov} />
         </section>
+        {d.hc && <section className="card"><h2>Sales by the hour <small>today</small></h2><HourCurve hc={d.hc} /></section>}
         <section className="card"><h2>Where sales come from <small>30 days</small></h2>
           {!ov.channels.length ? <p className="empty">No sales yet.</p> : (
             <div className="meters">{ov.channels.map((c: any) => (
@@ -648,12 +746,6 @@ function Setup({ d, section, isOwner, user, busy, act, out }: any) {
             <span className={`tag ${d.ap?.health?.status === 'up' ? 'ok' : d.ap?.health?.status === 'degraded' ? 'warn' : 'bad'}`}>{d.ap?.health?.status === 'up' ? 'Up' : d.ap?.health?.status === 'degraded' ? 'Degraded' : 'Down'}</span></div>
         </div>
       </section>
-      {isOwner && (
-        <section className="card"><h2>Read-only key <span className={`tag ${d.link?.set ? 'ok' : ''}`}>{d.link?.set ? 'Made' : 'None'}</span></h2>
-          <p className="lede">The older sales-only key from the back office. Make or remove it under Security.</p>
-          <div className="rows"><div className="row"><div className="grow"><div className="row-t">{d.link?.set ? `Ends in ${d.link.hint}` : 'No key made'}</div><p className="row-m">{d.link?.lastUsedAt ? `Last used ${ago(sqlDate(d.link.lastUsedAt))}` : 'Never used'}</p></div><a className="ghost sm" href="/settings" target="_blank" rel="noopener">Security</a></div></div>
-        </section>
-      )}
     </div>
   );
 }

@@ -23,7 +23,7 @@ export function PriceDesk() {
           <button className={`btn sm${tab === 'reviews' ? ' primary' : ''}`} onClick={() => setTab('reviews')}>Google reviews</button>
         </div>
       </PageHead>
-      {tab === 'prices' ? <><PricePlanner /><PriceHistory /></> : <ReviewsDesk />}
+      {tab === 'prices' ? <><PricePlanner /><PriceResults /><PriceHistory /></> : <ReviewsDesk />}
     </>
   );
 }
@@ -134,6 +134,89 @@ function PriceHistory() {
   );
 }
 
+/* ================= did the price change work? ================= */
+const day = (ts: string) => (ts ? new Date(`${ts.replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+const moved = (v: number | null) => (v === null || v === undefined ? <span className="dim">-</span> : <b style={{ color: v > 0 ? 'var(--ok, #2e9e6a)' : v < 0 ? 'var(--dirty)' : undefined }}>{v > 0 ? '+' : ''}{v}%</b>);
+function verdict(c: any) {
+  if (!c.daysAfter) return 'Too soon to tell. Check back tomorrow.';
+  if (c.salesPct === null) return c.before.units ? '' : 'It was not selling before the change, so there is nothing to compare.';
+  const sales = c.salesPct >= 2 ? 'Sales of this dish went up' : c.salesPct <= -2 ? 'Sales of this dish went down' : 'Sales of this dish held steady';
+  const units = c.unitsPct === null ? '' : c.unitsPct <= -10 ? ', but you are selling noticeably fewer' : c.unitsPct >= 2 ? ' and you are selling more of it' : '';
+  return `${sales}${units}.`;
+}
+
+function PriceResults() {
+  const [days, setDays] = useState(14);
+  const [d] = useLive(['menu', 'orders'], () => api(`/staff/price-desk/results?days=${days}`), [days]);
+  if (!d) return null;
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}><h3>Did it work?</h3><span className="grow" />
+        <select className="input" style={{ width: 'auto' }} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          {[7, 14, 21, 30].map((n) => <option key={n} value={n}>{n} days before and after</option>)}
+        </select>
+      </div>
+      <div className="panel-b dim" style={{ fontSize: 13 }}>
+        Every price change in the last {d.lookbackDays} days, newest first: how much of that dish you sold, and for how much, in the {d.days} days before the
+        change and the {d.days} days after it. Until {d.days} days have passed it compares the days so far, day for day. Busy weeks, holidays and weather
+        move sales too, so read these as a hint, not proof.
+      </div>
+      {!d.changes.length ? <div className="panel-b muted">No price changes in the last {d.lookbackDays} days yet.</div> : (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="list" style={{ minWidth: 680 }}>
+            <thead><tr><th>Dish</th><th className="num">Price</th><th className="num">Sold before → after</th><th className="num">Sales before → after</th><th className="num">Sold</th><th className="num">Sales</th></tr></thead>
+            <tbody>{d.changes.map((c: any) => (
+              <tr key={c.id}>
+                <td><b>{c.name}</b><div className="dim" style={{ fontSize: 12 }}>Changed {day(c.at)} · {c.complete ? `${d.days} days after` : <span className="chip amber" style={{ fontSize: 11 }}>Still collecting: {c.daysAfter} of {d.days} days</span>}</div>
+                  <div style={{ fontSize: 12.5, marginTop: 2 }}>{verdict(c)}</div></td>
+                <td className="num">{money(c.oldCents)} → <b>{money(c.newCents)}</b>{c.pricePct !== null && <div className="dim" style={{ fontSize: 12 }}>{c.pricePct > 0 ? '+' : ''}{c.pricePct}%</div>}</td>
+                <td className="num">{c.before.units} → {c.daysAfter ? c.after.units : '-'}</td>
+                <td className="num">{money(c.before.salesCents)} → {c.daysAfter ? money(c.after.salesCents) : '-'}</td>
+                <td className="num">{moved(c.unitsPct)}</td>
+                <td className="num">{moved(c.salesPct)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ================= Google rating trend ================= */
+function RatingTrend() {
+  const [d] = useLive(['reviews'], () => api('/staff/reviews-desk/trend'), []);
+  if (!d) return null;
+  const pts: any[] = d.days;
+  const W = 600; const H = 90; const pad = 6;
+  const lo = pts.length ? Math.min(...pts.map((p) => p.rating)) : 0; const hi = pts.length ? Math.max(...pts.map((p) => p.rating)) : 5;
+  const rlo = Math.max(1, Math.floor((lo - 0.1) * 10) / 10); const rhi = Math.min(5, Math.ceil((hi + 0.1) * 10) / 10);
+  const maxCount = Math.max(1, ...pts.map((p) => p.count));
+  const x = (dd: string) => { const back = (Date.parse(`${d.today}T12:00:00Z`) - Date.parse(`${dd}T12:00:00Z`)) / 86400000; return pad + ((89 - back) / 89) * (W - 2 * pad); };
+  const y = (r: number) => pad + (1 - (r - rlo) / Math.max(0.1, rhi - rlo)) * (H - 2 * pad);
+  const ch = d.change30;
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h"><h3>Your Google rating over time</h3></div>
+      {!pts.length ? <div className="panel-b muted">Nothing saved yet. Each day you open this page, BuzzHub keeps that day's rating and review count, so the picture builds up over time.</div> : (
+        <div className="panel-b stack">
+          <div className="row wrap" style={{ gap: 18, fontSize: 13.5 }}>
+            <span>Now: <b>{d.latest.rating}</b> stars from <b>{d.latest.count}</b> reviews</span>
+            {ch ? <span>Since {new Date(`${ch.since}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}: rating <b>{ch.rating > 0 ? '+' : ''}{ch.rating}</b>, <b>{ch.count > 0 ? '+' : ''}{ch.count}</b> reviews</span>
+              : <span className="dim">Come back in a few days to see the change.</span>}
+          </div>
+          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 110 }} role="img" aria-label="Rating and review count over the last 90 days">
+            {pts.map((p) => <rect key={`c${p.day}`} x={x(p.day) - 2} width={4} y={H - pad - (p.count / maxCount) * (H - 2 * pad) * 0.5} height={(p.count / maxCount) * (H - 2 * pad) * 0.5} fill="currentColor" opacity={0.15}><title>{`${p.day}: ${p.count} reviews`}</title></rect>)}
+            {pts.length > 1 && <polyline fill="none" stroke="#e0a400" strokeWidth={2} points={pts.map((p) => `${x(p.day)},${y(p.rating)}`).join(' ')} />}
+            {pts.map((p) => <circle key={`r${p.day}`} cx={x(p.day)} cy={y(p.rating)} r={3} fill="#e0a400"><title>{`${p.day}: ${p.rating} stars`}</title></circle>)}
+          </svg>
+          <span className="dim" style={{ fontSize: 12.5 }}>Last 90 days. The gold line is your star rating ({rlo} to {rhi}); the grey bars are how many reviews you had. A day is saved whenever the reviews are loaded here.</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* ================= Google reviews desk ================= */
 function ReviewsDesk() {
   const toast = useToast();
@@ -169,6 +252,7 @@ function ReviewsDesk() {
         <section className="panel stat"><b>{d.count}</b><span>reviews on Google</span></section>
         <section className="panel stat"><b>{d.reviews.filter((r: any) => !r.replied).length}</b><span>shown here not answered yet</span></section>
       </div>
+      <RatingTrend />
       <section className="panel"><div className="panel-h"><h3>Latest reviews</h3><span className="grow" /><button className="btn ghost sm" onClick={() => setRefresh(refresh + 1)}>Refresh</button></div>
         {!d.reviews.length ? <div className="panel-b muted">Google did not send any reviews yet.</div> : (
           <table className="list"><tbody>{d.reviews.map((rv: any) => (

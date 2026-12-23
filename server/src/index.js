@@ -74,6 +74,7 @@ import { registerCrewPath } from './crewpath.js';
 import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
+import { registerRecipeScale } from './recipescale.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
 import { registerAutopilot, every } from './autopilot.js';
@@ -1130,7 +1131,9 @@ staff.put('/users/:id', requireAuth('manager'), wrap(async (req, res) => {
     .run(b.name ?? target.name, b.role ?? target.role, pinHash, b.active === undefined ? target.active : (b.active ? 1 : 0), sv, id);
   audit(req.user, 'user.update', `${target.name}${b.pin ? ' (PIN reset)' : ''}${b.active === false ? ' (disabled)' : ''}`, clientIp(req));
   io.to(`user:${id}`).emit('force-lock');
-  res.json({ ok: true });
+  // turned off while still holding keys, fobs or an alarm code: say so, and tell owners and managers
+  const stillHeld = b.active === false && target.active ? (G.leftWithGear?.(target) || []) : [];
+  res.json(stillHeld.length ? { ok: true, stillHeld } : { ok: true });
 }));
 staff.post('/users/:id/revoke', requireAuth('manager'), (req, res) => {
   const id = idParam(req);
@@ -1443,6 +1446,7 @@ registerCrewPath({ app, staff, io, h: G });
 registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
+registerRecipeScale({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });
 registerPriceDesk({ app, staff, io, h: G });

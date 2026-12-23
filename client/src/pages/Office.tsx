@@ -13,7 +13,8 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const PERMIT_KINDS = ['license', 'permit', 'insurance', 'inspection', 'lease', 'other'];
 const CONTACT_KINDS = ['repair', 'supplier', 'utility', 'landlord', 'security', 'tech', 'other'];
-const GEAR_KINDS = ['key', 'device', 'radio', 'uniform', 'tool', 'other'];
+const GEAR_KINDS = ['key', 'fob', 'alarm_code', 'device', 'radio', 'uniform', 'tool', 'other'];
+const GEAR_LABEL = { key: 'Key', fob: 'Fob or card', alarm_code: 'Alarm code', device: 'Device', radio: 'Radio', uniform: 'Uniform', tool: 'Tool', other: 'Other' };
 
 const TABS = [
   { k: 'contacts', l: 'Contacts', min: 'staff' }, { k: 'lost', l: 'Lost and found', min: 'staff' }, { k: 'gear', l: 'Keys and gear', min: 'staff' },
@@ -130,6 +131,7 @@ function Gear() {
   const { can } = useCC(); const toast = useToast();
   const [list] = useLive(['office'], () => api('/staff/office/gear'));
   const [people] = useLive([], () => (can('manager') ? api('/staff/users') : Promise.resolve([])));
+  const [collect] = useLive(['office'], () => (can('manager') ? api('/staff/office/gear/collect') : Promise.resolve([])));
   const [add, setAdd] = useState(null);
   const [hist, setHist] = useState(null);
   if (!list) return null;
@@ -137,9 +139,14 @@ function Gear() {
   return (
     <div className="stack">
       <div className="row wrap"><span className="muted grow" style={{ fontSize: 14 }}>{list.length ? `${out} of ${list.length} signed out right now.` : 'Track keys, tablets, radios, uniforms and tools so you always know who has what.'}</span>{can('manager') && <button className="btn primary" onClick={() => setAdd({ name: '', kind: 'key', tag: '' })}><Icon name="plus" size={16} />Add an item</button>}</div>
+      {collect?.length > 0 && <section className="panel" style={{ borderColor: 'var(--rose, #e11d48)' }}><div className="panel-h"><h3 className="grow">Collect from people who left</h3><span className="chip rose">{collect.length}</span></div>
+        <div className="panel-b stack" style={{ gap: 6 }}>{collect.map((c) => <div key={c.gearId} className="row wrap" style={{ fontSize: 14 }}><b className="grow">{c.userName}</b><span>{c.name}{c.tag && <span className="dim"> · {c.tag}</span>}</span><span className="chip">{GEAR_LABEL[c.kind] || cap(c.kind)}</span>
+          {c.kind === 'alarm_code' ? <button className="btn sm" onClick={() => confirm(`Did you delete ${c.userName}'s code at ${c.name}?`) && run(toast, api(`/staff/office/gear/${c.gearId}/back`, { method: 'POST' }), 'Marked as deleted')}>Code deleted</button>
+            : <button className="btn sm" onClick={() => run(toast, api(`/staff/office/gear/${c.gearId}/back`, { method: 'POST' }), 'Checked in')}>Got it back</button>}</div>)}
+          <span className="dim" style={{ fontSize: 12.5 }}>These people are turned off but still have these signed out. Get keys and fobs back, and delete their alarm code at the panel (or change the lock if a key is lost).</span></div></section>}
       {list.length === 0 && <Empty title="No keys or gear yet">Add the front door key, the safe key, the iPads and the radios.</Empty>}
       <div className="grid-2">{list.map((g) => (
-        <section key={g.id} className="panel"><div className="panel-h"><h3 className="grow">{g.name}{g.tag && <span className="dim" style={{ fontWeight: 500 }}> · {g.tag}</span>}</h3><span className="chip">{cap(g.kind)}</span></div>
+        <section key={g.id} className="panel"><div className="panel-h"><h3 className="grow">{g.name}{g.tag && <span className="dim" style={{ fontWeight: 500 }}> · {g.tag}</span>}</h3><span className="chip">{GEAR_LABEL[g.kind] || cap(g.kind)}</span></div>
           <div className="panel-b row wrap">
             {g.out ? <span className="grow"><span className={`chip ${g.out.mine ? 'amber' : 'blue'}`}>{g.out.mine ? 'You have it' : `With ${g.out.userName}`}</span> <span className="dim" style={{ fontSize: 12.5 }}>{g.out.hours < 1 ? 'just now' : g.out.hours < 48 ? `${Math.round(g.out.hours)} h` : `${Math.round(g.out.hours / 24)} days`}</span></span> : <span className="chip teal grow" style={{ flex: 'none' }}>In the office</span>}
             {g.out ? <button className="btn sm" onClick={() => run(toast, api(`/staff/office/gear/${g.id}/back`, { method: 'POST' }), 'Checked in')}>Check in</button>
@@ -148,9 +155,10 @@ function Gear() {
           </div></section>
       ))}</div>
       {add && <Modal title="Add an item" onClose={() => setAdd(null)} width={460}>
-        <div className="row"><label className="field grow"><span>Name</span><input className="input" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} maxLength={60} placeholder="Front door key" autoFocus /></label>
-          <label className="field"><span>Kind</span><select className="input" value={add.kind} onChange={(e) => setAdd({ ...add, kind: e.target.value })}>{GEAR_KINDS.map((k) => <option key={k} value={k}>{cap(k)}</option>)}</select></label></div>
-        <label className="field"><span>Tag or number (optional)</span><input className="input" value={add.tag} onChange={(e) => setAdd({ ...add, tag: e.target.value })} maxLength={30} placeholder="K-3" /></label>
+        <div className="row"><label className="field grow"><span>Name</span><input className="input" value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} maxLength={60} placeholder={add.kind === 'alarm_code' ? 'Front door panel' : 'Front door key'} autoFocus /></label>
+          <label className="field"><span>Kind</span><select className="input" value={add.kind} onChange={(e) => setAdd({ ...add, kind: e.target.value })}>{GEAR_KINDS.map((k) => <option key={k} value={k}>{GEAR_LABEL[k]}</option>)}</select></label></div>
+        <label className="field"><span>{add.kind === 'alarm_code' ? 'Which slot (optional)' : 'Tag or number (optional)'}</span><input className="input" value={add.tag} onChange={(e) => setAdd({ ...add, tag: e.target.value })} maxLength={30} placeholder={add.kind === 'alarm_code' ? 'User slot 4' : 'K-3'} /></label>
+        {add.kind === 'alarm_code' && <div className="muted" style={{ fontSize: 13.5 }}>BuzzHub never keeps the code itself, only who has one. Name the panel (like "Front door panel") and the user slot, then sign it out to the person who has that code.</div>}
         <button className="btn primary lg block" disabled={!add.name.trim()} onClick={() => run(toast, api('/staff/office/gear', { method: 'POST', body: { name: add.name, kind: add.kind, tag: add.tag || undefined } }).then(() => setAdd(null)), 'Added')}>Add</button>
       </Modal>}
       {hist && <Modal title={`${hist.g.name}: history`} onClose={() => setHist(null)} width={520}>

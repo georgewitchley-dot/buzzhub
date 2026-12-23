@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS owner_alerts (key TEXT PRIMARY KEY, at TEXT NOT NULL 
   if (!cols('menu_items').includes('calories')) db.exec('ALTER TABLE menu_items ADD COLUMN calories INTEGER');
   if (!cols('suppliers').includes('terms_days')) db.exec('ALTER TABLE suppliers ADD COLUMN terms_days INTEGER NOT NULL DEFAULT 30');
   if (!cols('purchase_orders').includes('auto')) db.exec('ALTER TABLE purchase_orders ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
+  // required service visits (hood cleaning, grease trap, fire suppression) and the vendor's certificate on a visit
+  if (!cols('equipment').includes('required_kind')) db.exec('ALTER TABLE equipment ADD COLUMN required_kind TEXT');
+  if (!cols('equipment_events').includes('cert_number')) db.exec('ALTER TABLE equipment_events ADD COLUMN cert_number TEXT');
+  if (!cols('equipment_events').includes('has_photo')) db.exec('ALTER TABLE equipment_events ADD COLUMN has_photo INTEGER NOT NULL DEFAULT 0');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -51,6 +55,9 @@ const once = (key) => db.prepare('INSERT OR IGNORE INTO owner_alerts (key) VALUE
 const fmt = (c) => `$${(c / 100).toFixed(2)}`;
 const localHM = () => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 const localDow = () => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(new Intl.DateTimeFormat('en-US', { timeZone: currentTz(), weekday: 'short' }).format(new Date()));
+// Required service visits: label and default days between visits.
+export const REQUIRED_KINDS = { hood: ['Hood cleaning', 90], grease_trap: ['Grease trap pumping', 30], fire_suppression: ['Fire suppression inspection', 180], other: ['Other required service', 90] };
+const REQUIRED_DEFAULTS = ['hood', 'grease_trap', 'fire_suppression'];
 export const LANGS = { en: 'English', es: 'Español', fr: 'Français', zh: '中文', vi: 'Tiếng Việt' };
 
 /* ---------- calories on every menu ---------- */
@@ -234,14 +241,63 @@ export function registerOwner({ app, staff, io, h }) {
   staff.put('/equipment/:id', mgr, (req, res) => { const b = parse(eqSchema, req.body); db.prepare('UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=? WHERE id=?').run(...eqArgs(b), idParam(req)); notifyStaff('equipment'); res.json({ ok: true }); });
   staff.delete('/equipment/:id', mgr, (req, res) => { db.prepare('UPDATE equipment SET active = 0 WHERE id = ?').run(idParam(req)); notifyStaff('equipment'); res.json({ ok: true }); });
   staff.post('/equipment/:id/events', (req, res) => {
-    const b = parse(z.object({ kind: z.enum(['service', 'repair', 'issue', 'note']), notes: z.string().trim().max(500).optional(), costCents: z.number().int().min(0).max(10_000_000).default(0) }), req.body);
+    const b = parse(z.object({ kind: z.enum(['service', 'repair', 'issue', 'note']), notes: z.string().trim().max(500).optional(), costCents: z.number().int().min(0).max(10_000_000).default(0),
+      certNumber: z.string().trim().max(60).optional(), photo: z.string().max(400000).optional() }), req.body);
     const e = db.prepare('SELECT * FROM equipment WHERE id = ?').get(idParam(req)); if (!e) throw err('Not found', 404);
+    let photo = null;
+    if (b.photo) {
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(b.photo)) throw err('Bad photo');
+      photo = Buffer.from(b.photo.split(',')[1], 'base64');
+      if (photo.length < 3 || photo[0] !== 0xff || photo[1] !== 0xd8 || photo[2] !== 0xff) throw err('That photo could not be read');
+    }
     if (b.costCents && !['manager', 'owner'].includes(req.user.role)) b.costCents = 0;
-    db.prepare('INSERT INTO equipment_events (equipment_id, kind, notes, cost_cents, status, user_id) VALUES (?,?,?,?,?,?)').run(e.id, b.kind, b.notes || null, b.costCents, b.kind === 'issue' ? 'open' : 'done', req.user.id);
+    const evId = Number(db.prepare('INSERT INTO equipment_events (equipment_id, kind, notes, cost_cents, status, user_id, cert_number, has_photo) VALUES (?,?,?,?,?,?,?,?)').run(e.id, b.kind, b.notes || null, b.costCents, b.kind === 'issue' ? 'open' : 'done', req.user.id, b.certNumber || null, photo ? 1 : 0).lastInsertRowid);
+    if (photo) db.prepare("INSERT INTO assets (key, mime, data) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET mime=excluded.mime, data=excluded.data, updated_at=datetime('now')").run(`eqcert:${evId}`, 'image/jpeg', photo);
     if (b.kind === 'service') db.prepare('UPDATE equipment SET last_service = ? WHERE id = ?').run(localToday(), e.id);
     if (b.kind === 'repair' || b.kind === 'service') db.prepare("UPDATE equipment_events SET status = 'done' WHERE equipment_id = ? AND status = 'open'").run(e.id);
     if (b.kind === 'issue') pushToUsers(['manager', 'owner'], { title: `${getSettings().business_name}: ${e.name} problem`, body: `${req.user.name.split(' ')[0]}: ${b.notes || 'reported an issue'}${e.vendor_phone ? `. Vendor: ${e.vendor || ''} ${e.vendor_phone}` : ''}`, tag: `eq-${e.id}`, url: '/equipment' }).catch(() => {});
     audit(req.user, `equipment.${b.kind}`, e.name, clientIp(req)); notifyStaff('equipment'); res.json({ ok: true });
+  });
+  staff.get('/equipment-events/:id/photo', (req, res) => { const a = db.prepare('SELECT mime, data FROM assets WHERE key = ?').get(`eqcert:${idParam(req)}`); if (!a) return res.status(404).end(); res.set('Content-Type', a.mime).set('Cache-Control', 'private, max-age=3600').send(a.data); });
+
+  /* ===== required service visits: hood cleaning, grease trap, fire suppression ===== */
+  const reqView = (e) => {
+    const v = eqView(e);
+    const c = db.prepare("SELECT v.id, v.cert_number, v.has_photo, v.at, u.name by_name FROM equipment_events v LEFT JOIN users u ON u.id = v.user_id WHERE v.equipment_id = ? AND v.kind = 'service' AND (v.cert_number IS NOT NULL OR v.has_photo = 1) ORDER BY v.id DESC LIMIT 1").get(e.id);
+    const d = v.dueInDays;
+    const status = !e.last_service ? 'never' : d === null ? 'ok' : d < 0 ? 'overdue' : d <= 7 ? 'due_soon' : 'ok';
+    return { id: e.id, kind: e.required_kind, kindLabel: (REQUIRED_KINDS[e.required_kind] || REQUIRED_KINDS.other)[0], name: e.name, vendor: e.vendor, vendorPhone: e.vendor_phone, everyDays: e.service_every_days,
+      lastVisit: e.last_service, nextDue: v.nextService, daysLeft: d, overdue: d !== null && d < 0, status,
+      lastCertificate: c ? { eventId: c.id, number: c.cert_number, hasPhoto: c.has_photo === 1, at: c.at, byName: c.by_name } : null };
+  };
+  const requiredList = () => {
+    const order = Object.keys(REQUIRED_KINDS);
+    return db.prepare('SELECT * FROM equipment WHERE active = 1 AND required_kind IS NOT NULL ORDER BY id').all().map(reqView).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.id - b.id);
+  };
+  staff.get('/required-services', (req, res) => {
+    const list = requiredList();
+    res.json({ services: list, overdue: list.filter((x) => x.status === 'overdue').length, dueSoon: list.filter((x) => x.status === 'due_soon').length, never: list.filter((x) => x.status === 'never').length,
+      missing: REQUIRED_DEFAULTS.filter((k) => !list.some((x) => x.kind === k)) });
+  });
+  staff.post('/required-services/setup', mgr, (req, res) => {
+    const have = new Set(db.prepare('SELECT required_kind k FROM equipment WHERE active = 1 AND required_kind IS NOT NULL').all().map((r) => r.k));
+    const added = [];
+    for (const k of REQUIRED_DEFAULTS) {
+      if (have.has(k)) continue;
+      const [label, days] = REQUIRED_KINDS[k];
+      db.prepare('INSERT INTO equipment (name, service_every_days, required_kind) VALUES (?,?,?)').run(label, days, k); added.push(label);
+    }
+    if (added.length) { audit(req.user, 'equipment.required_setup', added.join(', '), clientIp(req)); notifyStaff('equipment'); }
+    res.json({ added });
+  });
+  staff.post('/required-services', mgr, (req, res) => {
+    const b = parse(z.object({ kind: z.enum(Object.keys(REQUIRED_KINDS)), name: z.string().trim().max(60).optional(), vendor: z.string().trim().max(60).optional(), vendorPhone: z.string().trim().max(30).optional(),
+      everyDays: z.number().int().min(1).max(1095).optional(), lastVisit: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')) }), req.body);
+    const [label, days] = REQUIRED_KINDS[b.kind];
+    if (b.kind !== 'other' && db.prepare('SELECT 1 FROM equipment WHERE active = 1 AND required_kind = ?').get(b.kind)) throw err(`${label} is already on your list`, 409);
+    const name = b.name || label;
+    const id = Number(db.prepare('INSERT INTO equipment (name, vendor, vendor_phone, service_every_days, last_service, required_kind) VALUES (?,?,?,?,?,?)').run(name, b.vendor || null, b.vendorPhone || null, b.everyDays ?? days, b.lastVisit || null, b.kind).lastInsertRowid);
+    audit(req.user, 'equipment.add', name, clientIp(req)); notifyStaff('equipment'); res.json({ id });
   });
 
   /* ===== auto reorder ===== */
@@ -350,7 +406,10 @@ export function registerOwner({ app, staff, io, h }) {
     // equipment service due / overdue, once a day after 9am
     if (hm >= '09:00' && once(`eq:${today}`)) {
       const due = db.prepare('SELECT * FROM equipment WHERE active = 1 AND service_every_days IS NOT NULL AND last_service IS NOT NULL').all().map(eqView).filter((e) => e.dueInDays !== null && e.dueInDays <= 7);
-      if (due.length) await pushToUsers(['manager', 'owner'], { title: `${name}: equipment service ${due.some((e) => e.dueInDays < 0) ? 'overdue' : 'due soon'}`, body: due.slice(0, 3).map((e) => `${e.name} ${e.dueInDays < 0 ? `${-e.dueInDays} days overdue` : e.dueInDays === 0 ? 'today' : `in ${e.dueInDays} days`}`).join(', '), tag: 'equipment', url: '/equipment' }).catch(() => {});
+      // required services (hood, grease trap, fire suppression) with no visit on record yet get a nudge too
+      const never = db.prepare('SELECT name FROM equipment WHERE active = 1 AND required_kind IS NOT NULL AND last_service IS NULL ORDER BY id').all();
+      const parts = [...due.map((e) => `${e.name} ${e.dueInDays < 0 ? `${-e.dueInDays} days overdue` : e.dueInDays === 0 ? 'today' : `in ${e.dueInDays} days`}`), ...never.map((e) => `${e.name}: no visit on record`)];
+      if (parts.length) await pushToUsers(['manager', 'owner'], { title: `${name}: equipment service ${due.some((e) => e.dueInDays < 0) ? 'overdue' : 'due soon'}`, body: parts.slice(0, 3).join(', '), tag: 'equipment', url: '/equipment' }).catch(() => {});
       // supplier bills due in 3 days or overdue
       const bills = db.prepare("SELECT * FROM supplier_bills WHERE status = 'open' AND due_date <= ?").all(addDays(today, 3)).map(billView).filter((b) => b.owedCents > 0);
       if (bills.length) await pushToUsers(['owner'], { title: `${name}: ${bills.length} supplier bill${bills.length === 1 ? '' : 's'} due`, body: bills.slice(0, 3).map((b) => `${b.supplier} ${fmt(b.owedCents)} ${b.overdueDays ? `(${b.overdueDays} days late)` : `due ${b.due_date}`}`).join(', '), tag: 'bills', url: '/bills' }).catch(() => {});

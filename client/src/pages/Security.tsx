@@ -125,36 +125,8 @@ function CommandLogin({ owner }: { owner: boolean }) {
               <td style={{ textAlign: 'right' }}>{p.hasPassword && p.userId !== undefined && <button className="btn sm ghost danger" onClick={() => confirm(`Remove ${p.name}'s Command Center sign-in? They are signed out everywhere.`) && api(`/staff/users/${p.userId}/login`, { method: 'DELETE' }).then(() => { reloadPeople(); reload(); }).catch((e) => toast(e.message, 'err'))}>Remove</button>}</td></tr>
           ))}</tbody></table>
         )}
-        {owner && <WatchkeelLink />}
       </div>
     </section>
-  );
-}
-
-/** A read-only key so the owner's Watchkeel Command Center can show this BuzzHub's sales, products and online status. */
-function WatchkeelLink() {
-  const toast = useToast();
-  const [l, reload] = useLive(['security'], () => api('/staff/command-link'));
-  const [key, setKey] = useState('');
-  if (!l) return null;
-  const make = () => (!l.set || confirm('Make a new key? The old one stops working, so paste the new one into Watchkeel.')) && api('/staff/command-link', { method: 'POST' }).then((r) => { setKey(r.key); reload(); }).catch((e) => toast(e.message, 'err'));
-  const remove = () => confirm('Remove the Watchkeel link? Watchkeel stops showing this BuzzHub\'s numbers.') && api('/staff/command-link', { method: 'DELETE' }).then(() => { setKey(''); reload(); }).catch((e) => toast(e.message, 'err'));
-  const when = (t: string | null) => (t ? new Date(t.replace(' ', 'T') + 'Z').toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
-  return (
-    <div className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 12, marginTop: 4 }}>
-      <div className="row" style={{ justifyContent: 'space-between' }}><b>Watchkeel link</b>{l.set ? <span className="chip teal">Connected</span> : <span className="chip">Not set up</span>}</div>
-      <span className="muted" style={{ fontSize: 13.5 }}>Shows this BuzzHub's sales, products and online ordering on the BuzzHub card in your Watchkeel Command Center. The key can only read those numbers; it can't change anything or see guests' details.</span>
-      {key && (
-        <div className="stack" style={{ background: 'rgba(255,176,32,.08)', border: '1px solid rgba(255,176,32,.3)', borderRadius: 12, padding: 12 }}>
-          <span style={{ fontSize: 13.5 }}>Copy this key now and paste it into Watchkeel → Command centers → BuzzHub → Connect. It won't be shown again.</span>
-          <div className="row"><input className="input grow" readOnly value={key} onFocus={(e) => e.target.select()} style={{ fontFamily: 'monospace' }} /><button className="btn sm primary" onClick={() => navigator.clipboard?.writeText(key).then(() => toast('Key copied'))}>Copy</button></div>
-        </div>
-      )}
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="dim" style={{ fontSize: 12.5 }}>{l.set ? `Key ending ${l.hint} · made ${when(l.createdAt)}${l.lastUsedAt ? ` · last read ${when(l.lastUsedAt)}` : ' · not used yet'}` : 'No key yet'}</span>
-        <div className="row">{l.set && <button className="btn sm ghost danger" onClick={remove}>Remove</button>}<button className="btn sm primary" onClick={make}>{l.set ? 'New key' : 'Make a key'}</button></div>
-      </div>
-    </div>
   );
 }
 

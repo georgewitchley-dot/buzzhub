@@ -1,17 +1,12 @@
 package server
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
@@ -484,26 +479,6 @@ func (c *C) commandPriceRules() ([]M, error) {
 	return out, nil
 }
 
-/* ---------- Watchkeel link: a read-only key for the owner's Watchkeel Command Center ---------- */
-
-var commandBearerRE = regexp.MustCompile(`^Bearer\s+(bhk_[A-Za-z0-9_-]{20,80})$`)
-
-func commandHashKey(k string) string {
-	h := sha256.Sum256([]byte(k))
-	return hex.EncodeToString(h[:])
-}
-
-// commandLinkRow reads the link key, which is kept in the main location.
-func (c *C) commandLinkRow() (store.Row, error) {
-	var row store.Row
-	err := c.locationsIn("main", func(lc *C) error {
-		r, err := lc.One(`SELECT * FROM command_links WHERE id = 1`)
-		row = r
-		return err
-	})
-	return row, err
-}
-
 func (a *App) registerCommandMore(rt *router) {
 	rt.staff("POST /command/price-rules/{id}/active", "manager", func(c *C) error {
 		b, err := c.Body(valid.Object(map[string]valid.Schema{"on": valid.Bool()}))
@@ -536,128 +511,160 @@ func (a *App) registerCommandMore(rt *router) {
 		return c.OK()
 	})
 
-	rt.staff("GET /command-link", "owner", func(c *C) error {
-		r, err := c.commandLinkRow()
+	// Sales by the hour: today against a normal day (the same weekday over the last four weeks).
+	rt.staff("GET /command/hours", "manager", func(c *C) error {
+		loc := loadTZ(opsTZ(c))
+		nowT := time.Now().In(loc)
+		today := nowT.Format("2006-01-02")
+		hourNow := nowT.Hour()
+		hourOf := func(ts any) int { return parseTS(strings.Replace(str(ts), "T", " ", 1)).In(loc).Hour() }
+		cents, checks, sum := make([]int64, 24), make([]int64, 24), make([]int64, 24)
+		rows, err := c.All(`SELECT paid_at, total_cents FROM orders WHERE `+watchPaid+` AND localdate(paid_at) = ?`, today)
 		if err != nil {
 			return err
 		}
-		if r == nil {
-			return c.JSON(M{"set": false, "hint": nil, "createdAt": nil, "lastUsedAt": nil})
+		for _, r := range rows {
+			h := hourOf(r["paid_at"])
+			cents[h] += i64(r["total_cents"])
+			checks[h]++
 		}
-		var used any
-		if truthy(r["last_used_at"]) {
-			used = r["last_used_at"]
-		}
-		return c.JSON(M{"set": true, "hint": r["hint"], "createdAt": r["created_at"], "lastUsedAt": used})
-	})
-
-	rt.staff("POST /command-link", "owner", func(c *C) error {
-		buf := make([]byte, 24)
-		if _, err := rand.Read(buf); err != nil {
-			return err
-		}
-		key := "bhk_" + base64.RawURLEncoding.EncodeToString(buf)
-		if err := c.locationsIn("main", func(lc *C) error {
-			_, err := lc.Run(`INSERT INTO command_links (id, key_hash, hint, created_by, created_at, last_used_at) VALUES (1, ?, ?, ?, ?, NULL)
-        ON CONFLICT (id) DO UPDATE SET key_hash = excluded.key_hash, hint = excluded.hint, created_by = excluded.created_by, created_at = excluded.created_at, last_used_at = NULL`,
-				commandHashKey(key), key[len(key)-4:], c.U.ID, store.Now())
-			return err
-		}); err != nil {
-			return err
-		}
-		if err := c.Audit("security.command_link", "new key"); err != nil {
-			return err
-		}
-		c.alertOwners("A new Watchkeel link key was made", c.U.Name+" made a new key. The old one, if any, stops working.", "")
-		c.Notify("security")
-		return c.JSON(M{"key": key})
-	})
-
-	rt.staff("DELETE /command-link", "owner", func(c *C) error {
-		if err := c.locationsIn("main", func(lc *C) error {
-			_, err := lc.Run(`DELETE FROM command_links WHERE id = 1`)
-			return err
-		}); err != nil {
-			return err
-		}
-		if err := c.Audit("security.command_link", "removed"); err != nil {
-			return err
-		}
-		c.Notify("security")
-		return c.OK()
-	})
-
-	// GET /api/link/overview with "Authorization: Bearer bhk_..." — the numbers for each location, read-only.
-	rt.pub("GET /api/link/overview", func(c *C) error {
-		m := commandBearerRE.FindStringSubmatch(c.R.Header.Get("Authorization"))
-		r, err := c.commandLinkRow()
-		if err != nil {
-			return err
-		}
-		ok := false
-		if m != nil && r != nil {
-			want, err1 := hex.DecodeString(str(r["key_hash"]))
-			got, _ := hex.DecodeString(commandHashKey(m[1]))
-			ok = err1 == nil && subtle.ConstantTimeCompare(got, want) == 1
-		}
-		if !ok {
-			return fail(401, "That key is not right, or it was removed in BuzzHub")
-		}
-		var today any
-		if err := c.locationsIn("main", func(lc *C) error {
-			if _, err := lc.Run(`UPDATE command_links SET last_used_at = ? WHERE id = 1`, store.Now()); err != nil {
+		weeks := int64(0)
+		for k := 1; k <= 4; k++ {
+			rows, err := c.All(`SELECT paid_at, total_cents FROM orders WHERE `+watchPaid+` AND localdate(paid_at) = ?`, addDays(today, -7*k))
+			if err != nil {
 				return err
 			}
-			today, err = lc.Val(`SELECT localtoday() d`)
-			return err
-		}); err != nil {
-			return err
+			if len(rows) == 0 {
+				continue
+			}
+			weeks++
+			for _, r := range rows {
+				sum[hourOf(r["paid_at"])] += i64(r["total_cents"])
+			}
 		}
-		slugs, err := a.locationsAllSlugs(c.Ctx, c.Tx)
+		hours := make([]M, 24)
+		var soFar, soFarUsual, usualDay int64
+		var peak any
+		peakUsual := int64(0)
+		for h := 0; h < 24; h++ {
+			usual := int64(0)
+			if weeks > 0 {
+				usual = int64(math.Floor(float64(sum[h])/float64(weeks) + 0.5))
+			}
+			hours[h] = M{"h": h, "cents": cents[h], "checks": checks[h], "usual": usual}
+			if h <= hourNow {
+				soFar += cents[h]
+				soFarUsual += usual
+			}
+			usualDay += usual
+			if usual > 0 && usual > peakUsual {
+				peak, peakUsual = h, usual
+			}
+		}
+		day, _ := time.Parse("2006-01-02", today)
+		return c.JSON(M{"today": today, "weekday": day.Weekday().String(), "hourNow": hourNow, "weeks": weeks, "hours": hours,
+			"soFar": M{"cents": soFar, "usual": soFarUsual}, "usualDay": usualDay, "peakHour": peak})
+	})
+
+	// Each person's Today page in the Command Center: which widgets show, and in what order.
+	rt.staff("GET /command/layout", "manager", func(c *C) error {
+		out, err := c.commandLayout()
 		if err != nil {
 			return err
 		}
-		locations := []M{}
-		for _, slug := range slugs {
-			if err := c.locationsIn(slug, func(lc *C) error {
-				o, err := lc.commandOverview()
-				if err != nil {
-					return err
+		return c.JSON(out)
+	})
+	rt.staff("PUT /command/layout", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("sections", valid.Array(valid.Ordered("id", valid.Enum(commandSections...), "hidden", valid.Bool().Default(false))).Min(1).Max(len(commandSections))))
+		if err != nil {
+			return err
+		}
+		list, _ := b["sections"].([]any)
+		seen := map[string]bool{}
+		saved := []M{}
+		allHidden := true
+		for _, x := range list {
+			m, _ := x.(M)
+			if m == nil {
+				if mm, ok := x.(map[string]any); ok {
+					m = M(mm)
 				}
-				s := lc.S()
-				cur := s["currency"]
-				if cur == "" {
-					cur = "USD"
-				}
-				p, on := o["products"].(M), o["online"].(M)
-				locations = append(locations, M{"slug": slug, "name": s["business_name"], "currency": cur, "sales": o["sales"], "openOrders": o["openOrders"],
-					"products": M{"active": p["active"], "off": p["off"], "soldOut": p["soldOut"], "low": p["low"]},
-					"online":   M{"enabled": on["enabled"], "level": on["level"]}, "customers": o["customers"]})
-				return nil
-			}); err != nil {
-				return err
 			}
-		}
-		sum := func(k string) M {
-			var cents, checks int64
-			for _, l := range locations {
-				x := l["sales"].(M)[k].(M)
-				cents += i64(x["cents"])
-				checks += i64(x["checks"])
+			id := str(m["id"])
+			if seen[id] {
+				return fail(400, "Each section can be listed once")
 			}
-			return M{"cents": cents, "checks": checks}
+			seen[id] = true
+			hidden := m["hidden"] == true
+			if !hidden {
+				allHidden = false
+			}
+			saved = append(saved, M{"id": id, "hidden": hidden})
 		}
-		var open, soldOut int64
-		for _, l := range locations {
-			open += i64(l["openOrders"])
-			soldOut += int64(l["products"].(M)["soldOut"].(int))
+		if allHidden {
+			return fail(400, "Keep at least one section showing")
 		}
-		business := any("BuzzHub")
-		if len(locations) > 0 {
-			business = locations[0]["name"]
+		js, _ := json.Marshal(saved)
+		if _, err := c.Run(`INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at`,
+			c.U.ID, string(js), store.Now()); err != nil {
+			return err
 		}
-		return c.JSON(M{"business": business, "today": today, "locations": locations,
-			"totals": M{"today": sum("today"), "yesterday": sum("yesterday"), "week": sum("week"), "weekBefore": sum("weekBefore"), "month": sum("month"), "monthBefore": sum("monthBefore"),
-				"openOrders": open, "soldOut": soldOut}})
-	}, a.authLim())
+		out, err := c.commandLayout()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	})
+	rt.staff("DELETE /command/layout", "manager", func(c *C) error {
+		if _, err := c.Run(`DELETE FROM command_layouts WHERE user_id = ?`, c.U.ID); err != nil {
+			return err
+		}
+		out, err := c.commandLayout()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	})
+}
+
+var commandSections = []string{"needs", "kpi", "hours", "autopilot", "chart", "best", "products", "close", "rules", "live", "locations"}
+
+// commandShown is the standard layout; the other widgets start hidden.
+var commandShown = map[string]bool{"needs": true, "kpi": true, "hours": true, "autopilot": true}
+
+// commandLayout is layoutOf(): the saved order first (unknown or repeated ids dropped), then any section not saved yet.
+func (c *C) commandLayout() (M, error) {
+	r, err := c.One(`SELECT sections FROM command_layouts WHERE user_id = ?`, c.U.ID)
+	if err != nil {
+		return nil, err
+	}
+	var saved []struct {
+		ID     any `json:"id"`
+		Hidden any `json:"hidden"`
+	}
+	if r != nil {
+		if json.Unmarshal([]byte(str(r["sections"])), &saved) != nil {
+			saved = nil
+		}
+	}
+	known := map[string]bool{}
+	for _, id := range commandSections {
+		known[id] = true
+	}
+	seen := map[string]bool{}
+	out := []M{}
+	for _, x := range saved {
+		id, ok := x.ID.(string)
+		if !ok || !known[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, M{"id": id, "hidden": truthy(x.Hidden)})
+	}
+	for _, id := range commandSections {
+		if !seen[id] {
+			out = append(out, M{"id": id, "hidden": !commandShown[id]})
+		}
+	}
+	return M{"sections": out, "custom": r != nil}, nil
 }

@@ -37,7 +37,7 @@ const WRITE_OK = new Set([
    Center sign-in and Watchkeel's own link. Signed-in staff can read everything (that's how they export). */
 const SUSPENDED_READ_OK = new Set([
   '/api/setup/status', '/api/auth/me', '/api/public/business', '/api/public/logo', '/api/public/locations', '/api/public/vapid',
-  '/api/watchkeel/v1/status', '/api/link/overview',
+  '/api/watchkeel/v1/status',
 ]);
 /* Guest-facing pages (client/src/main.tsx routes before the staff app's "/*"). While suspended they show the plain
    page instead of the app. Everything else in the browser app is the staff command center and keeps working. */

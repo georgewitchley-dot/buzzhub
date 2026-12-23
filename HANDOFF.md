@@ -561,10 +561,7 @@ Like the owner Command Center in the other apps (`/command/`, own email and pass
   - `/command/overview` gained `close`: the latest day with a 'close' checklist run, with each close checklist's done/total and who finished it, the last cash drawer closed (counted − expected), and temperatures out of range in the last 24 hours. It reads the existing checklists, cash sessions and temp logs.
   - It also gained `priceRules`: each price rule with `live` from plus.js `activeRules()`. `POST /command/price-rules/:id/active {on}` (managers) switches one on or off.
   - The page lists "Your locations" from the existing `GET /locations` when there is more than one, and its Show button calls `/locations/switch`.
-- **Watchkeel link** (migration `0025_command_link.sql`):
-  - Owners make a read-only key on Security (`GET`, `POST`, `DELETE /command-link`). Only its sha256 and last 4 characters are stored, in the main location.
-  - `GET /api/link/overview` with `Authorization: Bearer bhk_...` returns sales, open orders, product counts, online ordering and customers for every location, plus totals. It is behind the auth limiter and answers 401 on a bad key.
-  - The Watchkeel Command Center's "Command centers" tab (watchkeel-site `buzzhub_card.go`) reads it for its BuzzHub card.
+- **Watchkeel link key removed (round 42):** the read-only `bhk_` key (`/command-link`, `GET /api/link/overview`) is gone from both servers and Security. BuzzHub is sold to each client; Watchkeel's BuzzHub card now oversees the product (clients, fees, invoices) from Watchkeel's own records. The `command_links` table (migration 0025) is left in place, unused. App health for Watchkeel is the separate Watchkeel link v1 (`/api/watchkeel/v1/status`).
 - **Staff and guest watch** (`watchreports.js` / `watchreports.go`, page `/watch-reports`, test `contract_watchreports.py`), read-only:
   - `GET /watch-reports/staff?days=` (7–90): sales, discounts, comps, voids and refunds per person, with %s. A flag means at least 2× the team % and at least 3 events.
   - `GET /watch-reports/returns?months=` (3–12): first-visit cohorts, back within 30/60/90 days, null until the window has passed.
@@ -661,3 +658,13 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 ## 8. Owner context
 - GitHub user: `georgewitchley-dot`. The owner hosts other apps (e.g. HazardHarbor) on Railway.
 - The owner prefers having everything done for them end to end, including deploys.
+
+### Round 42: price results, staff detail, rating trend, required services, keys and codes, catering scaling, Command Center hours and widgets
+- **Did the price change work?** `GET /price-desk/results?days=14` (7–30): units and sales of each dish N days before and after each price change in the last 90 days (per-day rates; "still collecting" until N days pass). Price planner tab.
+- **Staff watch detail:** `GET /watch-reports/staff/:id?days=`: every discount, comp, void and refund behind a person's totals (same sources, adds up). Modal on Watch reports.
+- **Google rating trend:** table `google_rating_days` (migration 0028), one row a day whenever the reviews desk fetches from Google; `GET /reviews-desk/trend`.
+- **Required services:** `equipment.required_kind` (hood, grease_trap, fire_suppression, other), certificate number and photo on service visits (`assets` key `eqcert:<event id>`), `GET/POST /required-services`, `POST /required-services/setup`; the daily equipment reminder covers them (migration 0030).
+- **Keys, fobs and alarm codes:** gear kinds include fob and alarm_code (never the code itself: runs of 4+ digits are refused). Turning a person off returns `stillHeld` and alerts owners; `GET /office/gear/collect`.
+- **Scale for catering:** `POST /recipes/scale` (no table): scaled ingredients, friendly units, combined shopping list, cost, steps. Page `/catering-scale`.
+- **Command Center (`/command/`):** `GET /command/hours` (today by hour against the same weekday over 4 weeks) on Today and Sales; `GET/PUT/DELETE /command/layout` keeps each person's Today widgets and order (table `command_layouts`, migration 0029); "Customize" on Today.
+- **Removed:** the old Watchkeel `bhk_` link key (see above). Watchkeel's BuzzHub card now counts BuzzHub clients, fees and invoices from Watchkeel's own records.

@@ -38,7 +38,9 @@ const blank = (v) => (v === undefined || v === '' ? null : v);
 
 export const PERMIT_KINDS = ['license', 'permit', 'insurance', 'inspection', 'lease', 'other'];
 export const CONTACT_KINDS = ['repair', 'supplier', 'utility', 'landlord', 'security', 'tech', 'other'];
-export const GEAR_KINDS = ['key', 'device', 'radio', 'uniform', 'tool', 'other'];
+export const GEAR_KINDS = ['key', 'fob', 'alarm_code', 'device', 'radio', 'uniform', 'tool', 'other'];
+// Alarm codes are tracked as "who has a code" only; the code itself is never stored.
+export const NO_ALARM_CODE = "Don't type the alarm code itself. Just say which panel and slot, like: Front door panel, user slot 4";
 
 /** The weekly opening hours setting: 7 entries (Sunday first), each {open, close} or null for closed. */
 export function hoursWeek(s = getSettings()) {
@@ -146,6 +148,7 @@ export function registerOffice({ app, staff, h }) {
   });
   staff.post('/office/gear', mgr, (req, res) => {
     const b = parse(z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(GEAR_KINDS).default('key'), tag: opt(30), notes: opt(200) }), req.body);
+    if (b.kind === 'alarm_code' && [b.name, b.tag, b.notes].some((x) => /\d{4,}/.test(x || ''))) throw err(NO_ALARM_CODE);
     const id = db.prepare('INSERT INTO gear (name, kind, tag, notes) VALUES (?,?,?,?)').run(b.name, b.kind, blank(b.tag), blank(b.notes)).lastInsertRowid;
     audit(req.user, 'gear.add', b.name, clientIp(req)); notifyStaff('office'); res.json({ id: Number(id) });
   });
@@ -174,6 +177,20 @@ export function registerOffice({ app, staff, h }) {
   /** What a person still has signed out (shown when they clock out or are disabled). */
   h.gearHeldBy = (userId) => db.prepare('SELECT g.id, g.name, g.kind, g.tag FROM gear_loans l JOIN gear g ON g.id = l.gear_id WHERE l.user_id = ? AND l.back_at IS NULL ORDER BY g.name').all(userId);
   staff.get('/office/gear/mine', (req, res) => res.json(h.gearHeldBy(req.user.id)));
+  /** Gear still signed out to people who are no longer on the team: go and collect it. */
+  staff.get('/office/gear/collect', mgr, (req, res) => {
+    res.json(db.prepare('SELECT g.id, g.name, g.kind, g.tag, l.user_id, u.name user_name, l.out_at FROM gear_loans l JOIN gear g ON g.id = l.gear_id JOIN users u ON u.id = l.user_id WHERE l.back_at IS NULL AND g.active = 1 AND u.active = 0 ORDER BY u.id, g.id').all()
+      .map((r) => ({ gearId: r.id, name: r.name, kind: r.kind, tag: r.tag, userId: r.user_id, userName: r.user_name, outAt: r.out_at, hours: hoursSince(r.out_at) })));
+  });
+  /** When someone is turned off: what they still hold, and a heads-up to owners and managers. */
+  h.leftWithGear = (user) => {
+    const held = db.prepare('SELECT g.id, g.name, g.kind, g.tag FROM gear_loans l JOIN gear g ON g.id = l.gear_id WHERE l.user_id = ? AND l.back_at IS NULL AND g.active = 1 ORDER BY g.id').all(user.id);
+    if (!held.length) return held;
+    const list = held.map((g) => (g.kind === 'alarm_code' ? `${g.name} (alarm code)` : g.name)).join(', ');
+    const code = held.some((g) => g.kind === 'alarm_code') ? ' Delete their alarm code at the panel.' : '';
+    h.alertOwners?.(`${getSettings().business_name}: ${user.name} still has keys or codes`, `${user.name} left and still has: ${list}.${code}`, 'gear');
+    return held;
+  };
 
   /* ===== 5. menu price history ===== */
   h.priceSweep = () => {

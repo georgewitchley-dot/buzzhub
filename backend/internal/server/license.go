@@ -54,7 +54,7 @@ var licWriteOK = map[string]bool{
 // While suspended, what someone who isn't signed in may still read (license.js SUSPENDED_READ_OK).
 var licSuspendedReadOK = map[string]bool{
 	"/api/setup/status": true, "/api/auth/me": true, "/api/public/business": true, "/api/public/logo": true,
-	"/api/public/locations": true, "/api/public/vapid": true, "/api/watchkeel/v1/status": true, "/api/link/overview": true,
+	"/api/public/locations": true, "/api/public/vapid": true, "/api/watchkeel/v1/status": true,
 }
 
 // Guest-facing pages (client/src/main.tsx routes before the staff app's "/*"); keep in step with license.js.

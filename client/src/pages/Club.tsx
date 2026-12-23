@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import Aurora from '../bits/Aurora';
 import { api, applyAccent, money } from '../lib';
 import { Icon, Modal, Puck, useToast } from '../ui';
@@ -190,6 +190,7 @@ export function Catering() {
   return (
     <>
       <PageHead title="Catering and invoices" sub={`${open.length} open, ${money(open.reduce((a, i) => a + i.dueCents, 0), cur)} still owed. Customers accept and pay online${d.payOnline ? '' : ' once a way to get paid is set up'}.`}>
+        <Link className="btn" to="/catering-scale">Scale recipes</Link>
         <button className="btn primary" onClick={() => setEdit(null)}>New quote</button>
       </PageHead>
       <section className="panel">

@@ -96,26 +96,20 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
         r.append([strip(x) for x in call(base, 'GET', '/api/staff/command/overview', jar=jar)[1]['priceRules'] if x['name'] == f'Cmd HH {tag}'])
     r.append(call(base, 'POST', '/api/staff/command/price-rules/99999999/active', {'on': True}, jar=jar)[0])
     r.append(call(base, 'POST', '/api/staff/command/price-rules/1/active', {'on': True}, jar=sj)[0])
-    r.append(strip(call(base, 'GET', '/api/staff/command-link', jar=jar)[1]))
-    r.append(call(base, 'POST', '/api/staff/command-link', jar=sj)[0])
-    st, kb = call(base, 'POST', '/api/staff/command-link', jar=jar)
-    key = kb.get('key', '')
-    r.append([st, key.startswith('bhk_'), len(key) >= 30])
-    lk = call(base, 'GET', '/api/staff/command-link', jar=jar)[1]
-    r.append([lk['set'], lk['hint'] == key[-4:], lk['lastUsedAt']])
-    import urllib.request, json as _j
-    def link(k):
-        q = urllib.request.Request(base + '/api/link/overview', headers={'Authorization': f'Bearer {k}'})
-        try:
-            with urllib.request.urlopen(q) as resp: return resp.status, _j.loads(resp.read())
-        except urllib.error.HTTPError as e: return e.code, _j.loads(e.read() or b'{}')
-    st, lo = link(key)
-    r.append([st, sorted(lo.keys()), len(lo['locations']), sorted(lo['locations'][0].keys()), sorted(lo['totals'].keys()), lo['totals']['today'] == lo['locations'][0]['sales']['today']])
-    r.append(call(base, 'GET', '/api/staff/command-link', jar=jar)[1]['lastUsedAt'] is not None)
-    r.append(link('bhk_' + 'x' * 32))
-    r.append(link('nope')[0])
-    r.append(call(base, 'DELETE', '/api/staff/command-link', jar=jar)[0])
-    r.append(link(key))
+    # sales by the hour
+    st, hc = call(base, 'GET', '/api/staff/command/hours', jar=jar)
+    r.append([st, sorted(hc.keys()), len(hc['hours']), sorted(hc['hours'][0].keys()), hc['weekday'], hc['weeks'], hc['soFar']['cents'] == sum(x['cents'] for x in hc['hours'] if x['h'] <= hc['hourNow']), sum(x['cents'] for x in hc['hours'])])
+    r.append(call(base, 'GET', '/api/staff/command/hours', jar=sj)[0])
+    # each person's Today widgets
+    r.append(call(base, 'DELETE', '/api/staff/command/layout', jar=jar)[1])
+    r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': [{'id': 'hours'}, {'id': 'needs', 'hidden': True}, {'id': 'close'}]}, jar=jar))
+    r.append(call(base, 'GET', '/api/staff/command/layout', jar=jar))
+    r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': [{'id': 'hours'}, {'id': 'hours'}]}, jar=jar))
+    r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': [{'id': 'hours', 'hidden': True}]}, jar=jar))
+    r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': [{'id': 'nope'}]}, jar=jar)[0])
+    r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': []}, jar=jar)[0])
+    r.append(call(base, 'GET', '/api/staff/command/layout', jar=sj)[0])
+    r.append(call(base, 'DELETE', '/api/staff/command/layout', jar=jar))
 
 for i, (a, b) in enumerate(zip(res['node'], res['go'])):
     check(f'step {i}: same answer', a == b, (a, b))

@@ -1124,3 +1124,14 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .cmd-loc:first-child { border-top: 0; }
 .cmd-loc small { display: block; font-size: 12.5px; }
 @media (max-width: 820px) { .cmd-grid.two { grid-template-columns: 1fr; } }
+
+/* Scale for catering: the prep sheet prints on its own, in plain black on white. */
+.prep-print { display: none; }
+@media print {
+  body.printing-prep > *:not(.prep-print) { display: none !important; }
+  body.printing-prep .prep-print { display: block; color: #111; background: #fff; }
+  .prep-print .panel, .prep-print .claim { background: #fff !important; border-color: #ccc !important; color: #111 !important; }
+  .prep-print .muted, .prep-print .dim { color: #555 !important; }
+  .prep-print .chip { border: 1px solid #999; background: #fff !important; color: #111 !important; }
+  .prep-print .scale-dish { break-inside: avoid; }
+}

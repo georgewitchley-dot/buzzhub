@@ -1,10 +1,9 @@
 // Command Center sign-in: owners and managers can sign in from anywhere at /command with their own email and
 // password, like the owner Command Center in the other apps. The PIN lock screen stays the way in at the store.
 // Two-step codes and device approval (guard.js) apply the same way as after a PIN.
-import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { db, getSettings, setSettings, audit, registerSchema, runIn, allSlugs } from './db.js';
+import { db, getSettings, setSettings, audit, registerSchema, localToday, currentTz } from './db.js';
 import { activeRules } from './plus.js';
 import { ROLE_RANK } from './security.js';
 
@@ -14,8 +13,8 @@ registerSchema((db) => {
   if (!cols.includes('pw_hash')) db.exec('ALTER TABLE users ADD COLUMN pw_hash TEXT');
   if (!cols.includes('pw_set_at')) db.exec('ALTER TABLE users ADD COLUMN pw_set_at TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_login_email ON users(login_email) WHERE login_email IS NOT NULL');
-  // A read-only key that lets the owner's Watchkeel Command Center show this BuzzHub's numbers (kept in the main location).
-  db.exec('CREATE TABLE IF NOT EXISTS command_links (id INTEGER PRIMARY KEY CHECK (id = 1), key_hash TEXT NOT NULL, hint TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL, last_used_at TEXT)');
+  // Each person's own Command Center layout: which sections show, in what order.
+  db.exec('CREATE TABLE IF NOT EXISTS command_layouts (user_id INTEGER PRIMARY KEY, sections TEXT NOT NULL, updated_at TEXT NOT NULL)');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -154,41 +153,53 @@ export function registerCommand({ app, staff, h }) {
     audit(req.user, 'pricing.rule', `${r.name} ${on ? 'on' : 'off'}`, clientIp(req)); notifyStaff('menu'); res.json({ ok: true });
   });
 
-  /* ===== Watchkeel link: a read-only key for the owner's Watchkeel Command Center ===== */
-  const hashKey = (k) => crypto.createHash('sha256').update(k).digest('hex');
-  const linkRow = () => runIn('main', () => db.prepare('SELECT * FROM command_links WHERE id = 1').get());
-  staff.get('/command-link', owner, (req, res) => {
-    const r = linkRow();
-    res.json(r ? { set: true, hint: r.hint, createdAt: r.created_at, lastUsedAt: r.last_used_at || null } : { set: false, hint: null, createdAt: null, lastUsedAt: null });
+  /* ===== Sales by the hour: today against a normal day (the same weekday over the last four weeks) ===== */
+  const PAID = "paid_at IS NOT NULL AND status <> 'void'";
+  const hourOf = (ts) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`)));
+  const weekdayOf = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  staff.get('/command/hours', mgr, (req, res) => {
+    const today = localToday(); const hourNow = hourOf(new Date().toISOString().replace('T', ' ').slice(0, 19));
+    const hours = Array.from({ length: 24 }, (_, hr) => ({ h: hr, cents: 0, checks: 0, usual: 0 }));
+    for (const r of db.prepare(`SELECT paid_at, total_cents FROM orders WHERE ${PAID} AND localdate(paid_at) = ?`).all(today)) { const x = hours[hourOf(r.paid_at)]; x.cents += r.total_cents; x.checks += 1; }
+    const sum = Array(24).fill(0); let weeks = 0;
+    for (let k = 1; k <= 4; k += 1) {
+      const rows = db.prepare(`SELECT paid_at, total_cents FROM orders WHERE ${PAID} AND localdate(paid_at) = ?`).all(shift(today, -7 * k));
+      if (!rows.length) continue;
+      weeks += 1;
+      for (const r of rows) sum[hourOf(r.paid_at)] += r.total_cents;
+    }
+    for (const x of hours) x.usual = weeks ? Math.floor(sum[x.h] / weeks + 0.5) : 0;
+    const upTo = hours.filter((x) => x.h <= hourNow);
+    let peak = null;
+    for (const x of hours) if (x.usual > 0 && (!peak || x.usual > peak.usual)) peak = x;
+    res.json({ today, weekday: weekdayOf(today), hourNow, weeks, hours,
+      soFar: { cents: upTo.reduce((a, x) => a + x.cents, 0), usual: upTo.reduce((a, x) => a + x.usual, 0) },
+      usualDay: hours.reduce((a, x) => a + x.usual, 0), peakHour: peak ? peak.h : null });
   });
-  staff.post('/command-link', owner, (req, res) => {
-    const key = `bhk_${crypto.randomBytes(24).toString('base64url')}`;
-    runIn('main', () => db.prepare('INSERT INTO command_links (id, key_hash, hint, created_by, created_at, last_used_at) VALUES (1, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO UPDATE SET key_hash = excluded.key_hash, hint = excluded.hint, created_by = excluded.created_by, created_at = excluded.created_at, last_used_at = NULL')
-      .run(hashKey(key), key.slice(-4), req.user.id, nowSql()));
-    audit(req.user, 'security.command_link', 'new key', clientIp(req));
-    h.alertOwners?.('A new Watchkeel link key was made', `${req.user.name} made a new key. The old one, if any, stops working.`);
-    notifyStaff('security'); res.json({ key });
+
+  /* ===== Each person's Today page in the Command Center: which widgets show, and in what order ===== */
+  const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
+  const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot']); // the standard layout; the rest start hidden
+  const layoutOf = (userId) => {
+    const r = db.prepare('SELECT sections FROM command_layouts WHERE user_id = ?').get(userId);
+    let saved = [];
+    try { saved = r ? JSON.parse(r.sections) : []; } catch { saved = []; }
+    const seen = new Set(); const out = [];
+    for (const x of saved) if (SECTIONS.includes(x?.id) && !seen.has(x.id)) { seen.add(x.id); out.push({ id: x.id, hidden: Boolean(x.hidden) }); }
+    for (const id of SECTIONS) if (!seen.has(id)) out.push({ id, hidden: !SHOWN.has(id) });
+    return { sections: out, custom: Boolean(r) };
+  };
+  staff.get('/command/layout', mgr, (req, res) => res.json(layoutOf(req.user.id)));
+  staff.put('/command/layout', mgr, (req, res) => {
+    const b = parse(z.object({ sections: z.array(z.object({ id: z.enum(SECTIONS), hidden: z.boolean().default(false) })).min(1).max(SECTIONS.length) }), req.body);
+    if (new Set(b.sections.map((x) => x.id)).size !== b.sections.length) throw err('Each section can be listed once');
+    if (b.sections.every((x) => x.hidden)) throw err('Keep at least one section showing');
+    db.prepare('INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at')
+      .run(req.user.id, JSON.stringify(b.sections.map((x) => ({ id: x.id, hidden: x.hidden }))), nowSql());
+    res.json(layoutOf(req.user.id));
   });
-  staff.delete('/command-link', owner, (req, res) => {
-    runIn('main', () => db.prepare('DELETE FROM command_links WHERE id = 1').run());
-    audit(req.user, 'security.command_link', 'removed', clientIp(req)); notifyStaff('security'); res.json({ ok: true });
-  });
-  // GET /api/link/overview with "Authorization: Bearer bhk_..." — the numbers for each location, read-only.
-  app.get('/api/link/overview', authLimiter, (req, res) => {
-    const m = /^Bearer\s+(bhk_[A-Za-z0-9_-]{20,80})$/.exec(req.get('authorization') || '');
-    const r = linkRow();
-    const ok = Boolean(m && r) && crypto.timingSafeEqual(Buffer.from(hashKey(m[1]), 'hex'), Buffer.from(r.key_hash, 'hex'));
-    if (!ok) return res.status(401).json({ error: 'That key is not right, or it was removed in BuzzHub' });
-    runIn('main', () => db.prepare('UPDATE command_links SET last_used_at = ? WHERE id = 1').run(nowSql()));
-    const locations = allSlugs().map((slug) => runIn(slug, () => {
-      const o = overviewData(); const s = getSettings();
-      return { slug, name: s.business_name, currency: s.currency || 'USD', sales: o.sales, openOrders: o.openOrders,
-        products: { active: o.products.active, off: o.products.off, soldOut: o.products.soldOut, low: o.products.low },
-        online: { enabled: o.online.enabled, level: o.online.level }, customers: o.customers };
-    }));
-    const sum = (k) => locations.reduce((a, l) => ({ cents: a.cents + l.sales[k].cents, checks: a.checks + l.sales[k].checks }), { cents: 0, checks: 0 });
-    res.json({ business: locations[0]?.name || 'BuzzHub', today: runIn('main', () => db.prepare('SELECT localtoday() d').get().d), locations,
-      totals: { today: sum('today'), yesterday: sum('yesterday'), week: sum('week'), weekBefore: sum('weekBefore'), month: sum('month'), monthBefore: sum('monthBefore'),
-        openOrders: locations.reduce((a, l) => a + l.openOrders, 0), soldOut: locations.reduce((a, l) => a + l.products.soldOut, 0) } });
+  staff.delete('/command/layout', mgr, (req, res) => {
+    db.prepare('DELETE FROM command_layouts WHERE user_id = ?').run(req.user.id);
+    res.json(layoutOf(req.user.id));
   });
 }

@@ -18,7 +18,8 @@ registerSchema((db) => {
   }
   db.exec(`
   CREATE TABLE IF NOT EXISTS pricedesk_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS google_review_replies (review_key TEXT PRIMARY KEY, reply TEXT NOT NULL DEFAULT '', user_id INTEGER, at TEXT NOT NULL);`);
+  CREATE TABLE IF NOT EXISTS google_review_replies (review_key TEXT PRIMARY KEY, reply TEXT NOT NULL DEFAULT '', user_id INTEGER, at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS google_rating_days (day TEXT PRIMARY KEY, rating REAL NOT NULL, count INTEGER NOT NULL DEFAULT 0);`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -83,6 +84,38 @@ export function pricePlan(b) {
     foodCostPct: before > 0 ? r1((costSum * 100) / before) : null, newFoodCostPct: after > 0 ? r1((costSum * 100) / after) : null } };
 }
 
+/* ================= did the price change work? ================= */
+// For each price change in the last 90 days (not undone): units sold and sales of that dish in the N days before the
+// change against the N days after it (sales counted the same way as the planner: paid orders that are not void).
+// While fewer than N whole days have passed, the after side covers only the days so far and the changes are per-day
+// rates, so a partial week can still be compared fairly; complete says when the after side is full.
+export const RESULT_LOOKBACK_DAYS = 90;
+const DAY_MS = 86400000;
+const sqlAt = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+const qDays = (v, def, lo, hi) => { const n = Number(v); if (!Number.isFinite(n) || n === 0) return def; return Math.min(hi, Math.max(lo, Math.floor(n))); };
+/** The change between two per-day rates, in % to one decimal, or null when there was nothing before to compare to. */
+export const rateChangePct = (before, beforeDays, after, afterDays) => (before > 0 && afterDays > 0 ? Math.round((after * beforeDays * 1000) / (afterDays * before) - 1000) / 10 : null);
+
+export function priceResults(days, nowMs = Date.now()) {
+  const rows = db.prepare('SELECT id, item_id, name, old_cents, new_cents, at, batch FROM price_changes WHERE at >= ? AND undone_at IS NULL AND old_cents <> new_cents ORDER BY at DESC, id DESC LIMIT 200')
+    .all(sqlAt(nowMs - RESULT_LOOKBACK_DAYS * DAY_MS));
+  const sold = db.prepare("SELECT COALESCE(SUM(oi.qty),0) units, COALESCE(SUM(oi.qty * oi.price_cents),0) sales FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.item_id = ? AND o.status <> 'void' AND o.paid_at >= ? AND o.paid_at < ?");
+  const out = [];
+  for (const r of rows) {
+    const t = Date.parse(`${String(r.at).replace(' ', 'T').slice(0, 19)}Z`);
+    if (!Number.isFinite(t)) continue;
+    const daysAfter = Math.max(0, Math.min(days, Math.floor((nowMs - t) / DAY_MS)));
+    const b = sold.get(r.item_id, sqlAt(t - days * DAY_MS), sqlAt(t));
+    const a = daysAfter > 0 ? sold.get(r.item_id, sqlAt(t), sqlAt(t + daysAfter * DAY_MS)) : { units: 0, sales: 0 };
+    out.push({ id: r.id, itemId: r.item_id, name: r.name, at: r.at, batch: r.batch || null, oldCents: r.old_cents, newCents: r.new_cents,
+      pricePct: r.old_cents > 0 ? Math.round(((r.new_cents - r.old_cents) * 1000) / r.old_cents) / 10 : null,
+      daysAfter, complete: daysAfter >= days,
+      before: { units: Number(b.units), salesCents: Number(b.sales) }, after: { units: Number(a.units), salesCents: Number(a.sales) },
+      unitsPct: rateChangePct(Number(b.units), days, Number(a.units), daysAfter), salesPct: rateChangePct(Number(b.sales), days, Number(a.sales), daysAfter) });
+  }
+  return out;
+}
+
 const describe = (b) => `${b.mode === 'pct' ? `${b.amount > 0 ? '+' : ''}${b.amount}%` : `${b.amount > 0 ? '+' : '-'}$${(Math.abs(b.amount) / 100).toFixed(2)}`} on ${b.scope === 'all' ? 'the whole menu' : b.scope === 'category' ? b.category : `${b.itemIds.length} picked dishes`}${b.round === 'none' ? '' : `, rounded to ${b.round}`}`;
 
 /* ================= Google reviews ================= */
@@ -109,6 +142,27 @@ export function draftReply(s, b) {
   if (b.rating === 4) return { tone: 'thanks', reply: `${hi} thank you for the kind words and the 4 stars! We're glad you had a good time at ${biz}. If there's anything that would have made it a 5, we'd love to hear it. Hope to see you again soon.${sign}` };
   if (b.rating === 3) return { tone: 'mixed', reply: `${hi} thank you for taking the time to share this. We're glad parts of your visit went well, and sorry it wasn't better all round. We've passed your comments on to the team so we can do better. We hope you'll give us another try soon.${sign}` };
   return { tone: 'sorry', reply: `${hi} we're really sorry your visit to ${biz} didn't go the way it should have. Thank you for telling us, and we've shared it with the team. We'd like to make it right, so ${call} and ask for a manager. We hope you'll give us another chance.${sign}` };
+}
+
+/* ----- Google rating trend ----- */
+export const TREND_DAYS = 90;
+const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+/** Saves today's rating and review count (one row a day, the latest fetch wins). */
+function saveRatingDay(d) {
+  const rating = Number(d?.rating);
+  if (d?.rating === undefined || d?.rating === null || !Number.isFinite(rating)) return;
+  const count = Math.max(0, Math.round(Number(d.userRatingCount) || 0));
+  db.prepare('INSERT INTO google_rating_days (day, rating, count) VALUES (localtoday(), ?, ?) ON CONFLICT(day) DO UPDATE SET rating = excluded.rating, count = excluded.count').run(rating, count);
+}
+/** The latest snapshot and the change against the one about 30 days earlier (or the oldest there is). */
+export function ratingChange(days) {
+  if (!days.length) return { latest: null, change30: null };
+  const last = days[days.length - 1];
+  if (days.length < 2) return { latest: last, change30: null };
+  const cut = addDays(last.day, -30);
+  let base = days[0];
+  for (const d of days) if (d.day <= cut) base = d;
+  return { latest: last, change30: { since: base.day, rating: Math.round((last.rating - base.rating) * 100) / 100, count: last.count - base.count } };
 }
 
 export function registerPriceDesk({ staff, h }) {
@@ -170,6 +224,12 @@ export function registerPriceDesk({ staff, h }) {
     res.json({ restored, skipped });
   });
 
+  staff.get('/price-desk/results', mgr, (req, res) => {
+    if (h.priceSweep) h.priceSweep();
+    const days = qDays(req.query.days, 14, 7, 30);
+    res.json({ days, lookbackDays: RESULT_LOOKBACK_DAYS, changes: priceResults(days) });
+  });
+
   /* ----- Google reviews desk ----- */
   const setup = () => ({ placeIdSet: Boolean(getSettings().google_place_id), keySet: Boolean(secret('google_places_key')) });
   staff.get('/reviews-desk/setup', mgr, (req, res) => res.json(setup()));
@@ -190,6 +250,7 @@ export function registerPriceDesk({ staff, h }) {
         const denied = [400, 401, 403, 404].includes(e.status);
         return res.json({ configured: true, error: denied ? 'Google turned down the place ID or key. Check both in Settings.' : 'Could not reach Google right now. Try again in a few minutes.' });
       }
+      saveRatingDay(hit.data);
     }
     const d = hit.data || {};
     const replies = Object.fromEntries(db.prepare('SELECT * FROM google_review_replies').all().map((r) => [r.review_key, r]));
@@ -201,6 +262,12 @@ export function registerPriceDesk({ staff, h }) {
     });
     res.json({ configured: true, rating: d.rating ?? null, count: d.userRatingCount ?? 0, reviews, fetchedAt: new Date(hit.at).toISOString() });
   }));
+  // The rating and review count over time: one snapshot a day, saved whenever the reviews are fetched from Google.
+  staff.get('/reviews-desk/trend', mgr, (req, res) => {
+    const today = db.prepare('SELECT localtoday() d').get().d;
+    const days = db.prepare('SELECT day, rating, count FROM google_rating_days WHERE day >= ? AND day <= ? ORDER BY day').all(addDays(today, -(TREND_DAYS - 1)), today);
+    res.json({ days, today, ...ratingChange(days) });
+  });
   staff.post('/reviews-desk/draft', mgr, (req, res) => {
     const b = parse(z.object({ author: z.string().trim().max(80).default(''), rating: z.number().int().min(1, 'Pick 1 to 5 stars').max(5, 'Pick 1 to 5 stars'), text: z.string().max(4000).default('') }), req.body);
     res.json(draftReply(getSettings(), b));
