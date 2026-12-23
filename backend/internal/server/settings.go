@@ -431,6 +431,8 @@ var settingsFields = []field{
 	{"staff_watch_monthly", valid.Enum("0", "1")},
 	{"pace_alert_pct", valid.Coerce().Int().Min(1).Max(100)},
 	{"pace_alert_hour", valid.Coerce().Int().Min(0).Max(23)},
+	{"sendhome_per_person_cents", valid.Coerce().Int().Min(0).Max(10_000_000)},
+	{"sendhome_hours", valid.Coerce().Int().Min(1).Max(6)},
 	{"bigticket_order_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
 	{"bigticket_refund_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},
 	{"bigticket_drawer_cents", valid.Coerce().Int().Min(0).Max(100_000_000)},

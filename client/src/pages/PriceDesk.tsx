@@ -165,7 +165,7 @@ function PriceResults() {
       <div className="panel-b dim" style={{ fontSize: 13 }}>
         Every price change in the last {d.lookbackDays} days, newest first: how much of that dish you sold, and for how much, in the {d.days} days before the
         change and the {d.days} days after it. Until {d.days} days have passed it compares the days so far, day for day. Busy weeks, holidays and weather
-        move sales too, so read these as a hint, not proof.
+        move sales too, so read these as a hint, not proof. When a change has had its full 14 days, the owner gets a push with the result.
       </div>
       {!d.changes.length ? <div className="panel-b muted">No price changes in the last {d.lookbackDays} days yet.</div> : (
         <div style={{ overflowX: 'auto' }}>
@@ -227,6 +227,58 @@ function RatingTrend() {
   );
 }
 
+/* ================= how fast low reviews get a reply ================= */
+const monthName = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString([], { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const hoursText = (h: number | null) => (h === null || h === undefined ? '-' : h < 48 ? `${h} h` : `${Math.round(h / 24 * 10) / 10} days`);
+function ReplySpeed() {
+  const [months, setMonths] = useState(6);
+  const [d] = useLive(['reviews'], () => api(`/staff/reviews-desk/reply-speed?months=${months}`), [months]);
+  const [open, setOpen] = useState<string | null>(null);
+  if (!d) return null;
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}><h3>How fast low reviews get a reply</h3><span className="grow" />
+        <select className="input" style={{ width: 'auto' }} value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+          {[3, 6, 12].map((n) => <option key={n} value={n}>Last {n} months</option>)}
+        </select>
+      </div>
+      <div className="panel-b dim" style={{ fontSize: 12.5 }}>
+        Reviews of {d.stars} stars or fewer, by the month they were posted. The time runs from when the review was posted to when someone pressed "I replied" or
+        "Mark replied" here. Replies marked before the review's posted time can't be timed, so they count as answered but are left out of the hours.
+      </div>
+      {!d.total.low ? <div className="panel-b muted">No low reviews saved in these months. Reviews are saved each time this page loads them from Google.</div> : (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="list" style={{ minWidth: 520 }}>
+            <thead><tr><th>Month</th><th className="num">Low reviews</th><th className="num">Answered</th><th className="num">Typical wait</th><th className="num">Average wait</th><th /></tr></thead>
+            <tbody>{d.list.filter((m: any) => m.low).map((m: any) => (
+              <Fragment key={m.month}>
+                <tr>
+                  <td><b>{monthName(m.month)}</b></td>
+                  <td className="num">{m.low}</td>
+                  <td className="num">{m.replied}{m.waiting ? <div className="dim" style={{ fontSize: 12 }}>{m.waiting} still waiting</div> : null}</td>
+                  <td className="num">{hoursText(m.medianHours)}</td>
+                  <td className="num">{hoursText(m.avgHours)}</td>
+                  <td className="num">{m.slowest.length ? <button className="btn ghost sm" onClick={() => setOpen(open === m.month ? null : m.month)}>{open === m.month ? 'Hide' : 'Slowest'}</button> : null}</td>
+                </tr>
+                {open === m.month && (
+                  <tr><td colSpan={6}><div className="stack" style={{ gap: 4, fontSize: 13 }}>{m.slowest.map((x: any, i: number) => (
+                    <div key={i} className="row" style={{ gap: 10 }}><span style={{ color: '#e0a400' }}>{stars(x.stars)}</span><b>{x.name}</b><span className="grow" />
+                      {x.replied ? <span>answered after {hoursText(x.hours)}</span> : <span className="chip amber">waiting {hoursText(x.hours)}</span>}</div>
+                  ))}</div></td></tr>
+                )}
+              </Fragment>
+            ))}
+            <tr><td><b>All {d.months} months</b></td><td className="num"><b>{d.total.low}</b></td><td className="num"><b>{d.total.replied}</b></td>
+              <td className="num"><b>{hoursText(d.total.medianHours)}</b></td><td className="num"><b>{hoursText(d.total.avgHours)}</b></td><td /></tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="panel-b dim" style={{ fontSize: 12 }}>"Typical wait" is the middle one: half the replies came faster, half slower.</div>
+    </section>
+  );
+}
+
 /* ================= Google reviews desk ================= */
 function ReviewsDesk() {
   const toast = useToast();
@@ -278,6 +330,7 @@ function ReviewsDesk() {
         </section>
       )}
       <RatingTrend />
+      <ReplySpeed />
       <section className="panel"><div className="panel-h"><h3>Latest reviews</h3><span className="grow" /><button className="btn ghost sm" onClick={() => setRefresh(refresh + 1)}>Refresh</button></div>
         {!d.reviews.length ? <div className="panel-b muted">Google did not send any reviews yet.</div> : (
           <table className="list"><tbody>{d.reviews.map((rv: any) => (

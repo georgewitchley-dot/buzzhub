@@ -378,6 +378,24 @@
   "scope": "account"
  },
  {
+  "run": "send home",
+  "key": "send-home",
+  "name": "Send someone home",
+  "desc": "Tells managers when sales per person on the clock stay under your target for a few hours.",
+  "every": "10m",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "price results",
+  "key": "price-results",
+  "name": "Price change results",
+  "desc": "Tells the owner how a price change did once its two weeks are up.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "price sweep",
   "key": "price-changes",
   "name": "Price change log",
