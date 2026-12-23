@@ -567,8 +567,137 @@ func (a *App) registerCommandMore(rt *router) {
 			}
 		}
 		day, _ := time.Parse("2006-01-02", today)
+		// The owner's sales goal for this weekday, spread over the hours the way a normal day sells.
+		goalDay, err := c.commandGoal(int(day.Weekday()))
+		if err != nil {
+			return err
+		}
+		soFarGoal := int64(0)
+		for h := 0; h < 24; h++ {
+			g := int64(0)
+			if goalDay > 0 && usualDay > 0 {
+				g = int64(math.Floor(float64(goalDay)*float64(i64(hours[h]["usual"]))/float64(usualDay) + 0.5))
+			}
+			hours[h]["goal"] = g
+			if h <= hourNow {
+				soFarGoal += g
+			}
+		}
 		return c.JSON(M{"today": today, "weekday": day.Weekday().String(), "hourNow": hourNow, "weeks": weeks, "hours": hours,
-			"soFar": M{"cents": soFar, "usual": soFarUsual}, "usualDay": usualDay, "peakHour": peak})
+			"soFar": M{"cents": soFar, "usual": soFarUsual, "goal": soFarGoal}, "usualDay": usualDay, "peakHour": peak, "goalDay": goalDay})
+	})
+
+	// Sales goal per weekday (owner); Sunday is 0.
+	rt.staff("GET /command/goals", "manager", func(c *C) error {
+		out, err := c.commandGoals()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	})
+	rt.staff("PUT /command/goals", "owner", func(c *C) error {
+		b, err := c.Body(valid.Ordered("goals", valid.Array(valid.Ordered("wd", valid.Int().Min(0).Max(6), "cents", valid.Int().Min(0).Max(100_000_000))).Min(1).Max(7)))
+		if err != nil {
+			return err
+		}
+		list, _ := b["goals"].([]any)
+		seen := map[int64]bool{}
+		type goal struct{ wd, cents int64 }
+		goals := []goal{}
+		for _, x := range list {
+			m, _ := x.(M)
+			if m == nil {
+				if mm, ok := x.(map[string]any); ok {
+					m = M(mm)
+				}
+			}
+			wd := i64(m["wd"])
+			if seen[wd] {
+				return fail(400, "Each day can be listed once")
+			}
+			seen[wd] = true
+			goals = append(goals, goal{wd, i64(m["cents"])})
+		}
+		for _, g := range goals {
+			if g.cents > 0 {
+				if _, err := c.Run(`INSERT INTO command_goals (wd, cents) VALUES (?, ?) ON CONFLICT (wd) DO UPDATE SET cents = excluded.cents`, g.wd, g.cents); err != nil {
+					return err
+				}
+			} else if _, err := c.Run(`DELETE FROM command_goals WHERE wd = ?`, g.wd); err != nil {
+				return err
+			}
+		}
+		if err := c.Audit("command.goals", "Changed the daily sales goals"); err != nil {
+			return err
+		}
+		out, err := c.commandGoals()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	})
+
+	// When the store sells: average sales and people on the clock by weekday and hour.
+	rt.staff("GET /command/heatmap", "manager", func(c *C) error {
+		weeks := 8
+		if raw := c.Q("weeks"); commandHourRE.MatchString(raw) {
+			if n, _ := strconv.Atoi(raw); n >= 1 {
+				weeks = min(26, n)
+			}
+		}
+		loc := loadTZ(opsTZ(c))
+		today := time.Now().In(loc).Format("2006-01-02")
+		to, from := addDays(today, -1), addDays(today, -7*weeks)
+		var sums, staffSum [7][24]int64
+		var days [7]int64
+		wdOf := func(d string) int { t, _ := time.Parse("2006-01-02", d); return int(t.Weekday()) }
+		for d := from; d <= to; d = addDays(d, 1) {
+			wd := wdOf(d)
+			days[wd]++
+			clock, err := c.commandStaffByHour(d, loc)
+			if err != nil {
+				return err
+			}
+			for h := 0; h < 24; h++ {
+				staffSum[wd][h] += int64(len(clock[h]))
+			}
+		}
+		rows, err := c.All(`SELECT paid_at, total_cents FROM orders WHERE `+watchPaid+` AND localdate(paid_at) BETWEEN ? AND ?`, from, to)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			t := parseTS(strings.Replace(str(r["paid_at"]), "T", " ", 1)).In(loc)
+			sums[int(t.Weekday())][t.Hour()] += i64(r["total_cents"])
+		}
+		cells := []M{}
+		max := int64(0)
+		for wd := 0; wd < 7; wd++ {
+			for h := 0; h < 24; h++ {
+				n := days[wd]
+				var cents int64
+				staffAvg := 0.0
+				if n > 0 {
+					cents = int64(math.Floor(float64(sums[wd][h])/float64(n) + 0.5))
+					staffAvg = math.Round(float64(staffSum[wd][h]*10)/float64(n)) / 10
+				}
+				if cents > max {
+					max = cents
+				}
+				if cents > 0 || staffAvg > 0 {
+					var per any
+					if staffAvg > 0 {
+						per = int64(math.Floor(float64(cents)/staffAvg + 0.5))
+					}
+					cells = append(cells, M{"wd": wd, "h": h, "cents": cents, "staff": staffAvg, "perPerson": per})
+				}
+			}
+		}
+		dayList := []M{}
+		for wd, name := range commandWeekdays {
+			dayList = append(dayList, M{"wd": wd, "name": name, "count": days[wd]})
+		}
+		return c.JSON(M{"weeks": weeks, "from": from, "to": to, "days": dayList, "cells": cells, "max": max})
 	})
 
 	// One hour of today: the checks paid in it and who was on the clock.
@@ -855,4 +984,26 @@ func (c *C) commandLayout() (M, error) {
 		}
 	}
 	return M{"sections": out, "custom": r != nil, "teamStandard": t != nil}, nil
+}
+
+var commandWeekdays = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+
+func (c *C) commandGoal(wd int) (int64, error) {
+	r, err := c.One(`SELECT cents FROM command_goals WHERE wd = ?`, wd)
+	if err != nil || r == nil {
+		return 0, err
+	}
+	return i64(r["cents"]), nil
+}
+
+func (c *C) commandGoals() (M, error) {
+	out := []M{}
+	for wd, name := range commandWeekdays {
+		g, err := c.commandGoal(wd)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, M{"wd": wd, "name": name, "cents": g})
+	}
+	return M{"goals": out}, nil
 }

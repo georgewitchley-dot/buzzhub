@@ -107,6 +107,22 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
         r.append([strip(x) for x in call(base, 'GET', '/api/staff/command/overview', jar=jar)[1]['priceRules'] if x['name'] == f'Cmd HH {tag}'])
     r.append(call(base, 'POST', '/api/staff/command/price-rules/99999999/active', {'on': True}, jar=jar)[0])
     r.append(call(base, 'POST', '/api/staff/command/price-rules/1/active', {'on': True}, jar=sj)[0])
+    # Round 45: daily sales goals and When you sell
+    r.append(C('GET', '/command/goals', j=sj)[0])
+    r.append(C('GET', '/command/goals'))
+    r.append(C('PUT', '/command/goals', {'goals': [{'wd': 1, 'cents': 50000}]}, j=mj)[0])
+    r.append(C('PUT', '/command/goals', {'goals': [{'wd': 1, 'cents': 1}, {'wd': 1, 'cents': 2}]}))
+    r.append(C('PUT', '/command/goals', {'goals': [{'wd': 7, 'cents': 1}]})[0])
+    r.append(C('PUT', '/command/goals', {'goals': [{'wd': 1, 'cents': -5}]})[0])
+    r.append(C('PUT', '/command/goals', {'goals': []})[0])
+    r.append(C('PUT', '/command/goals', {'goals': [{'wd': w, 'cents': 40000 + w * 1000} for w in range(7)]}))
+    st, hg = call(base, 'GET', '/api/staff/command/hours', jar=jar)
+    r.append([st, hg['goalDay'] >= 40000, sum(x['goal'] for x in hg['hours']) in (0, hg['goalDay'], hg['goalDay'] - 1, hg['goalDay'] + 1, hg['goalDay'] - 2, hg['goalDay'] + 2), hg['soFar']['goal'] == sum(x['goal'] for x in hg['hours'] if x['h'] <= hg['hourNow'])])
+    r.append(C('PUT', '/command/goals', {'goals': [{'wd': 3, 'cents': 0}]}))
+    r.append(C('GET', '/command/heatmap', j=sj)[0])
+    for q in ('', '?weeks=4', '?weeks=99', '?weeks=0', '?weeks=x'):
+        st, hm = call(base, 'GET', f'/api/staff/command/heatmap{q}', jar=jar)
+        r.append([st, hm['weeks'], hm['from'], hm['to'], [d['count'] for d in hm['days']], sorted(hm['cells'], key=lambda c: (c['wd'], c['h'])), hm['max']])
     # sales by the hour
     st, hc = call(base, 'GET', '/api/staff/command/hours', jar=jar)
     r.append([st, sorted(hc.keys()), len(hc['hours']), sorted(hc['hours'][0].keys()), hc['weekday'], hc['weeks'], hc['soFar']['cents'] == sum(x['cents'] for x in hc['hours'] if x['h'] <= hc['hourNow']), sum(x['cents'] for x in hc['hours'])])
@@ -145,5 +161,9 @@ check('the same hour last week', one[1]['lastWeek']['checks'] >= 1 and 'Mia Comm
 check("this hour's check and Mia listed", one[0] == 200 and one[1]['checks'] >= 1 and 'Mia Command' in one[1]['staff'], one)
 for i, (a, b) in enumerate(zip(res['node'], res['go'])):
     check(f'step {i}: same answer', a == b, (a, b))
+gl = [x for x in res['node'] if isinstance(x, list) and len(x) == 4 and x[1] is True and x[0] == 200]
+check('goal spread over the hours', any(x[3] for x in gl), gl)
+hmx = [x for x in res['node'] if isinstance(x, list) and len(x) == 7 and x[0] == 200]
+check('heatmap has sales and weeks', len(hmx) == 5 and hmx[0][1] == 8 and hmx[1][1] == 4 and hmx[2][1] == 26 and hmx[3][1] == 8 and hmx[0][6] > 0, hmx[:2])
 check('same number of steps', len(res['node']) == len(res['go']))
 done()
