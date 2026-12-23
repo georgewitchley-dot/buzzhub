@@ -80,6 +80,71 @@ const JUMPS: [string, string, string, string?][] = [
 ];
 
 const SOURCE: Record<string, string> = { staff: 'In store', table: 'Table QR', guest: 'Waitlist pre-order', online: 'Online', delivery: 'Delivery' };
+const SECTION_NAMES: Record<string, string> = {
+  switches: 'Online ordering switches', sales: 'Sales tiles', hours: 'Sales by the hour', charts: 'Last 14 days and best sellers', products: 'Products',
+  locations: 'Your locations', close: 'Last close', rules: 'Price rules', live: 'Right now (orders, staff, labor)', needs: 'Needs you', jumps: 'Go to',
+};
+const hourLabel = (h: number) => (h === 0 ? '12a' : h < 12 ? `${h}a` : h === 12 ? '12p' : `${h - 12}p`);
+const hourLong = (h: number) => (h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? '12 pm' : `${h - 12} pm`);
+
+/** Today's sales hour by hour, with a marker for a normal day (same weekday, last four weeks). */
+function HourCurve({ hc, m }: { hc: any; m: (c: number) => string }) {
+  const used = hc.hours.filter((x: any) => x.cents > 0 || x.usual > 0).map((x: any) => x.h);
+  const from = used.length ? Math.min(...used, hc.hourNow) : Math.max(0, hc.hourNow - 6);
+  const to = used.length ? Math.max(...used, hc.hourNow) : Math.min(23, hc.hourNow + 6);
+  const rows = hc.hours.filter((x: any) => x.h >= from && x.h <= to);
+  const top = Math.max(1, ...rows.map((x: any) => Math.max(x.cents, x.usual)));
+  const p = hc.soFar.usual ? Math.round(((hc.soFar.cents - hc.soFar.usual) * 100) / hc.soFar.usual) : null;
+  return (
+    <section className="panel">
+      <div className="panel-h"><h3>Sales by the hour</h3><span className="dim" style={{ fontSize: 12.5 }}>{hc.weeks ? `Marker = a normal ${hc.weekday} (last ${hc.weeks} week${hc.weeks > 1 ? 's' : ''})` : 'A normal day shows once there are past weeks to compare'}</span></div>
+      <div className="cmd-bars cmd-hours">{rows.map((x: any) => (
+        <div key={x.h} className={`cmd-bar ${x.h === hc.hourNow ? 'today' : ''} ${x.h > hc.hourNow ? 'later' : ''}`} title={`${hourLong(x.h)}: ${m(x.cents)} today${hc.weeks ? `, usually ${m(x.usual)}` : ''}`}>
+          {hc.weeks > 0 && x.usual > 0 && <i className="usual" style={{ bottom: `calc(${(x.usual / top) * 100}% * (1 - 22 / 160) + 22px)` }} />}
+          <span style={{ height: `${x.h > hc.hourNow ? 0 : Math.max(x.cents ? 3 : 0, (x.cents / top) * 100)}%` }} /><small>{hourLabel(x.h)}</small>
+        </div>
+      ))}</div>
+      <div className="cmd-chan">
+        <span className="chip">So far {m(hc.soFar.cents)}</span>
+        {hc.weeks > 0 && <span className={`chip ${p !== null && p < -15 ? 'rose' : p !== null && p >= 0 ? 'teal' : ''}`}>Usually {m(hc.soFar.usual)} by now{p !== null ? ` · ${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%` : ''}</span>}
+        {hc.weeks > 0 && <span className="chip">A normal {hc.weekday}: {m(hc.usualDay)}</span>}
+        {hc.peakHour !== null && <span className="chip">Busiest around {hourLong(hc.peakHour)}</span>}
+      </div>
+    </section>
+  );
+}
+
+/** Choose which sections show and in what order (saved for this person). */
+function Arrange({ layout, onDone }: { layout: any[]; onDone: (l: any) => void }) {
+  const [list, setList] = useState<any[]>(layout.map((x) => ({ ...x })));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const move = (i: number, d: number) => { const n = [...list]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; setList(n); };
+  const save = async (reset?: boolean) => {
+    setBusy(true); setMsg('');
+    try { onDone(await api('/staff/command/layout', reset ? { method: 'DELETE' } : { method: 'PUT', body: { sections: list } })); } catch (e: any) { setMsg(e?.message || 'That did not work'); } finally { setBusy(false); }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-h"><h3>Arrange your Command Center</h3><span className="dim" style={{ fontSize: 12.5 }}>Just for you</span></div>
+      <div className="cmd-close">
+        {list.map((x, i) => (
+          <div key={x.id} className="cmd-item cmd-arrange">
+            <label className="grow row" style={{ gap: 10 }}><input type="checkbox" checked={!x.hidden} onChange={() => setList(list.map((y) => (y.id === x.id ? { ...y, hidden: !y.hidden } : y)))} /><span className={x.hidden ? 'dim' : ''}>{SECTION_NAMES[x.id] || x.id}</span></label>
+            <button className="btn sm ghost" aria-label={`Move ${SECTION_NAMES[x.id]} up`} disabled={i === 0} onClick={() => move(i, -1)}>▲</button>
+            <button className="btn sm ghost" aria-label={`Move ${SECTION_NAMES[x.id]} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>▼</button>
+          </div>
+        ))}
+        {msg && <div className="cmd-msg">{msg}</div>}
+        <div className="row" style={{ justifyContent: 'space-between', paddingTop: 12 }}>
+          <button className="btn sm ghost" disabled={busy} onClick={() => save(true)}>Back to the standard layout</button>
+          <div className="row"><button className="btn sm ghost" disabled={busy} onClick={() => onDone(null)}>Cancel</button><button className="btn sm primary" disabled={busy} onClick={() => save()}>Save</button></div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 const pct = (now: number, before: number) => (before ? Math.round(((now - before) * 100) / before) : null);
 
 function Change({ now, before, label }: { now: number; before: number; label: string }) {
@@ -101,13 +166,14 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
   const [at, setAt] = useState<Date | null>(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
+  const [arranging, setArranging] = useState(false);
   const isOwner = user.role === 'owner';
   const load = async () => {
-    const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, pace] = await Promise.all([
+    const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, pace, hc, layout] = await Promise.all([
       safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')), safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')),
-      safe(api('/staff/meters')), safe(api('/staff/donations')), isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')), safe(api('/staff/watch-alerts/pace')),
+      safe(api('/staff/meters')), safe(api('/staff/donations')), isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')), safe(api('/staff/watch-alerts/pace')), safe(api('/staff/command/hours')), safe(api('/staff/command/layout')),
     ]);
-    setD({ ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, pace }); setAt(new Date());
+    setD({ ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, pace, hc, layout }); setAt(new Date());
   };
   useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, []);
   const act = async (key: string, fn: () => Promise<any>, done: string) => {
@@ -155,18 +221,8 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
         : <button className="btn sm ghost" disabled={busy === `i${x.id}`} onClick={() => act(`i${x.id}`, () => api(`/staff/menu/${x.id}`, { method: 'PUT', body: { active: false } }), `${x.name} is off the menu`)}>Take off</button>}
     </div>
   );
-  return (
-    <div className="cmd">
-      <header className="cmd-head">
-        <div><b>{business?.name || 'BuzzHub'}</b><span className="muted">Command Center</span></div>
-        <div className="row" style={{ gap: 8 }}>
-          <span className="muted cmd-who">{user.name}</span>
-          <a className="btn sm" href="/">Back office</a>
-          <button className="btn sm ghost" onClick={out}>Sign out</button>
-        </div>
-      </header>
-      <main className="cmd-main">
-        <div className="cmd-date"><span className="dim">{new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span><h1>Overview</h1></div>
+  const blocks: Record<string, React.ReactNode> = {
+    switches: <>
         {ov && (
           <div className="cmd-switches">
             <Switch on={on.enabled} busy={busy === 'online'} label="Online ordering" sub={on.enabled ? 'Taking orders online' : 'Off: guests cannot order online'}
@@ -176,7 +232,8 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
               onClick={() => act('pause', () => api('/staff/rush/pause', { method: 'POST', body: { minutes: paused ? 0 : 30 } }), paused ? 'Online orders resumed' : 'Online orders paused for 30 minutes')} />
           </div>
         )}
-        {msg && <div className="cmd-msg">{msg}</div>}
+      </>,
+    sales: <>
         {S && (
           <div className="cmd-tiles">
             <section className="panel stat"><span>Sales today</span><b>{m(S.today.cents)}</b><Change now={S.today.cents} before={S.yesterday.cents} label="yesterday" /></section>
@@ -186,6 +243,9 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
           </div>
         )}
         {d.pace?.behind && <a href="/watch-alerts" className="cmd-need"><span className="chip rose">{d.pace.ratio}%</span><span className="grow">Sales are running at {d.pace.ratio}% of a normal {d.pace.weekday} so far</span><Icon name="chevron" size={16} /></a>}
+      </>,
+    hours: d.hc ? <HourCurve hc={d.hc} m={m} /> : null,
+    charts: <>
         <div className="cmd-grid">
           {ov && (
             <section className="panel">
@@ -211,6 +271,8 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
             </section>
           )}
         </div>
+      </>,
+    products: <>
         {P && (
           <section className="panel">
             <div className="panel-h"><h3>Products</h3><a className="dim" style={{ fontSize: 12.5 }} href="/menu">Edit menu</a></div>
@@ -231,6 +293,8 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
               )}
           </section>
         )}
+      </>,
+    locations: <>
         {d.locs?.locations?.length > 1 && (
           <section className="panel">
             <div className="panel-h"><h3>Your locations</h3><a className="dim" style={{ fontSize: 12.5 }} href="/locations">All locations</a></div>
@@ -243,8 +307,8 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
             ))}</div>
           </section>
         )}
-        {ov && (
-          <div className="cmd-grid two">
+      </>,
+    close: ov ? <>
             <section className="panel">
               <div className="panel-h"><h3>Last close</h3><a className="dim" style={{ fontSize: 12.5 }} href="/checklists">Checklists</a></div>
               <div className="cmd-close">
@@ -257,6 +321,8 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
                 <div className="cmd-item"><span className="grow"><b>Temperatures</b><small className="dim"> · last 24 hours</small></span>{ov.close.tempsOut24h ? <span className="chip rose">{ov.close.tempsOut24h} out of range</span> : <span className="chip teal">All in range</span>}</div>
               </div>
             </section>
+      </> : null,
+    rules: ov ? <>
             <section className="panel">
               <div className="panel-h"><h3>Price rules</h3><a className="dim" style={{ fontSize: 12.5 }} href="/deals">Edit</a></div>
               <div className="cmd-close">
@@ -266,9 +332,11 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
                 ))}
               </div>
             </section>
-          </div>
-        )}
+      </> : null,
+    live: <>
         <div className="cmd-tiles six">{live.map(([v, l]) => <section key={l} className="panel stat"><span>{l}</span><b>{v}</b></section>)}</div>
+      </>,
+    needs: <>
         <section className="panel">
           <div className="panel-h"><h3>Needs you</h3><span className="dim" style={{ fontSize: 12.5 }}>{at ? `Updated ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span></div>
           {!needs.length ? <div className="panel-b muted">Nothing is waiting on you.</div> : (
@@ -277,12 +345,33 @@ function Overview({ business, user, onOut }: { business: any; user: User; onOut:
             ))}</div>
           )}
         </section>
+      </>,
+    jumps: <>
         <section className="panel">
           <div className="panel-h"><h3>Go to</h3></div>
           <div className="cmd-jumps">{JUMPS.filter(([, , , min]) => !min || RANK[user.role] >= RANK[min]).map(([to, label, icon]) => (
             <a key={to} href={to} className="cmd-jump"><Icon name={icon} size={20} /><span>{label}</span></a>
           ))}</div>
         </section>
+      </>,
+  };
+  const order: any[] = d.layout?.sections || Object.keys(blocks).map((id) => ({ id, hidden: false }));
+  return (
+    <div className="cmd">
+      <header className="cmd-head">
+        <div><b>{business?.name || 'BuzzHub'}</b><span className="muted">Command Center</span></div>
+        <div className="row" style={{ gap: 8 }}>
+          <span className="muted cmd-who">{user.name}</span>
+          <button className="btn sm ghost" onClick={() => setArranging(!arranging)} aria-pressed={arranging}>Arrange</button>
+          <a className="btn sm" href="/">Back office</a>
+          <button className="btn sm ghost" onClick={out}>Sign out</button>
+        </div>
+      </header>
+      <main className="cmd-main">
+        <div className="cmd-date"><span className="dim">{new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span><h1>Overview</h1></div>
+        {msg && <div className="cmd-msg">{msg}</div>}
+        {arranging && <Arrange layout={order} onDone={(l) => { if (l) setD({ ...d, layout: l }); setArranging(false); }} />}
+        {order.filter((x) => !x.hidden && blocks[x.id]).map((x) => <div key={x.id} className="cmd-sec">{blocks[x.id]}</div>)}
         <p className="dim" style={{ fontSize: 12.5, textAlign: 'center' }}>Refreshes every minute. Add this page to your home screen to use it like an app.</p>
       </main>
     </div>
