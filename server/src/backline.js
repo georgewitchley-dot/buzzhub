@@ -5,6 +5,7 @@ import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachL
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { ALLERGENS } from './reach.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -275,5 +276,5 @@ export function registerBackLine({ staff, h }) {
     }
     return n;
   };
-  setInterval(() => forEachLocation(() => h.contractSweep()).catch(() => {}), 60 * 60 * 1000).unref();
+  every('contract expiry sweep', 60 * 60 * 1000, () => forEachLocation(() => h.contractSweep()).catch(() => {}));
 }

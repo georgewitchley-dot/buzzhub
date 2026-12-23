@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db, getSettings, setSettings, audit, getJwtSecret, registerSchema, forEachLocation, currentSlug } from './db.js';
 import { ROLE_RANK, SESSION_COOKIE, userFromToken } from './security.js';
+import { every } from './autopilot.js';
 
 const SECRET = getJwtSecret();
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -90,7 +91,7 @@ const deviceLabel = (ua = '') => {
 };
 
 // forget device requests nobody approved within 14 days
-setInterval(() => forEachLocation(() => db.prepare("DELETE FROM devices WHERE status = 'pending' AND COALESCE(last_seen, created_at) < datetime('now','-14 days')").run()), 6 * 3600_000).unref();
+every('device-cleanup', 6 * 3600_000, () => forEachLocation(() => db.prepare("DELETE FROM devices WHERE status = 'pending' AND COALESCE(last_seen, created_at) < datetime('now','-14 days')").run()));
 
 export function registerGuard({ app, staff, io, h }) {
   const { wrap, parse, idParam, now, clientIp, requireAuth, issueSession, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails, authLimiter, notifyStaff, pushToUsers } = h;

@@ -7,6 +7,7 @@ import { userFromToken, SESSION_COOKIE } from './security.js';
 import { dayBounds } from './ops.js';
 import { stationFor, stationList } from './kds.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -165,7 +166,7 @@ export function registerLine({ app, staff, h }) {
   staff.post('/rush/pause', (req, res) => { const { minutes } = parse(pauseSchema, req.body); pause(minutes, req.user, clientIp(req)); res.json({ ok: true, ...rushState() }); });
   app.post('/api/kds/pause', (req, res) => { const w = who(req); const { minutes } = parse(pauseSchema, req.body); pause(minutes, w.user, clientIp(req)); res.json({ ok: true, ...rushState() }); });
   let lastLevel = {};
-  setInterval(() => forEachLocation(() => { try { const slug = currentSlug(); const r = rushState(); if (lastLevel[slug] && lastLevel[slug] !== r.level && !r.manual) pushToUsers(['manager', 'owner'], { title: r.level === 'normal' ? 'Online orders back to normal' : r.level === 'busy' ? 'Kitchen is busy: pickup times pushed back' : 'Online orders paused: kitchen is behind', body: r.reason || '', tag: 'rush', url: '/kitchen' }).catch(() => {}); lastLevel[slug] = r.level; } catch { /* fine */ } }), 60_000).unref();
+  every('rush-level', 60_000, () => forEachLocation(() => { try { const slug = currentSlug(); const r = rushState(); if (lastLevel[slug] && lastLevel[slug] !== r.level && !r.manual) pushToUsers(['manager', 'owner'], { title: r.level === 'normal' ? 'Online orders back to normal' : r.level === 'busy' ? 'Kitchen is busy: pickup times pushed back' : 'Online orders paused: kitchen is behind', body: r.reason || '', tag: 'rush', url: '/kitchen' }).catch(() => {}); lastLevel[slug] = r.level; } catch { /* fine */ } }));
 
   /* ===== shift pulse ===== */
   h.addPulse = (user, rating, note) => {

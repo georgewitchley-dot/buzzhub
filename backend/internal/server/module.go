@@ -2,10 +2,8 @@ package server
 
 import (
 	"context"
-	"net/http"
+	"sync"
 	"time"
-
-	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 )
 
 // Each ported Node module adds its register function here from an init() in its own file:
@@ -22,15 +20,23 @@ var afterModules []func(a *App)
 // job is background work that runs on a timer for every location (Node's setInterval + forEachLocation).
 type job struct {
 	name  string
+	key   string // autopilot_jobs.json: the switch the owner sees
 	every time.Duration
 	fn    func(c *C) error
+	mu    sync.Mutex
 }
 
-// every registers a background job; call it from a module's register function.
+// every registers a background job; call it from a module's register function. Every job must be listed in
+// autopilot_jobs.json, which gives it the key, name and description the owner sees (autopilot.go).
 func (a *App) every(name string, d time.Duration, fn func(c *C) error) {
-	a.jobs = append(a.jobs, job{name, d, fn})
+	m, ok := jobMetaRun[name]
+	if !ok {
+		panic("background job " + name + " is not listed in autopilot_jobs.json")
+	}
+	a.jobs = append(a.jobs, &job{name: name, key: m.Key, every: d, fn: fn})
 }
 
+// startJobs runs each job on its timer, unless the owner switched it off (runJob checks).
 func (a *App) startJobs(ctx context.Context) {
 	for _, j := range a.jobs {
 		j := j
@@ -42,16 +48,7 @@ func (a *App) startJobs(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case <-t.C:
-					for _, slug := range a.allSlugs(ctx) {
-						jctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-						err := a.db.In(jctx, slug, func(tx *store.Tx) error {
-							return j.fn(&C{a: a, Tx: tx, Ctx: jctx, R: &http.Request{Header: http.Header{}}, W: newBuf()})
-						})
-						cancel()
-						if err != nil {
-							a.log.Error("job failed", "job", j.name, "location", slug, "err", err)
-						}
-					}
+					a.runJob(ctx, j, false)
 				}
 			}
 		}()

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -113,7 +114,7 @@ export function registerBooks({ staff, h }) {
         body: `$${(b.amount_cents / 100).toFixed(2)} due ${b.next_due}.`, tag: key, url: '/recurring-bills' }).catch(() => {});
     }
   };
-  setInterval(() => forEachLocation(() => h.billsSweep()).catch(() => {}), 60 * 60_000).unref();
+  every('recurring bills', 60 * 60_000, () => forEachLocation(() => h.billsSweep()).catch(() => {}));
 
   /* ================= storage map ================= */
   const area = (id) => { const a = db.prepare('SELECT * FROM storage_areas WHERE id = ? AND active = 1').get(id); if (!a) throw err('Not found', 404); return a; };

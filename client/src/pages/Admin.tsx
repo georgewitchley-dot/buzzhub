@@ -30,6 +30,8 @@ import { PassPanel } from './Pass';
 import { RunPanel } from './Run';
 import { TablePanel } from './Table';
 import { BackupPanel, HoursPanel, OfficePanel } from './Office';
+import { LicensePanel } from './License';
+import { AutomationsPanel } from './Automations';
 import { CounterPayPanel, ReceiptFooterPanel, StaffMealPanel } from './Counter';
 import { MileagePanel } from './Huddle';
 import { UpkeepPanel } from './Upkeep';
@@ -271,6 +273,8 @@ const SECTIONS: SettingsSection[] = [
         </div></section>
       ) },
   { id: 'backup', group: 'business', title: 'Backup and restore', words: 'export import download file copy', render: () => <BackupPanel /> },
+  { id: 'automations', group: 'business', title: 'Automations', min: 'owner', words: 'autopilot reminders alerts clean-ups jobs automatic on off', render: () => <AutomationsPanel /> },
+  { id: 'license', group: 'business', title: 'Licence', words: 'license licence watchkeel read-only suspended updates subscription', render: () => <LicensePanel /> },
   { id: 'wait', group: 'guests', title: 'Waitlist and ordering ahead', words: 'wait times almost ready preorder', render: ({ f, set, flag }) => (
         <section className="panel"><div className="panel-h"><h3>Waitlist and ordering ahead</h3></div><div className="panel-b stack">
           <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.smart_waits === '1'} onChange={flag('smart_waits')} /> Learn wait times from real seating data (uses the number below until there's enough history)</label>

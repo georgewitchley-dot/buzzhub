@@ -120,6 +120,7 @@ export function registerCommand({ app, staff, h }) {
       close: lastClose(), priceRules: priceRulesNow(),
     };
   };
+  h.commandOverview = overviewData; // autopilot.js: Today and the Watchkeel link
   staff.get('/command/overview', mgr, (req, res) => res.json(overviewData()));
 
   /* Last night's close: the closing checklists of the latest day that has any, the last drawer closed, and
@@ -176,15 +177,16 @@ export function registerCommand({ app, staff, h }) {
       usualDay: hours.reduce((a, x) => a + x.usual, 0), peakHour: peak ? peak.h : null });
   });
 
-  /* ===== Each person's Command Center layout: which sections show, and in what order ===== */
-  const SECTIONS = ['switches', 'sales', 'hours', 'charts', 'products', 'locations', 'close', 'rules', 'live', 'needs', 'jumps'];
+  /* ===== Each person's Today page in the Command Center: which widgets show, and in what order ===== */
+  const SECTIONS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations'];
+  const SHOWN = new Set(['needs', 'kpi', 'hours', 'autopilot']); // the standard layout; the rest start hidden
   const layoutOf = (userId) => {
     const r = db.prepare('SELECT sections FROM command_layouts WHERE user_id = ?').get(userId);
     let saved = [];
     try { saved = r ? JSON.parse(r.sections) : []; } catch { saved = []; }
     const seen = new Set(); const out = [];
     for (const x of saved) if (SECTIONS.includes(x?.id) && !seen.has(x.id)) { seen.add(x.id); out.push({ id: x.id, hidden: Boolean(x.hidden) }); }
-    for (const id of SECTIONS) if (!seen.has(id)) out.push({ id, hidden: false });
+    for (const id of SECTIONS) if (!seen.has(id)) out.push({ id, hidden: !SHOWN.has(id) });
     return { sections: out, custom: Boolean(r) };
   };
   staff.get('/command/layout', mgr, (req, res) => res.json(layoutOf(req.user.id)));

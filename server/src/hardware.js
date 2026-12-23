@@ -7,6 +7,7 @@ import { userFromToken, SESSION_COOKIE } from './security.js';
 import { findByScan } from './club.js';
 import { dailyBooks } from './reach.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema(() => {});
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -107,7 +108,7 @@ export function registerHardware({ app, staff, io, h }) {
     const lines = h.eodLines(date); const n = h.printJob({ kind: 'report', title: `End of day ${date}`, lines }, req.user.name);
     res.json({ queued: n, lines });
   });
-  setInterval(() => forEachLocation(() => {
+  every('hardware.eod', 5 * 60_000, () => forEachLocation(() => {
     try {
       const s = getSettings(); if (s.eod_print !== '1') return;
       const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: s.timezone || 'America/New_York' }).format(new Date()));
@@ -116,5 +117,5 @@ export function registerHardware({ app, staff, io, h }) {
       const n = h.printJob({ kind: 'report', title: `End of day ${today}`, lines: h.eodLines(today) }, 'Auto');
       audit(null, 'eod.print', `${today}: ${n} printer${n === 1 ? '' : 's'}`, null);
     } catch (e) { if (!/no such/.test(e.message)) console.error('eod print', e.message); }
-  }), 5 * 60_000).unref();
+  }));
 }

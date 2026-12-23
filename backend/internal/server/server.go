@@ -60,13 +60,21 @@ type App struct {
 	vapid    vapidKeys
 	G        map[string]hookFn
 	lims     limits
-	jobs     []job
+	jobs     []*job
 	menu     menuHookSet
 	orders   orderHookSet
 }
 
 // New connects to Postgres and returns the root handler.
 func New(ctx context.Context, cfg Config, log *slog.Logger) (http.Handler, error) {
+	a, err := newApp(ctx, cfg, log)
+	if err != nil {
+		return nil, err
+	}
+	return a.routes(), nil
+}
+
+func newApp(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	a := &App{cfg: cfg, log: log, lockout: auth.NewLockout(), G: map[string]hookFn{}, lims: newLimits(), authRate: newLimiter(15, time.Minute), pubRate: newLimiter(240, time.Minute)}
 	if cfg.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is not set")
@@ -89,7 +97,11 @@ func New(ctx context.Context, cfg Config, log *slog.Logger) (http.Handler, error
 	if err := a.loadVapid(ctx); err != nil {
 		return nil, err
 	}
-	return a.routes(), nil
+	// account jobs paused for everyone before locations had their own switches stay off in each location (autopilot.go)
+	if _, err := a.moveGlobalPauses(ctx); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
 func (a *App) routes() http.Handler {
@@ -117,13 +129,15 @@ func (a *App) routes() http.Handler {
 		f(a)
 	}
 	a.startJobs(context.Background())
+	theLicense.start() // Watchkeel licence check (license.go); nothing happens without a licence key
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"error": "This part of BuzzHub hasn't moved to the new server yet"})
 	})
 	mux.Handle("/socket.io/", a.setupRealtime())
 	mux.Handle("/", spa(a.cfg.StaticDir))
-	return securityHeaders(a.csrf(a.withLocation(mux)))
+	// Watchkeel licence (license.go): read-only / suspended handling, a plain pass-through with no licence key.
+	return securityHeaders(a.csrf(a.withLocation(licenseGate(a.isStaffRequest, mux))))
 }
 
 /* ---------- request plumbing ---------- */
@@ -164,13 +178,14 @@ func slugOf(r *http.Request) string {
 }
 
 // csrf: every state-changing API request must carry X-BuzzHub: 1 (browsers can't add custom
-// headers cross-origin without a CORS preflight, which is never approved).
+// headers cross-origin without a CORS preflight, which is never approved). The Watchkeel link is exempt: it
+// never uses cookies, only its own Bearer key.
 func (a *App) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
-			if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/stripe/webhook" && r.URL.Path != "/api/square/webhook" && r.Header.Get("X-BuzzHub") != "1" {
+			if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/stripe/webhook" && r.URL.Path != "/api/square/webhook" && !strings.HasPrefix(r.URL.Path, "/api/watchkeel/v1/") && r.Header.Get("X-BuzzHub") != "1" {
 				writeJSON(w, http.StatusForbidden, map[string]any{"error": "Bad request origin"})
 				return
 			}
@@ -342,16 +357,38 @@ func (a *App) limit(l *limiter, next http.Handler) http.Handler {
 
 /* ---------- static front end ---------- */
 
-// spa serves the built React app, falling back to index.html for client-side routes.
+// commandOld are the owner pages' old addresses; they all lead to the Command Center at /command/.
+var commandOld = map[string]bool{"/command": true, "/admin": true, "/admin/": true, "/owner": true, "/owner/": true, "/dashboard": true, "/dashboard/": true}
+
+// spa serves the built React app, falling back to index.html for client-side routes. The owner Command Center
+// is its own app at /command/ (command/index.html), never cached and never indexed.
 func spa(dir string) http.Handler {
 	files := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if commandOld[r.URL.Path] {
+			http.Redirect(w, r, "/command/", http.StatusFound)
+			return
+		}
 		p := filepath.Join(dir, filepath.Clean("/"+r.URL.Path))
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			if strings.HasPrefix(r.URL.Path, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
+			if strings.HasPrefix(r.URL.Path, "/command/") {
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+			}
 			files.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/command/") {
+			if r.URL.Path != "/command/" { // an old deep link inside the Command Center
+				http.Redirect(w, r, "/command/", http.StatusFound)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+			http.ServeFile(w, r, filepath.Join(dir, "command", "index.html"))
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache")

@@ -127,12 +127,13 @@ Guests scan a QR code and their own phone becomes the buzzer, so there's no app 
 - **Ingredient swaps**: when something runs out, everyone is told which dishes gain an allergen.
 - **Utility meters**: weekly readings, use per day and per check, and spikes flagged.
 - **Supplier contracts**: agreed prices, deliveries billed over them, and a warning before a contract ends.
-- **Command Center from anywhere** (`/command`): owners and managers sign in with their own email and password on a phone or computer, see sales against last week and last month, which products are on, off, sold out or low (and switch them), turn online ordering on, off or pause it, and see what needs them. It installs to the home screen like the other apps' Command Center.
-  - Also shows last night's close (closing checklists, cash drawer over/short, temperatures), switches happy hour and other price rules on or off, and lists every location with a one-tap switch.
-  - **Watchkeel link:** in Security, make a read-only key and paste it into the BuzzHub card on your Watchkeel Command Center. Watchkeel then shows BuzzHub's sales, open orders, sold-out products and online ordering.
+- **Command Center from anywhere** (`/command/`): the owner's own site, separate from the staff and guest pages, with its own sign-in, home-screen app and offline shell. Owners and managers sign in with their own email and password on a phone or computer. Six areas: **Today** (what needs you, key numbers, Autopilot), **Sales**, **Menu** (switch products, online ordering, price rules), **Store** (live now and last night's close), **Autopilot** and **Setup**. The old addresses `/command`, `/admin`, `/owner` and `/dashboard` redirect to `/command/`.
+  - **Autopilot:** every background task (reminders, auto-fire, tab sweep, alerts, clean-ups and the rest) is listed with what it does, when it last ran and whether it worked. The list lives in `server/src/autopilot-jobs.json` (and the same copy in `backend/internal/server/autopilot_jobs.json`); a task that isn't listed there won't start. Each task has a `scope`. **Platform jobs** look after BuzzHub itself (today: clearing unapproved device requests); the owner can switch them off or on here (kept across restarts) or run them now. **App automations** (every other task) work on a location's own guests, team and records, so each location's owner turns them on or off for that location in **Settings → Business → Automations** (owners only; managers and staff don't see it). The Command Center and Watchkeel only show their health and how many locations turned each one off. When this was added, a task that had been paused for everyone was turned off in each existing location instead, so nothing started running unasked.
+  - **Watchkeel link:** set `WATCHKEEL_LINK_KEY` on the server (a long random value) and paste the same key into the BuzzHub card on your Watchkeel Command Center. Watchkeel then reads `GET /api/watchkeel/v1/status` (health, key numbers, what needs you, the Autopilot switches and what they did, no guest or staff details) and can switch platform jobs with `POST /api/watchkeel/v1/jobs/{key}` and `{"enabled": false}` or `{"run": true}`. Each job in `/status` carries `"scope": "platform"` or `"account"`, and app automations also `"accountsOff"` (how many locations turned it off); switching or running an app automation answers 409 `{"error":"Each account's administrator controls this in the app."}` and changes nothing. Without the variable these addresses don't exist (404).
+  - The older read-only sales key (Security, back office) still works for Watchkeel cards set up before.
 - **Watch alerts** (`/watch-alerts`): a push when today's sales are running well behind a normal day for that weekday, while there's still time to act; and owner alerts for unusually large orders, refunds or cash drawer differences, each with its own limit.
 - **Prices and reviews** (`/price-desk`): plan a price change by % or amount for the whole menu, a category or chosen dishes, see the effect on sales and food cost before applying it, and undo a change. Also see your latest Google reviews (with a Google Places key), get a suggested reply, copy it and open Google to post it.
-- **Command Center phone app** (`client/native-command`): Android and iPhone projects that open the live `/command`.
+- **Command Center phone app** (`client/native-command`): Android and iPhone projects that open the live `/command/`.
 - **Staff and guest watch** (`/watch-reports`): discounts, comps, voids and refunds per person, flagged when someone's rate is well above the team's; and how many first-time guests come back within 30, 60 and 90 days.
 
 ## Sidework, safety and the bar
@@ -507,15 +508,36 @@ For development, run `npm run dev:server` (port 8080) and `npm run dev:client` (
 
 1. Create a service from this repo. `railway.json` sets the build and start commands and a `/healthz` health check.
 2. Add a **volume** mounted at `/data` and set `DATA_DIR=/data`. Without it, data is lost on every deploy.
-3. Set `JWT_SECRET` (64 random characters) and, optionally, `SETUP_CODE`.
+3. Set `JWT_SECRET` (64 random characters) and, optionally, `SETUP_CODE` and `WATCHKEEL_LINK_KEY` (links the Command Center to Watchkeel). For a client system also set the three licence settings below (`WATCHKEEL_URL`, `WATCHKEEL_LICENSE_KEY`, `WATCHKEEL_LICENSE_PUBKEY`).
 4. Generate a domain and set `PUBLIC_URL` to it so QR codes point to the right place.
 5. Open the deploy logs, copy the setup code and finish setup in the browser.
+
+### Watchkeel licence
+
+Every BuzzHub built from this template checks its licence with Watchkeel at start-up and once a day at a random minute (`server/src/license.js`). Set these three on the service at launch (Watchkeel's Launch Studio gives them; for an older system: Watchkeel → Clients → Licenses → the client → *Show the licence settings*):
+
+| Variable | What it is |
+| --- | --- |
+| `WATCHKEEL_URL` | Watchkeel's address, e.g. `https://watchkeel.shop` |
+| `WATCHKEEL_LICENSE_KEY` | This system's licence key (`wkl_…`). Secret. If it isn't set, `WATCHKEEL_LINK_KEY` is sent instead. |
+| `WATCHKEEL_LICENSE_PUBKEY` | Watchkeel's Ed25519 public key (base64). Answers not signed with it are ignored. |
+
+With no licence key and no link key, nothing is checked and BuzzHub works exactly as before. The check also stays off until `WATCHKEEL_URL` and a valid public key are set. The last signed answer is kept in `DATA_DIR/.watchkeel-license.json` (on the volume) and trusted until it expires; after that, or if Watchkeel has never answered, the system runs normally. If Watchkeel can't be reached or answers with an error, nothing changes.
+
+What each mode does:
+
+- **Full**: normal. A warning from Watchkeel (an overdue invoice, updates ended) shows as a line at the top of the staff pages and the Command Center, never to guests.
+- **Read-only**: staff and guests can still see everything, staff can sign in and out and download reports and exports, and the lock-screen time card can still be looked at. Anything that adds, changes or deletes (any non-GET API request except sign-in, sign-out, switching location and the licence re-check) is refused with HTTP 423 and Watchkeel's reason, which staff also see as a banner. Autopilot's background jobs pause. Payment webhooks from Stripe and Square are still recorded, since that money has already been taken.
+- **Suspended**: the guest pages (buzzer, check-in, online ordering, pay pages, kiosk, screens and the rest) show a plain page with the reason (HTTP 503). The staff app still opens: staff can sign in, look around and export their data; changes are refused as in read-only.
+- Handed-over systems are always full; when their updates have lapsed, staff just see the warning.
+
+Managers see the licence (state, holder, last checked, updates until) under Settings → Business → Licence, with a **Check now** button.
 
 Optional email alerts: set `SMTP_HOST` (e.g. smtp.gmail.com), `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` (a Gmail app password) and optionally `SMTP_FROM`. Web Push keys are generated automatically and stored on the volume; you can pin them with `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`.
 
 ## Command Center phone app
 
-`client/native-command` is a native Android and iPhone app (Capacitor) for the phone Command Center, like the owner's other apps have. It doesn't bundle a copy of the site: it opens the live page at `https://buzzhub-web-production.up.railway.app/command`, so it always runs the latest deploy and keeps the sign-in cookie. Without internet it shows a short "needs a connection" page. App id `com.buzzhub.command`, name "BuzzHub Command".
+`client/native-command` is a native Android and iPhone app (Capacitor) for the phone Command Center, like the owner's other apps have. It doesn't bundle a copy of the site: it opens the live page at `https://buzzhub-web-production.up.railway.app/command/`, so it always runs the latest deploy and keeps the sign-in cookie. Without internet it shows a short "needs a connection" page. App id `com.buzzhub.command`, name "BuzzHub Command".
 
 - **Android:** open `client/native-command/android` in Android Studio, then Build → Build APK(s). Or from `client/` run `npm run command:android` (installs, syncs and opens Android Studio).
 - **iPhone:** from `client/` run `npm run command:ios` on a Mac and build in Xcode (Swift Package Manager, no CocoaPods).

@@ -244,6 +244,7 @@ export default function Register() {
   const [thanks, setThanks] = useState(false);
   const combos = useLiveCombos();
   const totalRef = useRef<any>(null);
+  const ticketRef = useRef<any>(null);
 
   const items = (menu || []).filter((m) => m.active || m.soldOut);
   const cats = ['All', ...new Set<any>(items.map((m) => m.category))];
@@ -320,7 +321,12 @@ export default function Register() {
           </ClickSpark>
         </div>
 
-        <aside className="panel ticket">
+        {cart.count > 0 && (
+          <button type="button" className="ticket-jump" onClick={() => ticketRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+            <span>Ticket · {cart.count} item{cart.count === 1 ? '' : 's'}</span><b>{money(total, cur)}</b>
+          </button>
+        )}
+        <aside className="panel ticket" ref={ticketRef}>
           <div className="panel-h"><h3 className="grow">Ticket</h3>{cart.count > 0 && <button className="btn ghost sm" onClick={reset}>Clear</button>}</div>
           <div className="panel-b stack">
             {cart.count === 0 ? <p className="muted" style={{ margin: 0 }}>The ticket is empty.</p> : <div><CartLines cart={cart} currency={cur} /><PairsHint cart={cart} items={menu?.items || menu} currency={cur} onPick={tap} label="Suggest" /></div>}
@@ -341,6 +347,8 @@ export default function Register() {
             {settings.business_type !== 'service' && <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} /> Hold the next items until I fire them (mains after starters)</label>}
             <div className="row" style={{ fontSize: 14 }}><span className="muted grow">Discount</span>{[0, 10, 15, 50].map((p) => <button key={p} className={`btn sm ${discount === p ? 'primary' : ''}`} onClick={() => setDiscount(p)}>{p}%</button>)}</div>
             <input className="input" placeholder="Promo code (optional)" value={promo} onChange={(e) => setPromo(e.target.value.toUpperCase())} maxLength={30} aria-label="Promo code" />
+          </div>
+          <div className="ticket-foot">
             <div className="totals">
               <div><span>Subtotal</span><span>{money(cart.subtotal, cur)}</span></div>
               {disc > 0 && <div><span>{memberPct >= discount && memberPct ? `Member price (${memberPct}%)` : 'Discount'}</span><span>−{money(disc, cur)}</span></div>}

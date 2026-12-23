@@ -33,6 +33,7 @@ import { Counter } from './Counter';
 import { Lineup, MenuEngineeringPage, Mileage, Prices, Recipes, Sections } from './Huddle';
 import { Celebrations, DeliveryProblems, WaitAccuracy } from './Upkeep';
 import { Equipment, LogBanner, LogBook, SupplierBills, TableCalls, TipOuts, WeeklyReport } from './Owner';
+import { LicenseBanner } from './License';
 import { Safe, StockCount } from './Smart';
 import { OnClockChip } from './Clock';
 import { Rooms, TableTurns, UseFirst } from './Crew';
@@ -307,6 +308,69 @@ function SideNav({ nav, waitCount, unread }: { nav: any[]; waitCount: number; un
   );
 }
 
+/** Phone and tablet tabs: the pages a shift reaches for most, picked from what this person can see. */
+const TAB_PREF = ['/', '/register', '/waitlist', '/floor', '/orders', '/kitchen', '/pad'];
+const TAB_LABEL = { '/': 'Home', '/register': 'Register', '/waitlist': 'Waitlist', '/floor': 'Floor', '/orders': 'Orders', '/kitchen': 'Kitchen', '/pad': 'Station' };
+function pickTabs(nav: any[]) {
+  return TAB_PREF.map((to) => nav.find((n) => n.to === to)).filter(Boolean).slice(0, 4);
+}
+function pageFor(nav: any[], path: string) {
+  let best = null;
+  for (const n of nav) {
+    const hit = n.to === '/' ? path === '/' : path === n.to || path.startsWith(`${n.to}/`);
+    if (hit && (!best || n.to.length > best.to.length)) best = n;
+  }
+  return best;
+}
+
+/** Bottom tab bar plus a More sheet that holds every other page, grouped the same way as the left rail. */
+function PhoneNav({ nav, waitCount, unread, user, locs, onLock, title }) {
+  const loc = useLocation();
+  const [open, setOpen] = useState(false);
+  const tabs = pickTabs(nav);
+  const onTab = tabs.some((t) => (t.to === '/' ? loc.pathname === '/' : loc.pathname === t.to || loc.pathname.startsWith(`${t.to}/`)));
+  useEffect(() => { setOpen(false); }, [loc.pathname]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const k = (e) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [open]);
+  const badge = (n) => (n.count && waitCount > 0 ? waitCount : n.chat && unread > 0 ? unread : 0);
+  return (
+    <>
+      <nav className="tabbar" aria-label="Main">
+        {tabs.map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.end}>
+            <span className="tb-ico"><Icon name={n.icon} />{badge(n) > 0 && <span className="tb-badge">{badge(n)}</span>}</span>
+            {TAB_LABEL[n.to] || n.label}
+          </NavLink>
+        ))}
+        <button type="button" className={!onTab || open ? 'active' : ''} aria-expanded={open} aria-controls="more-sheet" onClick={() => setOpen((o) => !o)}>
+          <span className="tb-ico"><Icon name="more" />{unread > 0 && !tabs.some((t) => t.chat) && <span className="tb-badge dot" />}</span>
+          More
+        </button>
+      </nav>
+      {open && <div className="sheet-scrim" onClick={() => setOpen(false)} aria-hidden />}
+      <div id="more-sheet" className={`more-sheet ${open ? 'open' : ''}`} role="dialog" aria-modal="true" aria-label="All pages" hidden={!open}>
+        <div className="sheet-grip" aria-hidden />
+        <div className="sheet-head">
+          <div className="avatar">{user.name[0]}</div>
+          <div className="grow"><b>{user.name}</b><div className="dim" style={{ fontSize: 12, textTransform: 'capitalize' }}>{user.role} · {title}</div></div>
+          <button type="button" className="btn sm ghost" onClick={() => setOpen(false)} aria-label="Close"><Icon name="x" size={18} /></button>
+        </div>
+        {locs?.locations.length > 1 && (
+          <select className="input loc-switch" value={locs.current} onChange={(e) => switchLocation(e.target.value).catch(() => {})} aria-label="Switch location">
+            {locs.locations.map((l) => <option key={l.slug} value={l.slug}>{l.name}</option>)}
+          </select>
+        )}
+        {open && <SideNav nav={nav} waitCount={waitCount} unread={unread} />}
+        <button className="btn block" onClick={() => { setOpen(false); onLock(); }}><Icon name="lock" size={17} />Lock terminal</button>
+      </div>
+    </>
+  );
+}
+
 export default function CommandCenter() {
   const [phase, setPhase] = useState('loading'); // loading | setup | locked | open
   const [user, setUser] = useState(null);
@@ -422,8 +486,10 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
   }, [idleMin, onLock]);
 
   const unread = useUnreadChats(socket);
+  const shellLoc = useLocation();
   const nav = NAV.filter((n) => (!n.min || RANK[user.role] >= RANK[n.min]) && (!n.when || n.when(settings)));
   const can = (min) => RANK[user.role] >= RANK[min];
+  const here = pageFor(nav, shellLoc.pathname);
 
   return (
     <Ctx.Provider value={{ user, socket, settings, can, reloadSettings: loadSettings }}>
@@ -443,6 +509,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
         </aside>
         <div className="main">
           <header className="topbar">
+            <div className="top-title"><Puck state={waitCount ? 'buzzed' : 'waiting'} size={30} /><div><small>{settings?.business_name || business?.name}</small><b>{here?.label || 'Command center'}</b></div></div>
             <div className="grow" />
             {(!netOk || queued > 0) && <span className="chip amber" role="status">{!netOk ? 'Offline. Sales are saved on this device' : `${queued} offline sale${queued === 1 ? '' : 's'} waiting to send`}</span>}
             {socket && <OnClockChip />}
@@ -454,6 +521,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
             <div className="content" ref={contentRef}>
               {settings && socket && <PaymentClaims />}
               {settings && socket && <TableCalls />}
+              {settings && <LicenseBanner />}
               {settings && socket && <LogBanner />}
               {vip && <div className="vip-banner" role="status"><span className="chip violet">VIP</span><span className="grow">{vip.detail}</span><button className="btn sm primary" onClick={() => { setVipOpen(vip.customerId); setVip(null); }}>Open profile</button><button className="btn sm ghost" onClick={() => setVip(null)}>Dismiss</button></div>}
               {vipOpen && <VipCard id={vipOpen} onClose={() => setVipOpen(null)} />}
@@ -626,9 +694,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
             </div>
           </div>
         </div>
-        <nav className="tabbar">
-          {nav.slice(0, 5).concat(nav.slice(5)).map((n) => <NavLink key={n.to} to={n.to} end={n.end}><Icon name={n.icon} />{n.label.split(' ')[0]}</NavLink>)}
-        </nav>
+        <PhoneNav nav={nav} waitCount={waitCount} unread={unread} user={user} locs={locs} onLock={onLock} title={settings?.business_name || business?.name || 'BuzzHub'} />
       </div>
     </Ctx.Provider>
   );
@@ -636,7 +702,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
 
 export function PageHead({ title, sub, children }: { title?: any; sub?: any; children?: any; }) {
   return (
-    <div className="row wrap" style={{ marginBottom: 20, alignItems: 'flex-end' }}>
+    <div className="row wrap pg-head" style={{ marginBottom: 20, alignItems: 'flex-end' }}>
       <div className="grow"><h1>{title}</h1>{sub && <div className="muted" style={{ marginTop: 4 }}>{sub}</div>}</div>
       {children}
     </div>

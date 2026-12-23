@@ -75,7 +75,9 @@ import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
 import { registerWatchReports } from './watchreports.js';
-import { registerWatchAlerts } from './watchalerts.js';
+import { registerWatchAlerts, paceView } from './watchalerts.js';
+import { registerAutopilot, every } from './autopilot.js';
+import { licenseGate, registerLicense, startLicenseChecks } from './license.js';
 import { registerPriceDesk } from './pricedesk.js';
 import { registerGuard } from './guard.js';
 import { locationMiddleware, scopeSockets, registerLocations } from './locations.js';
@@ -96,6 +98,13 @@ const { slugForSocket } = scopeSockets(io);
 
 app.set('trust proxy', 1); // Railway / reverse proxy in front
 app.disable('x-powered-by');
+// Security: in production every plain-HTTP request is sent to HTTPS (Railway's health check is left alone)
+app.use((req, res, next) => {
+  if (process.env.NODE_ENV !== 'production' || req.secure || req.path === '/healthz') return next();
+  const base = /^https:\/\//.test(process.env.PUBLIC_URL || '') ? process.env.PUBLIC_URL.replace(/\/+$/, '') : `https://${req.hostname}`;
+  if (req.method === 'GET' || req.method === 'HEAD') return res.redirect(308, base + req.originalUrl);
+  return res.status(403).json({ error: 'Use HTTPS.' });
+});
 app.use(helmet({
   contentSecurityPolicy: {
     useDefaults: true,
@@ -116,6 +125,8 @@ const stripeRaw = express.raw({ type: 'application/json', limit: '1mb' });
 app.use((req, res, next) => (req.path === '/api/stripe/webhook' || req.path === '/api/square/webhook' ? stripeRaw : req.path === '/api/staff/logo' ? logoJson : smallJson)(req, res, next));
 app.use(cookieParser());
 app.use(locationMiddleware);
+// Watchkeel licence (license.js): read-only / suspended handling. A plain pass-through when no licence key is set.
+app.use(licenseGate({ isStaff: (req) => { try { return Boolean(req.cookies?.[SESSION_COOKIE] && userFromToken(req.cookies[SESSION_COOKIE])); } catch { return false; } } }));
 app.use('/api', csrfGuard);
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
@@ -308,13 +319,14 @@ async function buzzGuest(g, message, user, ip) {
    ====================================================================== */
 const userCount = () => db.prepare('SELECT COUNT(*) c FROM users').get().c;
 let SETUP_CODE = process.env.SETUP_CODE || null;
+const SETUP_CODE_FROM_ENV = Boolean(SETUP_CODE);
 if (!userCount() && !SETUP_CODE) {
   SETUP_CODE = crypto.randomInt(100000, 999999).toString();
 }
 if (!userCount()) {
   console.log('\n================================================');
   console.log(' BuzzHub first-run setup required.');
-  console.log(` Setup code: ${SETUP_CODE}`);
+  console.log(SETUP_CODE_FROM_ENV ? ' Setup code: the SETUP_CODE variable' : ` Setup code: ${SETUP_CODE}`);
   console.log('================================================\n');
 }
 
@@ -1316,7 +1328,7 @@ app.post('/api/c/bookings/:id/checkin', requireCustomer, (req, res) => {
 });
 
 // Reminders before appointments (phone notification + optional email)
-setInterval(() => forEachLocation(async () => {
+every('booking-reminders', 60_000, () => forEachLocation(async () => {
   try {
     const s = getSettings();
     const lead = Number(s.booking_reminder_minutes);
@@ -1333,7 +1345,7 @@ setInterval(() => forEachLocation(async () => {
       if (emailEnabled()) await emailGuest(b.email, { businessName: s.business_name, subject: 'Appointment reminder', message: body, link: `${process.env.PUBLIC_URL || ''}/account`, accent: s.accent }).catch(() => {});
     }
   } catch (e) { console.error('reminders', e); }
-}), 60_000).unref();
+}));
 
 /* ---- staff side of bookings ---- */
 staff.get('/bookings', (req, res) => {
@@ -1434,6 +1446,8 @@ registerCommand({ app, staff, io, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });
 registerPriceDesk({ app, staff, io, h: G });
+registerAutopilot({ app, staff, h: Object.assign(G, { paceView, currentSlug }) });
+registerLicense({ staff, requireAuth });
 registerDelivery({ app, staff, io, h: Object.assign(G, { createGuest, pushGuest, findUserByPin }) });
 registerTeam({ app, staff, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerOps({ app, staff, io, h: { expose: G, managerOr: G.managerOr, shiftConflicts: (...a) => (G.shiftConflicts ? G.shiftConflicts(...a) : []), wrap, parse, idParam, now, notifyStaff, clientIp, requireAuth, authLimiter, findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } });
@@ -1444,8 +1458,21 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 
 /* ---------- static client ---------- */
 const DIST = path.resolve(__dirname, '../../client/dist');
+// The owner Command Center is its own app at /command/ (command/index.html), never cached and never indexed. The owner
+// pages' old addresses lead there, so bookmarks and links in old emails keep working.
+const COMMAND_OLD = new Set(['/command', '/admin', '/admin/', '/owner', '/owner/', '/dashboard', '/dashboard/']);
+app.use((req, res, next) => ((req.method === 'GET' || req.method === 'HEAD') && COMMAND_OLD.has(req.path) ? res.redirect(302, '/command/') : next()));
 if (fs.existsSync(DIST)) {
-  app.use(express.static(DIST, { index: false, maxAge: IS_PROD ? '1h' : 0, setHeaders: (res, p) => { if (p.includes('/assets/')) res.set('Cache-Control', 'public, max-age=31536000, immutable'); if (p.endsWith('sw.js') || p.endsWith('.webmanifest')) res.set('Cache-Control', 'no-cache'); } }));
+  app.use(express.static(DIST, { index: false, maxAge: IS_PROD ? '1h' : 0, setHeaders: (res, p) => {
+    if (p.includes('/assets/')) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    if (p.endsWith('sw.js') || p.endsWith('.webmanifest')) res.set('Cache-Control', 'no-cache');
+    if (p.includes(`${path.sep}command${path.sep}`)) { res.set('Cache-Control', 'no-cache'); res.set('X-Robots-Tag', 'noindex, nofollow'); }
+  } }));
+  app.get(/^\/command\/.*/, (req, res) => {
+    if (req.path !== '/command/') return res.redirect(302, '/command/'); // an old deep link inside the Command Center
+    res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.sendFile(path.join(DIST, 'command', 'index.html'));
+  });
   app.get('/go', (req, res, next) => (G.linkHubHtml ? G.linkHubHtml(DIST)(req, res) : next()));
   app.get(/^\/(?!api|socket\.io).*/, (req, res) => res.sendFile(path.join(DIST, 'index.html')));
 }
@@ -1480,4 +1507,4 @@ io.on('connection', (socket) => runIn(socket.data.slug, () => {
   }
 }));
 
-server.listen(PORT, () => console.log(`BuzzHub listening on :${PORT}`));
+server.listen(PORT, () => { console.log(`BuzzHub listening on :${PORT}`); startLicenseChecks(); });

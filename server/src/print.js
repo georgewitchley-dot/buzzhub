@@ -14,6 +14,7 @@ import { orderHooks } from './commerce.js';
 import { receiptData, receiptToken } from './pro.js';
 import { userFromToken, SESSION_COOKIE } from './security.js';
 import { stationFor, stationList } from './kds.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`CREATE TABLE IF NOT EXISTS print_agents (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'browser', last_seen TEXT, info TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')));
@@ -228,5 +229,5 @@ export function registerPrint({ app, staff, io, h }) {
   });
 
   // keep the queue small
-  setInterval(() => forEachLocation(() => { try { db.prepare("DELETE FROM print_jobs WHERE created_at < datetime('now','-3 days')").run(); db.prepare("UPDATE print_jobs SET status = 'failed', error = COALESCE(error, 'No print helper picked it up') WHERE status = 'queued' AND created_at < datetime('now','-30 minutes')").run(); } catch { /* table gone */ } }), 600_000).unref();
+  every('print.cleanup', 600_000, () => forEachLocation(() => { try { db.prepare("DELETE FROM print_jobs WHERE created_at < datetime('now','-3 days')").run(); db.prepare("UPDATE print_jobs SET status = 'failed', error = COALESCE(error, 'No print helper picked it up') WHERE status = 'queued' AND created_at < datetime('now','-30 minutes')").run(); } catch { /* table gone */ } }));
 }

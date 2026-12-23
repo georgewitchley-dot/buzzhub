@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -102,7 +103,7 @@ export function registerFloorLog({ staff, h }) {
       else if (v.checkDue) await fire(`cool-check:${c.id}:${v.temps.length}`, `${biz()}: temp check`, `Time to take the temperature of ${c.item}.`);
     }
   };
-  setInterval(() => forEachLocation(() => h.coolingSweep()).catch(() => {}), 60_000).unref();
+  every('cooling log', 60_000, () => forEachLocation(() => h.coolingSweep()).catch(() => {}));
 
   /* ================= online reviews ================= */
   const SOURCES = ['google', 'yelp', 'tripadvisor', 'facebook', 'opentable', 'other'];
@@ -203,7 +204,7 @@ export function registerFloorLog({ staff, h }) {
       for (const m of out.values()) if (!openIds.has(m.id)) db.prepare('INSERT INTO eightysix_log (item_id, name, price_cents, out_at) VALUES (?,?,?,?)').run(m.id, m.name, m.price_cents || 0, now);
     })();
   };
-  setInterval(() => forEachLocation(() => h.sync86()).catch(() => {}), 60_000).unref();
+  every('86 history', 60_000, () => forEachLocation(() => h.sync86()).catch(() => {}));
   // What the item usually sells in the same window on the same weekday over the four weeks before.
   const usualIn = (itemId, from, to) => {
     let q = 0;

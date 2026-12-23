@@ -544,7 +544,9 @@ export function registerSidework({ app, staff, h }) {
   });
   // The guest's side: the link on the ticket shows where things are and has one button to ask for the car.
   const byToken = (token) => { const t = typeof token === 'string' && /^[a-f0-9]{24}$/.test(token) ? db.prepare('SELECT * FROM claim_tickets WHERE token = ?').get(token) : null; if (!t) throw err('Not found', 404); return t; };
-  app.get('/api/c/:token', publicLimiter, wrap(async (req, res) => {
+  // Only ticket-shaped tokens: other /api/c/<name> pages (e.g. /api/c/marketing in team.js, registered later) must still be reached.
+  const ticketOnly = (req, res, next) => next(/^[a-f0-9]{24}$/.test(req.params.token) ? undefined : 'route');
+  app.get('/api/c/:token', ticketOnly, publicLimiter, wrap(async (req, res) => {
     const t = byToken(req.params.token);
     res.json({ business: biz(), kind: t.kind, number: t.number, status: t.status, requestedAt: t.requested_at || null, readyAt: t.ready_at || null });
   }));

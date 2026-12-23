@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, currentSlug, forEachLocation } from './db.js';
 import { stripe, stripeEnabled, dueOf } from './commerce.js';
 import { emailEnabled, emailGuest, pushToCustomer } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -276,9 +277,9 @@ export function registerPro({ app, staff, io, h }) {
     res.json({ ok: db.prepare('SELECT status FROM payments WHERE id = ?').get(p.id).status === 'paid' });
   }));
   // unpaid deposits release their slot after 30 minutes
-  setInterval(() => forEachLocation(() => {
+  every('pro.deposits', 60_000, () => forEachLocation(() => {
     const stale = db.prepare("SELECT id FROM bookings WHERE status = 'booked' AND deposit_status = 'pending' AND created_at < datetime('now','-32 minutes')").all();
     for (const b of stale) db.prepare("UPDATE bookings SET status = 'cancelled', deposit_status = 'none' WHERE id = ?").run(b.id);
     if (stale.length) notifyStaff('bookings');
-  }), 60_000).unref();
+  }));
 }

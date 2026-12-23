@@ -566,7 +566,7 @@ func (a *App) registerCommandMore(rt *router) {
 			"soFar": M{"cents": soFar, "usual": soFarUsual}, "usualDay": usualDay, "peakHour": peak})
 	})
 
-	// Each person's Command Center layout: which sections show, and in what order.
+	// Each person's Today page in the Command Center: which widgets show, and in what order.
 	rt.staff("GET /command/layout", "manager", func(c *C) error {
 		out, err := c.commandLayout()
 		if err != nil {
@@ -627,7 +627,10 @@ func (a *App) registerCommandMore(rt *router) {
 	})
 }
 
-var commandSections = []string{"switches", "sales", "hours", "charts", "products", "locations", "close", "rules", "live", "needs", "jumps"}
+var commandSections = []string{"needs", "kpi", "hours", "autopilot", "chart", "best", "products", "close", "rules", "live", "locations"}
+
+// commandShown is the standard layout; the other widgets start hidden.
+var commandShown = map[string]bool{"needs": true, "kpi": true, "hours": true, "autopilot": true}
 
 // commandLayout is layoutOf(): the saved order first (unknown or repeated ids dropped), then any section not saved yet.
 func (c *C) commandLayout() (M, error) {
@@ -660,7 +663,7 @@ func (c *C) commandLayout() (M, error) {
 	}
 	for _, id := range commandSections {
 		if !seen[id] {
-			out = append(out, M{"id": id, "hidden": false})
+			out = append(out, M{"id": id, "hidden": !commandShown[id]})
 		}
 	}
 	return M{"sections": out, "custom": r != nil}, nil

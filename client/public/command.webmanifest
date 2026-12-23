@@ -1,13 +1,22 @@
 {
   "name": "BuzzHub Command Center",
   "short_name": "Command",
-  "start_url": "/command",
-  "scope": "/command",
+  "start_url": "/command/",
+  "scope": "/command/",
   "display": "standalone",
-  "background_color": "#0f1015",
-  "theme_color": "#0f1015",
+  "background_color": "#08121c",
+  "theme_color": "#08121c",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
   ]
 }

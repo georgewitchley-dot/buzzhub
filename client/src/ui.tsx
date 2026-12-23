@@ -18,6 +18,7 @@ const P = {
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2',
   x: 'M6 6l12 12M18 6L6 18',
+  more: 'M4 6h16M4 12h16M4 18h10',
   check: 'M5 12l5 5L20 7',
   back: 'M15 18l-6-6 6-6',
   chevron: 'M9 6l6 6-6 6',

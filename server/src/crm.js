@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, currentTz, currentSlug, forEachLocation, getJwtSecret } from './db.js';
 import { pushToCustomer, pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
@@ -277,7 +278,7 @@ export function registerCrm({ app, staff, h }) {
   }));
 
   // jobs: automatic offers once a day after 10am local; summaries and checks every 10 minutes
-  setInterval(() => forEachLocation(async () => {
+  every('crm job', 10 * 60_000, () => forEachLocation(async () => {
     try {
       await checkAnomalies(); await maybeDailySummary();
       const s = getSettings(); const today = localToday();
@@ -286,5 +287,5 @@ export function registerCrm({ app, staff, h }) {
         await runFlows();
       }
     } catch (e) { console.error('crm job', e.message); }
-  }), 10 * 60_000).unref();
+  }));
 }

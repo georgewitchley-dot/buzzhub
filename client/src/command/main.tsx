@@ -1,0 +1,753 @@
+// BuzzHub Command Center (/command/): the owner's console, separate from the store app and the guest pages.
+// Owners and managers sign in with their own email and password. Six areas, Today first. Today, the Autopilot
+// switches and the "Handled for you" feed use the same data the Watchkeel link sends (/api/staff/command/autopilot).
+import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './cc.css';
+
+/* ---------- api ---------- */
+class ApiError extends Error { status?: number; data: any; constructor(m: string, s?: number, d?: any) { super(m); this.status = s; this.data = d; } }
+const currentLoc = () => { try { return localStorage.getItem('bh_loc'); } catch { return null; } };
+const setLoc = (slug: string) => { try { if (slug && slug !== 'main') localStorage.setItem('bh_loc', slug); else localStorage.removeItem('bh_loc'); } catch { /* private mode */ } };
+async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const loc = currentLoc();
+  const res = await fetch(`/api${path}`, {
+    method: opts.method || 'GET', credentials: 'same-origin',
+    headers: { 'X-BuzzHub': '1', ...(loc ? { 'X-Location': loc } : {}), ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data);
+  return data;
+}
+const safe = <T,>(p: Promise<T>) => p.catch(() => null as T | null);
+
+/* ---------- formatting ---------- */
+let CUR = 'USD';
+const money = (c: number | null | undefined) => new Intl.NumberFormat(undefined, { style: 'currency', currency: CUR }).format((c || 0) / 100);
+const moneyShort = (c: number) => (Math.abs(c) >= 1_000_000 ? new Intl.NumberFormat(undefined, { style: 'currency', currency: CUR, maximumFractionDigits: 0 }).format(c / 100) : money(c));
+const sqlDate = (s: string | null) => (s ? new Date(`${s.replace(' ', 'T')}${/Z|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z'}`) : null);
+function ago(at: string | Date | null | undefined, now = Date.now()) {
+  const d = at instanceof Date ? at : at ? new Date(at) : null;
+  if (!d || Number.isNaN(+d)) return '';
+  const m = Math.round((now - +d) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+const clockOf = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const EVERY: Record<string, string> = { '15s': 'every 15 seconds', '20s': 'every 20 seconds', '30s': 'every 30 seconds', '1m': 'every minute', '2m': 'every 2 minutes', '5m': 'every 5 minutes', '10m': 'every 10 minutes', '15m': 'every 15 minutes', '30m': 'every 30 minutes', '1h': 'every hour', '6h': 'every 6 hours' };
+const pct = (now: number, before: number) => (before ? Math.round(((now - before) * 100) / before) : null);
+function Change({ now, before, label }: { now: number; before: number; label: string }) {
+  const p = pct(now, before);
+  if (p === null) return <small>{now ? `nothing ${label}` : 'no sales yet'}</small>;
+  return <small><span className={p >= 0 ? 'up' : 'down'}>{p >= 0 ? '▲' : '▼'} {Math.abs(p)}%</span> vs {label}</small>;
+}
+
+/* ---------- areas ---------- */
+type User = { id: number; name: string; role: string };
+const RANK: Record<string, number> = { staff: 1, manager: 2, owner: 3 };
+const ICON: Record<string, string> = {
+  today: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+  sales: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+  menu: 'M5 6h14M5 12h14M5 18h9',
+  store: 'M3 9l1.6-5h14.8L21 9M4 9v11h16V9M9.5 20v-6h5v6M3 9h18',
+  autopilot: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5',
+  setup: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+};
+type Area = { id: string; label: string; sections: [string, string][] };
+const areasFor = (multi: boolean, owner: boolean): Area[] => [
+  { id: 'today', label: 'Today', sections: [['', 'Today']] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close']] },
+  { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
+  { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
+];
+function useHash() {
+  const read = () => { const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')); const [a, s = ''] = h.split('/'); return { area: a || 'today', section: s }; };
+  const [r, setR] = useState(read);
+  useEffect(() => { const on = () => { setR(read()); window.scrollTo(0, 0); }; window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
+  return r;
+}
+const href = (area: string, section = '') => `#${area}${section ? `/${section}` : ''}`;
+
+function Mark({ size = 30 }: { size?: number }) {
+  return <svg className="mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true"><path d="M5 11l4.5 11L16 13l6.5 9L27 11" /><circle cx="16" cy="6.5" r="2.2" /></svg>;
+}
+const Ico = ({ id }: { id: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[id]} /></svg>;
+function Sw({ on, label, onChange, disabled }: { on: boolean; label: string; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return <span className="sw"><input type="checkbox" role="switch" checked={on} aria-label={label} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><span /></span>;
+}
+
+/* ---------- app ---------- */
+function App() {
+  const [business, setBusiness] = useState<any>(null);
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const signOut = useCallback(() => setUser(null), []);
+  useEffect(() => {
+    api('/public/business').then((b) => { setBusiness(b); if (b?.currency) CUR = b.currency; if (b?.name) document.title = `Command Center · ${b.name}`; }).catch(() => {});
+    api('/auth/me').then((r) => setUser(r.user)).catch(() => setUser(null));
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/command/sw.js', { scope: '/command/' }).catch(() => {});
+  }, []);
+  if (user === undefined) return <div className="login"><div className="load"><Mark />Loading</div></div>;
+  if (!user || RANK[user.role] < RANK.manager) return <SignIn business={business} staffOnly={Boolean(user)} onIn={setUser} />;
+  return <Console business={business} user={user} onOut={signOut} />;
+}
+
+function SignIn({ business, staffOnly, onIn }: { business: any; staffOnly: boolean; onIn: (u: User) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [msg, setMsg] = useState(staffOnly ? 'The Command Center is for owners and managers.' : '');
+  const [busy, setBusy] = useState(false);
+  const done = (r: any) => {
+    if (r.needs2fa) { setTicket(r.ticket); setMsg(''); return; }
+    if (RANK[r.user?.role] >= RANK.manager) onIn(r.user); else setMsg('The Command Center is for owners and managers.');
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setMsg('');
+    try {
+      done(ticket ? await api('/auth/2fa', { method: 'POST', body: { ticket, code } }) : await api('/auth/password', { method: 'POST', body: { email, password } }));
+    } catch (x: any) {
+      setMsg(x.data?.deviceApproval ? `This phone or computer needs the owner's approval first (code ${x.data.code}).` : x.message);
+      if (ticket && /PIN again|too long/i.test(x.message)) { setTicket(null); setCode(''); setMsg('That took too long. Sign in again.'); }
+    } finally { setBusy(false); }
+  };
+  return (
+    <main className="login">
+      <form className="login-box" onSubmit={submit}>
+        <Mark size={44} />
+        <p className="lead">{business?.name ? `${business.name} Command Center` : 'BuzzHub Command Center'}</p>
+        <h1>{ticket ? 'One more step.' : 'Check on the business.'}</h1>
+        {ticket ? (
+          <>
+            <label>Code from your authenticator app, or a recovery code
+              <input className="code-in" value={code} onChange={(e) => setCode(e.target.value.trim())} inputMode="numeric" autoComplete="one-time-code" autoFocus maxLength={12} />
+            </label>
+            <button className="btn" disabled={busy || code.length < 6}>Continue</button>
+            <button type="button" className="ghost" style={{ justifyContent: 'center' }} onClick={() => { setTicket(null); setCode(''); }}>Back</button>
+          </>
+        ) : (
+          <>
+            <label>Email<input type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+            <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+            <button className="btn" disabled={busy || !email.trim() || !password}>{busy ? 'Signing in' : 'Sign in'}</button>
+          </>
+        )}
+        <p className="err" role="alert">{msg}</p>
+        <p className="hint">At the store, use your PIN on the terminal. To sign in here, set your email and password in the back office under Security.</p>
+      </form>
+    </main>
+  );
+}
+
+type Need = { id: string; severity: 'urgent' | 'soon' | 'info'; title: string; detail?: string; at?: string | null; path?: string; href?: string; action?: { label: string; run: () => Promise<any>; done: string } };
+
+function Console({ business, user, onOut }: { business: any; user: User; onOut: () => void }) {
+  const { area, section } = useHash();
+  const [d, setD] = useState<any>(null);
+  const [at, setAt] = useState<Date | null>(null);
+  const [now, setNow] = useState(new Date());
+  const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
+  const [busy, setBusy] = useState('');
+  const [offline, setOffline] = useState(false);
+  const isOwner = user.role === 'owner';
+  const load = useCallback(async () => {
+    try {
+      const ap = await api('/staff/command/autopilot');
+      const [ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout] = await Promise.all([
+        safe(api('/staff/command/overview')), safe(api('/staff/locations')), safe(api('/staff/dashboard')), safe(api('/staff/shifts')), safe(api('/staff/service-log')),
+        safe(api('/staff/fair-schedule')), safe(api('/staff/supplier-contracts')), safe(api('/staff/meters')), safe(api('/staff/donations')),
+        isOwner ? safe(api('/staff/pay-rates')) : null, safe(api('/staff/no-shows')), safe(api('/staff/substitutions')), safe(api('/staff/hours-wanted')),
+        safe(api('/staff/me/login')), isOwner ? safe(api('/staff/command-logins')) : null,
+        safe(api('/staff/license')), safe(api('/staff/command/hours')), safe(api('/staff/command/layout')),
+      ]);
+      setD({ ap, ov, locs, dash, shifts, slog, fair, contracts, meters, dons, rates, noshows, subs, hours, login, logins, lic, hc, layout }); setAt(new Date()); setOffline(false);
+    } catch (e: any) {
+      if (e?.status === 401 || e?.status === 403) onOut(); else setOffline(true);
+    }
+  }, [isOwner, onOut]);
+  useEffect(() => { load(); const t = setInterval(load, 60_000); const c = setInterval(() => setNow(new Date()), 30_000); return () => { clearInterval(t); clearInterval(c); }; }, [load]);
+  useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 3200); return () => clearTimeout(t); }, [toast]);
+  const act = async (key: string, fn: () => Promise<any>, done: string) => {
+    setBusy(key);
+    try { await fn(); setToast({ text: done }); await load(); } catch (e: any) { setToast({ text: e?.message || 'That did not work', err: true }); } finally { setBusy(''); }
+  };
+  const out = () => api('/auth/logout', { method: 'POST' }).catch(() => {}).finally(onOut);
+
+  const multi = (d?.locs?.locations?.length || 0) > 1;
+  const areas = useMemo(() => areasFor(multi, isOwner), [multi, isOwner]);
+  const here = areas.find((a) => a.id === area) || areas[0];
+  const sec = here.sections.find(([k]) => k === section) || here.sections[0];
+  const needs = useMemo(() => (d ? buildNeeds(d, isOwner) : []), [d, isOwner]);
+  const urgent = needs.filter((n) => n.severity === 'urgent').length;
+  const ctx = { d, setD, user, isOwner, busy, act, now, at, needs, load, setToast, multi };
+  const title = here.id === 'today' ? 'Today' : sec[1];
+
+  return (
+    <div className="app">
+      <aside className="side">
+        <div className="brand"><Mark size={34} /><span><b>{business?.name || 'BuzzHub'}</b><small>Command Center</small></span></div>
+        <nav className="areas" aria-label="Areas">
+          {areas.map((a) => (
+            <a key={a.id} href={href(a.id)} className={a.id === here.id ? 'on' : ''} aria-current={a.id === here.id ? 'page' : undefined}>
+              <Ico id={a.id} />{a.label}{a.id === 'today' && urgent > 0 && <span className="count" aria-label={`${urgent} urgent`}>{urgent}</span>}
+            </a>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <p className={`watch ${offline ? 'off' : ''}`}><span className="watch-dot" aria-hidden="true" />{offline ? 'Reconnecting' : at ? `Updated ${clockOf(at)}` : 'Connecting'}</p>
+          <a className="side-link" href="/" target="_blank" rel="noopener">Open back office ↗</a>
+          <span className="side-link" style={{ cursor: 'default' }}>{user.name}, {user.role}</span>
+          <button className="side-link" type="button" onClick={out}>Sign out</button>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="top">
+          <div className="top-row">
+            <div className="top-left">
+              <a className="m-mark" href={href('today')} aria-label="Today"><Mark size={28} /></a>
+              {here.id !== 'today' && <p className="crumb">{here.label}</p>}
+              <h1>{title}</h1>
+            </div>
+            <div className="top-right">
+              {offline && <span className="tag warn">Offline</span>}
+              <span className="clock">{clockOf(now)}</span>
+            </div>
+          </div>
+          {here.sections.length > 1 && (
+            <nav className="subtabs" aria-label="Sections">
+              {here.sections.map(([k, label]) => <a key={k || 'main'} href={href(here.id, k)} className={k === sec[0] ? 'on' : ''} aria-current={k === sec[0] ? 'page' : undefined}>{label}</a>)}
+            </nav>
+          )}
+        </header>
+        {d?.lic?.configured && d.lic.banner && (
+          <p className={`lic-banner ${d.lic.mode !== 'full' ? 'off' : ''}`} role="status">
+            {d.lic.mode === 'readonly' ? <b>Read-only. </b> : d.lic.mode === 'suspended' ? <b>Suspended. </b> : null}{d.lic.banner}
+          </p>
+        )}
+        {!d ? <div className="load"><Mark />{offline ? 'Waiting for a connection' : 'Loading'}</div> : (
+          <div className="view">
+            {here.id === 'today' && <Today {...ctx} />}
+            {here.id === 'sales' && <Sales {...ctx} section={sec[0]} />}
+            {here.id === 'menu' && <Menu {...ctx} section={sec[0]} />}
+            {here.id === 'store' && <Store {...ctx} section={sec[0]} />}
+            {here.id === 'autopilot' && <Autopilot {...ctx} section={sec[0]} />}
+            {here.id === 'setup' && <Setup {...ctx} section={sec[0]} out={out} />}
+          </div>
+        )}
+      </main>
+      <nav className="tabbar" aria-label="Areas">
+        {areas.map((a) => (
+          <a key={a.id} href={href(a.id)} className={a.id === here.id ? 'on' : ''} aria-current={a.id === here.id ? 'page' : undefined}>
+            <Ico id={a.id} /><span>{a.label}</span>{a.id === 'today' && urgent > 0 && <b className="count">{urgent}</b>}
+          </a>
+        ))}
+      </nav>
+      {toast && <div className={`toast ${toast.err ? 'err' : ''}`} role="status">{toast.text}</div>}
+    </div>
+  );
+}
+
+/* What needs the owner: the server's list (the same one Watchkeel gets) plus the back-office counts the
+   Command Center always showed. */
+function buildNeeds(d: any, isOwner: boolean): Need[] {
+  const server: Need[] = (d.ap?.needs || []).map((n: any) => ({ ...n }));
+  for (const n of server) {
+    if (n.id.endsWith(':online-paused')) n.action = { label: 'Resume', run: () => api('/staff/rush/pause', { method: 'POST', body: { minutes: 0 } }), done: 'Online orders resumed' };
+    if (n.id.startsWith('job:') && isOwner && (d.ap?.jobs || []).some((j: any) => j.key === n.id.slice(4) && j.scope === 'platform')) { const key = n.id.slice(4); n.action = { label: 'Run now', run: () => api(`/staff/command/jobs/${key}`, { method: 'POST', body: { run: true } }), done: 'Ran it' }; }
+  }
+  const m = (c: number) => money(c);
+  const extra: [number, Need['severity'], string, string, string][] = [
+    [d.slog?.unsigned || 0, 'soon', 'alcohol service entries to sign', 'Sign them in the service log.', '/service-log'],
+    [d.fair?.totals?.owedCents ? 1 : 0, 'soon', `Predictability pay owed this week (${m(d.fair?.totals?.owedCents || 0)})`, 'From late schedule changes.', '/fair-schedule'],
+    [d.contracts?.expiring || 0, 'soon', 'supplier contracts ending soon', 'Renew or replace them.', '/supplier-contracts'],
+    [d.contracts?.overCents ? 1 : 0, 'soon', `Billed over agreed prices (${m(d.contracts?.overCents || 0)})`, 'Check the supplier invoices.', '/supplier-contracts'],
+    [d.meters?.spikes || 0, 'soon', 'utility meters jumping', 'Readings well above normal.', '/meters'],
+    [(d.subs?.active || []).filter((x: any) => x.warn).length, 'soon', 'ingredient swaps that add an allergen', 'Tell the team and update allergen info.', '/substitutions'],
+    [d.dons?.counts?.new || 0, 'info', 'donation requests to answer', 'Waiting for a yes or no.', '/donations'],
+    [isOwner ? d.rates?.due || 0 : 0, 'info', 'pay reviews due', 'Review pay rates.', '/pay-rates'],
+    [d.noshows?.upcoming?.length || 0, 'info', 'bookings from repeat no-shows', 'Consider a deposit or a call.', '/no-shows'],
+    [(d.hours?.totals?.over || 0) + (d.hours?.totals?.under || 0), 'info', 'people scheduled outside the hours they want', 'Adjust the schedule.', '/hours-wanted'],
+  ];
+  const fromBack: Need[] = extra.filter(([n]) => n > 0).map(([n, severity, label, detail, to]) => ({
+    id: `back:${to}:${label}`, severity, title: /^[A-Z]/.test(label) ? label : `${n} ${label}`, detail, href: to,
+  }));
+  const rank = { urgent: 0, soon: 1, info: 2 };
+  return [...server, ...fromBack].sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+const SEV_LABEL = { urgent: 'Urgent', soon: 'Soon', info: 'For you to know' };
+function NeedsBox({ needs, at, now, busy, act }: any) {
+  const urgent = needs.filter((n: Need) => n.severity === 'urgent').length;
+  return (
+    <section className="needs-box" aria-labelledby="needs-h">
+      <div className="needs-head">
+        <h2 id="needs-h">Needs you</h2>
+        <p className="needs-sum">
+          <span>{needs.length} {needs.length === 1 ? 'item' : 'items'}</span>
+          {urgent > 0 && <span className="n-urgent">{urgent} urgent</span>}
+          {at && <span className="faint">Checked {clockOf(at)}</span>}
+        </p>
+      </div>
+      {!needs.length ? (
+        <div className="allclear"><span className="allclear-mark" aria-hidden="true" /><div><h3>All clear</h3><p>Nothing is waiting on you. Autopilot keeps watch and this list fills in if something comes up.</p></div></div>
+      ) : (
+        <ul className="needs">
+          {needs.map((n: Need) => {
+            const age = n.at && Math.abs(+now - +new Date(n.at)) > 120_000 ? ago(n.at, +now) : '';
+            return (
+              <li key={n.id} className={`need sev-${n.severity}`}>
+                <span className="need-sev"><i aria-hidden="true" />{SEV_LABEL[n.severity]}</span>
+                <div className="need-main"><h3 className="need-title">{n.title}</h3>{n.detail && <p>{n.detail}</p>}</div>
+                <span className="need-age">{age}</span>
+                <div className="need-act">
+                  {n.action && <button className="btn sm" disabled={busy === n.id} onClick={() => act(n.id, n.action!.run, n.action!.done)}>{n.action.label}</button>}
+                  {n.href ? <a className="ghost sm" href={n.href} target="_blank" rel="noopener">Open</a> : <a className="ghost sm" href={(n.path || '#today').replace(/^\/command\//, '')}>Open</a>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function KpiStrip({ d }: any) {
+  const S = d.ov?.sales; const k = Object.fromEntries((d.ap?.kpis || []).map((x: any) => [x.key, x]));
+  const one = !(d.locs?.locations?.length > 1);
+  return (
+    <div className="strip" role="list" aria-label="Key numbers">
+      <div className="kpi" role="listitem"><span>Sales today</span><b>{moneyShort(k.sales_today?.value || 0)}</b>{one && S ? <Change now={S.today.cents} before={S.yesterday.cents} label="yesterday" /> : <small>all locations</small>}</div>
+      <div className="kpi" role="listitem"><span>Last 7 days</span><b>{moneyShort(k.sales_7d?.value || 0)}</b>{one && S ? <Change now={S.week.cents} before={S.weekBefore.cents} label="the 7 before" /> : <small>all locations</small>}</div>
+      <div className="kpi" role="listitem"><span>Average check, 30 days</span><b>{money(k.avg_check_30d?.value || 0)}</b><small>{S ? `${S.month.checks} checks paid` : ' '}</small></div>
+      <div className="kpi" role="listitem"><span>Open orders</span><b>{k.open_orders?.value ?? 0}</b><small>{d.shifts?.onNow ? `${d.shifts.onNow.length} on the clock` : ' '}</small></div>
+      <div className={`kpi ${k.sold_out?.value ? 'bad' : ''}`} role="listitem"><span>Sold out</span><b>{k.sold_out?.value ?? 0}</b><small>{d.ov ? `${d.ov.products.active} on the menu` : ' '}</small></div>
+    </div>
+  );
+}
+
+function jobState(j: any): [string, string] {
+  if (!j.enabled) return ['Off', ''];
+  if (j.streak >= 3) return ['Failing', 'bad'];
+  if (j.lastErr) return ['Error', 'warn'];
+  if (!j.lastRun) return ['Waiting', ''];
+  return ['OK', 'ok'];
+}
+/* Account jobs (reminders, alerts, clean-ups for each location's own guests and team) are switched by each location's
+   owner in Settings > Automations, so here they show health only. Platform jobs keep their switch and Run now. */
+const isPlatform = (j: any) => j.scope === 'platform';
+const offIn = (n: number) => (n ? `Off in ${n} location${n === 1 ? '' : 's'}` : 'Set in each location');
+function JobRow({ j, isOwner, busy, act, now, full }: any) {
+  const [state, tone] = jobState(j);
+  const toggle = (on: boolean) => act(`j${j.key}`, () => api(`/staff/command/jobs/${j.key}`, { method: 'POST', body: { enabled: on } }), `${j.name} is ${on ? 'on' : 'off'}`);
+  return (
+    <div className="row">
+      <div className="grow">
+        <div className="row-t">{j.name}<span className={`tag ${tone}`}>{state}</span></div>
+        {full && <p className="row-d">{j.desc}</p>}
+        <p className={`row-m ${j.lastErr ? 'bad' : ''}`}>{EVERY[j.every] || j.every}{j.lastRun ? `, last ran ${ago(j.lastRun, +now)}` : ', has not run yet'}{j.lastErr ? `. ${j.lastErr}` : ''}</p>
+      </div>
+      {!isPlatform(j) ? <div className="row-acts"><span className="dim" style={{ fontSize: 12.5 }}>{offIn(j.accountsOff || 0)}</span></div> : <div className="row-acts">
+        {full && isOwner && <button className="ghost sm d-only" disabled={busy === `r${j.key}`} onClick={() => act(`r${j.key}`, () => api(`/staff/command/jobs/${j.key}`, { method: 'POST', body: { run: true } }), `${j.name} ran`)}>{busy === `r${j.key}` ? 'Running' : 'Run now'}</button>}
+        <Sw on={j.enabled} label={`${j.name} ${j.enabled ? 'on' : 'off'}`} disabled={!isOwner || busy === `j${j.key}`} onChange={toggle} />
+      </div>}
+    </div>
+  );
+}
+function Feed({ feed, now, limit }: any) {
+  const list = limit ? feed.slice(0, limit) : feed;
+  if (!list.length) return <p className="empty">Nothing yet. When a job changes something, such as sending a reminder or closing a paid tab, it shows here.</p>;
+  return <ul className="feedlog">{list.map((f: any, i: number) => <li key={`${f.at}${i}`}><time dateTime={f.at}>{ago(f.at, +now)}</time><span>{f.text}</span></li>)}</ul>;
+}
+function apCounts(jobs: any[], now: Date) {
+  return {
+    on: jobs.filter((j) => j.enabled).length, off: jobs.filter((j) => isPlatform(j) && !j.enabled).length,
+    failing: jobs.filter((j) => j.enabled && j.streak >= 3).length,
+    hour: jobs.filter((j) => j.lastRun && +now - +new Date(j.lastRun) < 3_600_000).length,
+  };
+}
+
+function Today(p: any) {
+  const { d, setD, needs, at, now, busy, act, isOwner, multi } = p;
+  const [arranging, setArranging] = useState(false);
+  const jobs = d.ap?.jobs || []; const c = apCounts(jobs, now);
+  const watch = jobs.filter((j: any) => (isPlatform(j) && !j.enabled) || j.streak > 0 || j.lastErr).slice(0, 6);
+  const W = (id: string, title: string, link: [string, string] | null, body: React.ReactNode) => (
+    <section className="sec" aria-labelledby={`w-${id}`}>
+      <div className="sec-head"><h2 id={`w-${id}`}>{title}</h2><span className="grow" />{link && <a className="ghost sm" href={link[1]}>{link[0]}</a>}</div>
+      {body}
+    </section>
+  );
+  const widgets: Record<string, () => React.ReactNode> = {
+    needs: () => <NeedsBox needs={needs} at={at} now={now} busy={busy} act={act} />,
+    kpi: () => W('kpi', 'Key numbers', ['Sales', href('sales')], <KpiStrip d={d} />),
+    hours: () => (d.hc ? W('hours', 'Sales by the hour', ['Sales', href('sales')], <HourCurve hc={d.hc} />) : null),
+    autopilot: () => (
+      <section className="sec auto" aria-labelledby="ap-h">
+        <div className="sec-head"><h2 id="ap-h">Autopilot</h2><span className="dim grow" style={{ fontSize: 13 }}>{jobs.length} jobs run on their own, day and night</span><a className="ghost sm" href={href('autopilot')}>All jobs</a></div>
+        <div>
+          <dl className="ap-counts">
+            <div><dt>On</dt><dd>{c.on}</dd></div>
+            <div className={c.off ? 'c-warn' : ''}><dt>Off</dt><dd>{c.off}</dd></div>
+            <div className={c.failing ? 'c-bad' : ''}><dt>Failing</dt><dd>{c.failing}</dd></div>
+            <div><dt>Ran this hour</dt><dd>{c.hour}</dd></div>
+          </dl>
+          {watch.length ? <div className="rows">{watch.map((j: any) => <JobRow key={j.key} j={j} isOwner={isOwner} busy={busy} act={act} now={now} />)}</div>
+            : <p className="dim" style={{ fontSize: 13 }}>Every job is on and its last run went fine.</p>}
+        </div>
+        <div className="ap-feed"><h3 className="sec-sub" style={{ marginTop: 8 }}>Handled for you</h3><Feed feed={d.ap?.feed || []} now={now} limit={8} /></div>
+      </section>
+    ),
+    chart: () => (d.ov ? W('chart', 'Sales, last 14 days', ['Sales', href('sales')], <DaysChart ov={d.ov} />) : null),
+    best: () => W('best', 'Best sellers and customers', ['More', href('sales', 'best')], <Sales d={d} section="best" busy={busy} act={act} />),
+    products: () => W('products', 'Products', ['Menu', href('menu')], <Menu d={d} section="" busy={busy} act={act} />),
+    close: () => W('close', 'Last close', null, <Store d={d} section="close" />),
+    rules: () => W('rules', 'Price rules', null, <Menu d={d} section="prices" busy={busy} act={act} />),
+    live: () => W('live', 'Live now', ['Store', href('store')], <Store d={d} section="" />),
+    locations: () => (multi ? W('locations', 'Your locations', null, <Sales d={d} section="locations" busy={busy} act={act} />) : null),
+  };
+  const order: { id: string; hidden: boolean }[] = d.layout?.sections || DEFAULT_WIDGETS;
+  return (
+    <>
+      <div className="w-bar"><span className="dim">{arranging ? 'Choose what Today shows and in what order. Saved just for you.' : ''}</span>
+        <button className="ghost sm" onClick={() => setArranging(!arranging)} aria-pressed={arranging}>{arranging ? 'Close' : 'Customize'}</button></div>
+      {arranging && <Arrange layout={order} multi={multi} onDone={(l: any) => { if (l) setD({ ...d, layout: l }); setArranging(false); }} />}
+      {order.filter((x) => !x.hidden && widgets[x.id]).map((x) => <div key={x.id} className="w-slot">{widgets[x.id]()}</div>)}
+    </>
+  );
+}
+
+const WIDGET_NAMES: Record<string, [string, string]> = {
+  needs: ['Needs you', 'What is waiting on you'], kpi: ['Key numbers', 'Sales, checks and labor today'], hours: ['Sales by the hour', 'Today against a normal day'],
+  autopilot: ['Autopilot', 'Jobs that run on their own'], chart: ['Sales, last 14 days', 'Day by day'], best: ['Best sellers', 'Top dishes and customers, 30 days'],
+  products: ['Products', 'Sold out, running low and turned off'], close: ['Last close', 'Checklists, drawer and temperatures'], rules: ['Price rules', 'Happy hour and timed prices'],
+  live: ['Live now', 'Open orders, staff on the clock, tips'], locations: ['Your locations', 'Every location today'],
+};
+const DEFAULT_WIDGETS = ['needs', 'kpi', 'hours', 'autopilot', 'chart', 'best', 'products', 'close', 'rules', 'live', 'locations']
+  .map((id, i) => ({ id, hidden: i > 3 }));
+
+/** Choose which widgets Today shows and their order; saved per person on the server. */
+function Arrange({ layout, multi, onDone }: { layout: any[]; multi: boolean; onDone: (l: any) => void }) {
+  const [list, setList] = useState<any[]>(layout.map((x) => ({ ...x })));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const move = (i: number, by: number) => { const n = [...list]; const j = i + by; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; setList(n); };
+  const save = async (reset?: boolean) => {
+    setBusy(true); setMsg('');
+    try { onDone(await api('/staff/command/layout', reset ? { method: 'DELETE' } : { method: 'PUT', body: { sections: list } })); } catch (e: any) { setMsg(e?.message || 'That did not work'); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card"><h2>Customize Today</h2>
+      <div className="rows">{list.map((x, i) => (
+        <div key={x.id} className="row">
+          <div className="grow"><div className="row-t">{WIDGET_NAMES[x.id]?.[0] || x.id}</div><p className="row-m">{WIDGET_NAMES[x.id]?.[1]}{x.id === 'locations' && !multi ? ' (shows when you have more than one)' : ''}</p></div>
+          <div className="row-acts">
+            <button className="ghost sm" aria-label={`Move ${WIDGET_NAMES[x.id]?.[0]} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button className="ghost sm" aria-label={`Move ${WIDGET_NAMES[x.id]?.[0]} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>↓</button>
+            <Sw on={!x.hidden} label={`Show ${WIDGET_NAMES[x.id]?.[0]}`} onChange={(v) => setList(list.map((y) => (y.id === x.id ? { ...y, hidden: !v } : y)))} />
+          </div>
+        </div>
+      ))}</div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      <div className="w-bar" style={{ marginTop: 16 }}>
+        <button className="ghost sm" disabled={busy} onClick={() => save(true)}>Back to the standard layout</button>
+        <span><button className="ghost sm" disabled={busy} onClick={() => onDone(null)}>Cancel</button> <button className="btn sm" disabled={busy} onClick={() => save()}>Save</button></span>
+      </div>
+    </section>
+  );
+}
+
+const hourShort = (h: number) => (h === 0 ? '12a' : h < 12 ? `${h}a` : h === 12 ? '12p' : `${h - 12}p`);
+const hourLong = (h: number) => (h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? '12 pm' : `${h - 12} pm`);
+/** Today's sales hour by hour, with a dashed marker for a normal day (same weekday, last four weeks). */
+function HourCurve({ hc }: { hc: any }) {
+  const used = hc.hours.filter((x: any) => x.cents > 0 || x.usual > 0).map((x: any) => x.h);
+  const from = used.length ? Math.min(...used, hc.hourNow) : Math.max(0, hc.hourNow - 6);
+  const to = used.length ? Math.max(...used, hc.hourNow) : Math.min(23, hc.hourNow + 6);
+  const rows = hc.hours.filter((x: any) => x.h >= from && x.h <= to);
+  const top = Math.max(1, ...rows.map((x: any) => Math.max(x.cents, x.usual)));
+  const pc = hc.soFar.usual ? Math.round(((hc.soFar.cents - hc.soFar.usual) * 100) / hc.soFar.usual) : null;
+  return (
+    <div>
+      <div className="chart hours" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }} role="img" aria-label="Sales by the hour today against a normal day">
+        {rows.map((x: any) => (
+          <div key={x.h} className={x.h === hc.hourNow ? 'today' : ''} title={`${hourLong(x.h)}: ${money(x.cents)} today${hc.weeks ? `, usually ${money(x.usual)}` : ''}`}>
+            <span className="col">
+              <span className="bar" style={{ height: `${x.h > hc.hourNow ? 0 : Math.max(x.cents ? 3 : 0, (x.cents / top) * 100)}%` }} />
+              {hc.weeks > 0 && x.usual > 0 && <i className="usual" style={{ bottom: `${(x.usual / top) * 100}%` }} />}
+            </span>
+            <small>{hourShort(x.h)}</small>
+          </div>
+        ))}
+      </div>
+      <p className="row-m" style={{ marginTop: 10 }}>
+        So far {money(hc.soFar.cents)}{hc.weeks > 0 ? `; a normal ${hc.weekday} has ${money(hc.soFar.usual)} by now${pc !== null ? ` (${pc >= 0 ? '▲' : '▼'} ${Math.abs(pc)}%)` : ''} and ${money(hc.usualDay)} for the day` : '. A normal day shows here once there are past weeks to compare'}{hc.peakHour !== null ? `. Busiest around ${hourLong(hc.peakHour)}.` : '.'}
+      </p>
+    </div>
+  );
+}
+
+function DaysChart({ ov }: { ov: any }) {
+  const max = Math.max(1, ...ov.days.map((x: any) => x.cents));
+  return (
+    <div className="chart" role="img" aria-label="Sales by day for the last 14 days">
+      {ov.days.map((x: any) => (
+        <div key={x.d} className={x.d === ov.today ? 'today' : ''} title={`${x.d}: ${money(x.cents)}, ${x.checks} checks`}>
+          <span className="bar" style={{ height: `${Math.max(x.cents ? 3 : 0, (x.cents / max) * 100)}%` }} /><small>{Number(x.d.slice(8))}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const SOURCE: Record<string, string> = { staff: 'In store', table: 'Table QR', guest: 'Waitlist pre-order', online: 'Online', delivery: 'Delivery', kiosk: 'Kiosk' };
+function Sales({ d, section, busy, act }: any) {
+  const ov = d.ov; const S = ov?.sales;
+  if (!ov) return <p className="empty">Sales aren't available right now.</p>;
+  if (section === 'best') {
+    return (
+      <div className="cols">
+        <section className="card"><h2>Best sellers <small>last 30 days</small></h2>
+          {!ov.top.length ? <p className="empty">No sales yet.</p> : <ol className="rank">{ov.top.map((t: any, i: number) => <li key={t.name}><span>{i + 1}</span><span>{t.name}</span><b>{t.qty} sold</b></li>)}</ol>}
+        </section>
+        <section className="card"><h2>Customers</h2>
+          <div className="strip"><div className="kpi"><span>Customers</span><b>{ov.customers.total}</b></div><div className="kpi"><span>New, 30 days</span><b>{ov.customers.new30}</b></div></div>
+        </section>
+      </div>
+    );
+  }
+  if (section === 'locations') {
+    return (
+      <section className="card"><h2>Your locations <small>today</small></h2>
+        <div className="rows">{(d.locs?.locations || []).map((l: any) => (
+          <div key={l.slug} className="row">
+            <div className="grow"><div className="row-t">{l.name}{l.slug === d.locs.current && <span className="tag info">Showing</span>}</div><p className="row-m">{l.orders} checks, {l.openOrders} open, {l.onClock} on the clock{l.rating7 ? `, ${l.rating7}★` : ''}</p></div>
+            <div className="row-acts"><span className="v">{money(l.salesCents)}</span>
+              {l.slug !== d.locs.current && <button className="ghost sm" disabled={busy === `l${l.slug}`} onClick={() => act(`l${l.slug}`, async () => { await api('/staff/locations/switch', { method: 'POST', body: { slug: l.slug } }); setLoc(l.slug); window.location.reload(); }, `Showing ${l.name}`)}>Show</button>}
+            </div>
+          </div>
+        ))}</div>
+      </section>
+    );
+  }
+  const chanTotal = ov.channels.reduce((a: number, x: any) => a + x.cents, 0) || 1;
+  return (
+    <>
+      <div className="strip">
+        <div className="kpi"><span>Today</span><b>{moneyShort(S.today.cents)}</b><Change now={S.today.cents} before={S.yesterday.cents} label="yesterday" /></div>
+        <div className="kpi"><span>Last 7 days</span><b>{moneyShort(S.week.cents)}</b><Change now={S.week.cents} before={S.weekBefore.cents} label="the 7 before" /></div>
+        <div className="kpi"><span>Last 30 days</span><b>{moneyShort(S.month.cents)}</b><Change now={S.month.cents} before={S.monthBefore.cents} label="the 30 before" /></div>
+        <div className="kpi"><span>Average check</span><b>{money(S.avgCheckCents)}</b><small>{S.month.checks} checks, 30 days</small></div>
+      </div>
+      <div className="cols">
+        <section className="card"><h2>Sales, last 14 days <small>{S.today.checks} checks today</small></h2>
+          <DaysChart ov={ov} />
+        </section>
+        {d.hc && <section className="card"><h2>Sales by the hour <small>today</small></h2><HourCurve hc={d.hc} /></section>}
+        <section className="card"><h2>Where sales come from <small>30 days</small></h2>
+          {!ov.channels.length ? <p className="empty">No sales yet.</p> : (
+            <div className="meters">{ov.channels.map((c: any) => (
+              <div key={c.source} className="meter" style={{ ['--w' as any]: `${Math.round((c.cents * 100) / chanTotal)}%` }}>
+                <span>{SOURCE[c.source] || c.source}</span><b>{money(c.cents)}</b><i />
+              </div>
+            ))}</div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Menu({ d, section, busy, act }: any) {
+  const ov = d.ov;
+  if (!ov) return <p className="empty">The menu isn't available right now.</p>;
+  if (section === 'online') {
+    const on = ov.online; const paused = on.level === 'paused';
+    const until = on.manual && on.until ? sqlDate(on.until) : null;
+    return (
+      <section className="card"><h2>Online ordering</h2>
+        <div className="rows">
+          <div className="row"><div className="grow"><div className="row-t">Take orders online</div><p className="row-d">{on.enabled ? 'Guests can order from your website and QR codes.' : 'Off. Guests cannot order online.'}</p></div>
+            <Sw on={on.enabled} label="Online ordering" disabled={busy === 'online'} onChange={(v) => act('online', () => api('/staff/settings', { method: 'PUT', body: { online_enabled: v ? '1' : '0' } }), v ? 'Online ordering is on' : 'Online ordering is off')} /></div>
+          <div className="row"><div className="grow"><div className="row-t">Kitchen open to online orders</div>
+            <p className="row-d">{!on.enabled ? 'Turn on online ordering first.' : paused ? (until ? `Paused until ${clockOf(until)}.` : on.reason || 'Paused: the kitchen is behind.') : on.level === 'busy' ? 'Busy: pickup times are pushed back.' : 'Switch off to pause online orders for 30 minutes.'}</p></div>
+            <Sw on={on.enabled && !paused} label="Kitchen open to online orders" disabled={!on.enabled || busy === 'pause'} onChange={(v) => act('pause', () => api('/staff/rush/pause', { method: 'POST', body: { minutes: v ? 0 : 30 } }), v ? 'Online orders resumed' : 'Online orders paused for 30 minutes')} /></div>
+        </div>
+      </section>
+    );
+  }
+  if (section === 'prices') {
+    return (
+      <section className="card"><h2>Price rules <a className="ghost sm" href="/deals" target="_blank" rel="noopener">Edit in back office</a></h2>
+        <p className="lede">Happy hour and other timed prices. Switch one off and it stops at once, everywhere orders are priced.</p>
+        {!ov.priceRules.length ? <p className="empty">No happy hour or other price rules yet.</p> : (
+          <div className="rows">{ov.priceRules.map((r: any) => (
+            <div key={r.id} className="row"><div className="grow"><div className="row-t">{r.name}{r.live && <span className="tag ok">Running now</span>}</div>
+              <p className="row-m">{r.start} to {r.end}, {r.kind === 'pct' ? `${r.value}% off` : r.kind === 'amount' ? `${money(r.value)} off` : `${money(r.value)} each`}</p></div>
+              <Sw on={r.on} label={r.name} disabled={busy === `r${r.id}`} onChange={(v) => act(`r${r.id}`, () => api(`/staff/command/price-rules/${r.id}/active`, { method: 'POST', body: { on: v } }), `${r.name} is ${v ? 'on' : 'off'}`)} /></div>
+          ))}</div>
+        )}
+      </section>
+    );
+  }
+  const P = ov.products;
+  const item = (x: any, kind: 'off' | 'sold' | 'low') => (
+    <div key={`${kind}${x.id}`} className="row">
+      <div className="grow"><div className="row-t">{x.name}</div><p className="row-m">{x.category}, {money(x.priceCents)}{kind !== 'off' && x.stock !== null ? `, ${x.stock} left` : ''}</p></div>
+      {kind === 'off'
+        ? <button className="ghost sm" disabled={busy === `i${x.id}`} onClick={() => act(`i${x.id}`, () => api(`/staff/menu/${x.id}`, { method: 'PUT', body: { active: true } }), `${x.name} is back on the menu`)}>Put back on</button>
+        : <button className="ghost sm" disabled={busy === `i${x.id}`} onClick={() => act(`i${x.id}`, () => api(`/staff/menu/${x.id}`, { method: 'PUT', body: { active: false } }), `${x.name} is off the menu`)}>Take off</button>}
+    </div>
+  );
+  return (
+    <>
+      <div className="strip">
+        <div className="kpi"><span>On the menu</span><b>{P.active}</b></div>
+        <div className={`kpi ${P.soldOut ? 'bad' : ''}`}><span>Sold out</span><b>{P.soldOut}</b></div>
+        <div className={`kpi ${P.low ? 'warn' : ''}`}><span>Running low</span><b>{P.low}</b></div>
+        <div className="kpi"><span>Turned off</span><b>{P.off}</b></div>
+      </div>
+      {P.soldOutItems.length + P.lowItems.length + P.offItems.length === 0 ? <p className="empty">Every product is on and in stock.</p> : (
+        <div className="cols">
+          {(P.soldOutItems.length > 0 || P.lowItems.length > 0) && (
+            <section className="card"><h2>Sold out and running low</h2>
+              <div className="rows">{P.soldOutItems.map((x: any) => item(x, 'sold'))}{P.lowItems.map((x: any) => item(x, 'low'))}</div>
+            </section>
+          )}
+          {P.offItems.length > 0 && <section className="card"><h2>Turned off <small>{P.offItems.length}</small></h2><div className="rows">{P.offItems.map((x: any) => item(x, 'off'))}</div></section>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Store({ d, section }: any) {
+  const ov = d.ov;
+  if (section === 'close') {
+    if (!ov) return <p className="empty">The last close isn't available right now.</p>;
+    const cl = ov.close; const dr = cl.drawer;
+    return (
+      <section className="card"><h2>Last close {cl.day && <small>{new Date(`${cl.day}T12:00:00`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</small>}</h2>
+        <div className="rows">
+          {!cl.day ? <div className="row"><p className="dim">No closing checklist has been started yet.</p></div> : cl.checklists.map((c: any) => (
+            <div key={c.name} className="row"><div className="grow"><div className="row-t">{c.name}</div><p className="row-m">{c.done} of {c.total} done</p></div>
+              {c.completedAt ? <span className="tag ok">Done{c.by ? ` by ${c.by.split(' ')[0]}` : ''}</span> : <span className="tag warn">Not finished</span>}</div>
+          ))}
+          <div className="row"><div className="grow"><div className="row-t">Cash drawer</div><p className="row-m">{dr ? `Closed ${sqlDate(dr.closedAt)?.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}${dr.by ? ` by ${dr.by.split(' ')[0]}` : ''}` : 'Not closed yet'}</p></div>
+            {dr && (dr.diffCents === 0 ? <span className="tag ok">Even</span> : <span className={`tag ${Math.abs(dr.diffCents) >= 500 ? 'bad' : 'warn'}`}>{dr.diffCents > 0 ? 'Over' : 'Short'} {money(Math.abs(dr.diffCents))}</span>)}</div>
+          <div className="row"><div className="grow"><div className="row-t">Temperatures</div><p className="row-m">Last 24 hours</p></div>{cl.tempsOut24h ? <span className="tag bad">{cl.tempsOut24h} out of range</span> : <span className="tag ok">All in range</span>}</div>
+        </div>
+      </section>
+    );
+  }
+  const S = ov?.sales; const labor = d.shifts?.laborTodayCents; const salesToday = S?.today.cents ?? d.dash?.salesCents ?? 0;
+  const live: [string, string, string?][] = [
+    [String(ov?.openOrders ?? d.dash?.openOrders ?? '-'), 'Open orders'],
+    [String(d.shifts?.onNow?.length ?? '-'), 'On the clock'],
+    [labor !== null && labor !== undefined && salesToday ? `${Math.round((labor * 1000) / salesToday) / 10}%` : '-', 'Labor today', 'of sales'],
+    [d.dash?.tipsCents !== undefined ? money(d.dash.tipsCents) : '-', 'Tips today'],
+    [String(d.dash?.coversToday ?? '-'), 'Guests seated'],
+    [d.dash?.rating7 ? `${d.dash.rating7}★` : '-', 'Rating', 'last 7 days'],
+  ];
+  return (
+    <>
+      <div className="strip">{live.map(([v, l, s]) => <div key={l} className="kpi"><span>{l}</span><b>{v}</b>{s && <small>{s}</small>}</div>)}</div>
+      {(d.shifts?.onNow?.length || 0) > 0 && (
+        <section className="card"><h2>On the clock <small>{d.shifts.onNow.length}</small></h2>
+          <div className="rows">{d.shifts.onNow.map((s: any) => <div key={s.id} className="row"><div className="grow"><div className="row-t">{s.name}</div><p className="row-m">{s.role}</p></div><span className="dim" style={{ fontSize: 13 }}>since {sqlDate(s.clock_in) ? clockOf(sqlDate(s.clock_in)!) : ''}</span></div>)}</div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Autopilot({ d, section, isOwner, busy, act, now }: any) {
+  const jobs = d.ap?.jobs || []; const c = apCounts(jobs, now);
+  if (section === 'feed') {
+    return (
+      <section className="card"><h2>Handled for you <small>last 72 hours</small></h2>
+        <p className="lede">Automatic work that changed something. Each job shows at most once an hour, with how many runs did something.</p>
+        <Feed feed={d.ap?.feed || []} now={now} />
+      </section>
+    );
+  }
+  const platform = jobs.filter(isPlatform); const account = jobs.filter((j: any) => !isPlatform(j));
+  const groups: string[] = [...new Set<string>(account.map((j: any) => j.group))];
+  return (
+    <>
+      <div className="strip">
+        <div className="kpi"><span>Jobs on</span><b>{c.on}</b><small>of {jobs.length}</small></div>
+        <div className={`kpi ${c.off ? 'warn' : ''}`}><span>Switched off</span><b>{c.off}</b></div>
+        <div className={`kpi ${c.failing ? 'bad' : ''}`}><span>Failing</span><b>{c.failing}</b><small>3 or more runs in a row</small></div>
+        <div className="kpi"><span>Ran this hour</span><b>{c.hour}</b></div>
+      </div>
+      {!isOwner && <p className="msg">Only the owner can switch platform jobs on and off.</p>}
+      <section className="card"><h2>Platform jobs <small>{platform.length} jobs</small></h2>
+        <p className="lede">What keeps BuzzHub itself running. A job that is switched off skips its runs until you switch it back on; Run now runs it once. Watchkeel sees and can change the same switches. If a run fails, the next one tries again.</p>
+        <div className="rows">{platform.map((j: any) => <JobRow key={j.key} j={j} isOwner={isOwner} busy={busy} act={act} now={now} full />)}</div>
+      </section>
+      <p className="dim" style={{ fontSize: 13, maxWidth: '75ch' }}>App automations: reminders, alerts and clean-ups that work on each location's own guests, team and records. Each location's owner turns them on or off for that location in Settings, under Business, Automations. Here you see whether they are healthy and how many locations turned each one off.</p>
+      {groups.map((g) => (
+        <section key={g} className="card"><h2>{g} <small>{account.filter((j: any) => j.group === g).length} automations</small></h2>
+          <div className="rows">{account.filter((j: any) => j.group === g).map((j: any) => <JobRow key={j.key} j={j} isOwner={isOwner} busy={busy} act={act} now={now} full />)}</div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+const JUMPS: [string, string, string?][] = [
+  ['/orders', 'Orders'], ['/shifts', 'Shifts'], ['/reports', 'Reports', 'manager'], ['/inventory', 'Inventory'], ['/purchasing', 'Purchasing', 'manager'],
+  ['/payroll', 'Payroll', 'owner'], ['/fair-schedule', 'Fair schedule', 'manager'], ['/service-log', 'Service log'], ['/supplier-contracts', 'Contracts', 'manager'],
+  ['/meters', 'Meters', 'manager'], ['/donations', 'Donations', 'manager'], ['/watch-alerts', 'Watch alerts', 'manager'], ['/menu', 'Menu'], ['/settings', 'Settings', 'manager'],
+];
+function Setup({ d, section, isOwner, user, busy, act, out }: any) {
+  if (section === 'signins' && isOwner) {
+    const enabled = d.login?.enabled !== false;
+    return (
+      <section className="card"><h2>Command Center sign-ins</h2>
+        <p className="lede">Owners and managers sign in here with their own email and password. Each person sets theirs in the back office under Security.</p>
+        <div className="rows">
+          <div className="row"><div className="grow"><div className="row-t">Allow signing in from outside the store</div><p className="row-d">{enabled ? 'On. Anyone listed below with a password can sign in.' : 'Off. Only the PIN at the store works.'}</p></div>
+            <Sw on={enabled} label="Allow signing in from outside the store" disabled={busy === 'cl'} onChange={(v) => act('cl', () => api('/staff/command-logins/enabled', { method: 'POST', body: { on: v } }), v ? 'Sign-in from anywhere is on' : 'Sign-in from anywhere is off')} /></div>
+          {(d.logins || []).map((u: any) => (
+            <div key={u.userId} className="row"><div className="grow"><div className="row-t">{u.name}<span className="tag">{u.role}</span></div><p className="row-m">{u.hasPassword ? `${u.email}${u.lastLoginAt ? `, last signed in ${ago(sqlDate(u.lastLoginAt))}` : ''}` : 'No password set'}</p></div>
+              {u.hasPassword ? <span className="tag ok">Can sign in</span> : <span className="tag">Not set up</span>}</div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  if (section === 'backoffice') {
+    return (
+      <section className="card"><h2>Back office <a className="ghost sm" href="/" target="_blank" rel="noopener">Open</a></h2>
+        <p className="lede">The full back office opens in a new tab. At the store it asks for your PIN.</p>
+        <nav className="links" aria-label="Back office pages">{JUMPS.filter(([, , min]) => !min || RANK[user.role] >= RANK[min]).map(([to, label]) => <a key={to} href={to} target="_blank" rel="noopener">{label}<span>↗</span></a>)}</nav>
+        <div style={{ marginTop: 24 }}><button className="ghost" onClick={out}>Sign out of the Command Center</button></div>
+      </section>
+    );
+  }
+  const linkOn = Boolean(d.ap?.link?.configured); const linkSeen = linkOn && d.ap?.link?.lastSeen ? d.ap.link.lastSeen : null;
+  return (
+    <div className="cols">
+      <section className="card"><h2>Watchkeel link <span className={`tag ${linkSeen ? 'ok' : linkOn ? 'info' : ''}`}>{linkSeen ? 'Connected' : linkOn ? 'Waiting for Watchkeel' : 'Not set up'}</span></h2>
+        <p className="lede">Watchkeel checks this Command Center every 5 minutes: health, key numbers, what needs you, the platform job switches and how the app automations are doing.</p>
+        <div className="rows">
+          <div className="row"><div className="grow"><div className="row-t">Link key</div><p className="row-d">{linkOn ? 'Set on the server. Paste the same key into the BuzzHub card in Watchkeel.' : 'Set WATCHKEEL_LINK_KEY on the server (Railway variables), then paste the same key into Watchkeel.'}</p></div></div>
+          {linkOn && <div className="row"><div className="grow"><div className="row-t">Last check from Watchkeel</div><p className="row-d">{linkSeen ? ago(linkSeen) : 'Not since the server last started'}</p></div></div>}
+          <div className="row"><div className="grow"><div className="row-t">Command Center address</div><p className="row-d">{d.ap?.command || `${location.origin}/command/`}</p></div></div>
+          <div className="row"><div className="grow"><div className="row-t">Health</div><p className="row-d">{(d.ap?.health?.checks || []).map((c: any) => `${c.name} ${c.ok ? 'OK' : 'not OK'}`).join(', ')}</p></div>
+            <span className={`tag ${d.ap?.health?.status === 'up' ? 'ok' : d.ap?.health?.status === 'degraded' ? 'warn' : 'bad'}`}>{d.ap?.health?.status === 'up' ? 'Up' : d.ap?.health?.status === 'degraded' ? 'Degraded' : 'Down'}</span></div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

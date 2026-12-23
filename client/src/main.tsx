@@ -13,7 +13,6 @@ import Receipt from './pages/Receipt';
 import Kiosk from './pages/Kiosk';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import CommandPortal from './pages/CommandPortal';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import './styles.css';
 import { ApprovalHost, ToastProvider } from './ui';
@@ -63,7 +62,6 @@ createRoot(document.getElementById('root')).render(
           <Route path="/sds" element={<PublicSds />} />
           <Route path="/c/:token" element={<ClaimPage />} />
           <Route path="/spot/:token" element={<SpotCheck />} />
-          <Route path="/command/*" element={<CommandPortal />} />
           <Route path="/*" element={<CommandCenter />} />
         </Routes>
       </BrowserRouter>

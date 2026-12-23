@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, currentSlug, forEachLocation, runIn, locationExists, listLocations, getJwtSecret } from './db.js';
 import { pushToCustomer, pushToGuest, emailEnabled, emailGuest } from './notify.js';
 import { smartEstimate } from './growth.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const cols = db.prepare('PRAGMA table_info(customers)').all().map((c) => c.name);
@@ -114,7 +115,7 @@ export function registerExtras({ app, staff, io, h }) {
       audit(null, 'referral.reward', `${c.ref_name} → ${c.name}: ${off} each`, null);
     }
   }
-  setInterval(() => forEachLocation(() => rewardReferrals().catch((e) => console.error('referrals', e.message))), 30 * 60_000).unref();
+  every('extras-referrals', 30 * 60_000, () => forEachLocation(() => rewardReferrals().catch((e) => console.error('referrals', e.message))));
   staff.get('/referrals', mgr, (req, res) => {
     const rows = db.prepare('SELECT c.name, c.created_at, c.referral_rewarded, r.name ref_name FROM customers c JOIN customers r ON r.id = c.referred_by ORDER BY c.id DESC LIMIT 100').all();
     const top = db.prepare('SELECT r.name, COUNT(*) n, SUM(c.referral_rewarded) done FROM customers c JOIN customers r ON r.id = c.referred_by GROUP BY r.id ORDER BY n DESC LIMIT 10').all();

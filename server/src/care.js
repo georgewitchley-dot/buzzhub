@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { dayBounds } from './ops.js';
 import { pushToUsers } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const o = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
@@ -137,7 +138,7 @@ export function registerCare({ app, staff, io, h }) {
     } catch (e) { if (!/no such/.test(e.message)) console.error('remake alerts', e.message); }
   });
   h.remakeSweep = remakeSweep;
-  setInterval(remakeSweep, 120_000).unref();
+  every('remake-alerts', 120_000, remakeSweep);
 
   /* ===== 9. VIP profile ===== */
   staff.get('/customers/:id/vip-card', (req, res) => {

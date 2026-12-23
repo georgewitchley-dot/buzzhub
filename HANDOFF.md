@@ -39,6 +39,7 @@ Status:
   - Cross-module hooks keep Node's names in `a.G`; payment hooks are `payHooks.<kind>`. Intended double registrations: `memberDiscount` (owner.go wraps club.go) and `onBookingCheckin` (station.go wraps pro.go); file-name order sets who registers first.
   - Known differences are deliberate: Go rolls back a whole request on error (Node sometimes kept partial writes); a few `ORDER BY`s got tie-breakers; renewals run hourly without Node's extra run 20 s after start-up.
   - Small JS-style helpers (dayBounds, Number(), ordered JSON, Stripe client) are duplicated with module prefixes; a later clean-up can move them into a shared file.
+  - The data scripts for `run_all.sh` are committed (2026-12-21): `tests/fresh.sh` (Node first-run setup, `tests/fresh_data.py`, export into Postgres, start both servers), `tests/empty.sh`, `tests/stop.sh`. How to run: `tests/README.md`. All 68 files pass (seed runs three times), auth and webhooks included.
 - [ ] Switch-over: Railway Postgres, run the export, rename `Dockerfile.go` → `Dockerfile`, deploy, verify, keep the Node service for rollback.
 
 Go module downloads: the owner allowed proxy.golang.org and sum.golang.org on 2026-11-23. Downloads work with checksum verification on. If they fail in a new session, check those two hosts are still allowed (claude.ai → Settings → Capabilities).
@@ -61,6 +62,7 @@ Go module downloads: the owner allowed proxy.golang.org and sum.golang.org on 20
 - Volume **buzzhub-data** (`de4b2686-4c1e-4288-bf26-de10585016c8`) mounted at `/data`
 - Variables already set: `NODE_ENV=production`, `PORT=8080`, `DATA_DIR=/data`, `JWT_SECRET` (random, 96 hex chars), `SETUP_CODE` (6 digits; the owner has it, or read it in Railway → Variables), `PUBLIC_URL=https://buzzhub-web-production.up.railway.app`
 - `railway.json` sets the build (`npm run build`), start (`npm start`) and the `/healthz` health check.
+- Not set yet: `WATCHKEEL_LINK_KEY` (optional). Set it to a long random value and paste the same key into the BuzzHub card in Watchkeel to link the Command Center (`/command/`). Without it the link addresses return 404.
 
 ## 3. Your next steps
 1. Push this repo to GitHub:
@@ -559,10 +561,7 @@ Like the owner Command Center in the other apps (`/command/`, own email and pass
   - `/command/overview` gained `close`: the latest day with a 'close' checklist run, with each close checklist's done/total and who finished it, the last cash drawer closed (counted − expected), and temperatures out of range in the last 24 hours. It reads the existing checklists, cash sessions and temp logs.
   - It also gained `priceRules`: each price rule with `live` from plus.js `activeRules()`. `POST /command/price-rules/:id/active {on}` (managers) switches one on or off.
   - The page lists "Your locations" from the existing `GET /locations` when there is more than one, and its Show button calls `/locations/switch`.
-- **Watchkeel link** (migration `0025_command_link.sql`):
-  - Owners make a read-only key on Security (`GET`, `POST`, `DELETE /command-link`). Only its sha256 and last 4 characters are stored, in the main location.
-  - `GET /api/link/overview` with `Authorization: Bearer bhk_...` returns sales, open orders, product counts, online ordering and customers for every location, plus totals. It is behind the auth limiter and answers 401 on a bad key.
-  - The Watchkeel Command Center's "Command centers" tab (watchkeel-site `buzzhub_card.go`) reads it for its BuzzHub card.
+- **Watchkeel link key removed (round 42):** the read-only `bhk_` key (`/command-link`, `GET /api/link/overview`) is gone from both servers and Security. BuzzHub is sold to each client; Watchkeel's BuzzHub card now oversees the product (clients, fees, invoices) from Watchkeel's own records. The `command_links` table (migration 0025) is left in place, unused. App health for Watchkeel is the separate Watchkeel link v1 (`/api/watchkeel/v1/status`).
 - **Staff and guest watch** (`watchreports.js` / `watchreports.go`, page `/watch-reports`, test `contract_watchreports.py`), read-only:
   - `GET /watch-reports/staff?days=` (7–90): sales, discounts, comps, voids and refunds per person, with %s. A flag means at least 2× the team % and at least 3 events.
   - `GET /watch-reports/returns?months=` (3–12): first-visit cohorts, back within 30/60/90 days, null until the window has passed.
@@ -575,6 +574,22 @@ Like the owner Command Center in the other apps (`/command/`, own email and pass
   - Price planner: `POST /price-plan/preview` (managers) works by %, by amount or by category, with rounding. It shows 30-day units, projected sales and food cost % from recipe costs. `apply` (owners) writes batches into the existing office.js `price_changes` table, which gains `batch`, `user_id` and `undone_at`. `GET /price-plan/history`; `POST /price-plan/undo/:batch` restores only the dishes still at the batch price.
   - Google reviews desk: `google_place_id` (a setting) and the Places API key (owner only, kept in `pricedesk_secrets`, never returned). `GET /reviews-desk` fetches Place Details reviews server-side, cached 30 minutes. Reply drafts are chosen by star rating. Replies can't be posted to Google without Business Profile access, so the page copies the reply and opens business.google.com/reviews, and "I replied" records it. The manual reviews in floorlog.js are unchanged. Happy hour pricing already existed in plus.js and was not rebuilt.
 - **Phone app:** `client/native-command` is a Capacitor shell (Android and iOS projects) that loads the live `/command`. See README "Command Center phone app".
+
+### 3zq. Watchkeel licence check (2026-12-21)
+
+`server/src/license.js` follows Watchkeel's licence contract (watchkeel-site `docs/license-kit.md`). Settings `WATCHKEEL_URL`, `WATCHKEEL_LICENSE_KEY` (falls back to `WATCHKEEL_LINK_KEY`), `WATCHKEEL_LICENSE_PUBKEY`; with no key the module is a no-op. Test: `server/test/license.test.js` (fake Watchkeel with its own Ed25519 key).
+- Checks at start-up (after 2 s) and once a day at a random time; `GET {WATCHKEEL_URL}/api/license/v1/check` with the key as Bearer. Only answers whose `sig` verifies over the exact `license` bytes (taken from the response text with `rawMember`, never re-serialised) are used. Built-in `crypto.verify` only.
+- The last verified answer is kept in `DATA_DIR/.watchkeel-license.json` (raw bytes + signature, verified again on load) and trusted until `expires`; then full. Errors, timeouts, non-200 and 401 never change the mode (logged).
+- `licenseGate` (mounted in index.js after `locationMiddleware`): readonly refuses non-GET `/api` requests with 423 + `reason`, except the `WRITE_OK` list (PIN/password/2FA sign-in, sign-out, customer sign-in/out, `/staff/locations/switch`, `/staff/license/check`, Stripe and Square webhooks) and `/api/auth/timecard` with action `check`. Suspended also answers guest pages (`PUBLIC_PAGES`, the routes in `client/src/main.tsx` before the staff `/*`; **keep that list in step when guest pages are added**) with a plain 503 page and other public API reads with 503; signed-in staff keep reading (exports) and the lock screen's few public reads stay open.
+- Autopilot (`runJob`) skips scheduled runs while not full. club.js's one-off renewal run 20 s after start-up doesn't go through Autopilot.
+- Routes: `GET /api/staff/license` (any staff; `banner` is the text to show), `POST /api/staff/license/check` (managers). Client: `pages/License.tsx` (`LicenseBanner` in the staff Shell, `LicensePanel` in Settings → Business), and a `.lic-banner` line in the `/command/` console.
+- **Go backend:** `backend/internal/server/license.go` is the port (`crypto/ed25519`, `json.RawMessage` for the exact licence bytes). Same settings, gate (wrapped round the mux in `routes()`), lists, routes, Autopilot pause (`runJob`) and the same state file, so the switch-over keeps the licence answer. Test: `license_test.go` (fake Watchkeel; `TestLicenseThroughApp` needs `TEST_DATABASE_URL`). **When a list changes in `license.js`, change it in `license.go` too.**
+
+### 3zr. App automations belong to each location's owner (2026-12-21)
+
+- `autopilot-jobs.json` / `autopilot_jobs.json` give every job a `scope`. `platform` (only `device-cleanup` today) keeps the global switch in main's `autopilot_jobs`, and the Command Center and Watchkeel can pause it or run it now. `account` (every other job) is switched per location in that location's `autopilot_account_jobs` (no row = on; migration `0027_account_automations.sql`). New jobs: pick `account` if the job touches a location's guests, team, records or files.
+- Node: `forEachLocation` (db.js) leaves out a location whose owner turned the running job off (`setLocationSkip`, set by autopilot.js from the job's async context), so every job must loop with `forEachLocation`. Go: `runJob` checks `accountJobOn` per location.
+- Routes (owners only): `GET /api/staff/automations`, `PUT /api/staff/automations/:key {enabled}` (audit `automation.switch`). Client: `pages/Automations.tsx`, Settings → Business → Automations. `POST /api/watchkeel/v1/jobs/{key}` and `/api/staff/command/jobs/:key` answer 409 for account jobs; `/status` jobs carry `scope` and, for account jobs, `accountsOff`. At start-up an account job paused globally becomes off in each existing location and the global pause is cleared (`moveGlobalPauses`). Contract test: `tests/contract_automations.py`.
 
 ## 4. Architecture
 ```

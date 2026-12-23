@@ -5,6 +5,7 @@ import { db, getSettings, audit, registerSchema, localToday, forEachLocation, cu
 import { priceLines } from './commerce.js';
 import { emailReceipt, proofHook } from './pro.js';
 import { emailEnabled } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const t = db.prepare('PRAGMA table_info(tables)').all().map((c) => c.name);
@@ -75,7 +76,7 @@ export function registerSeat({ app, staff, h }) {
     if (found.size) { const o = db.prepare('SELECT allergy_note FROM orders WHERE id = ?').get(orderId); db.prepare('UPDATE orders SET allergy_note = ? WHERE id = ?').run([o.allergy_note, ...found].filter(Boolean).join('; ').slice(0, 300), orderId); }
   };
   // clear a table's seat allergies once nobody is sitting there
-  setInterval(() => forEachLocation(() => { try { db.prepare("DELETE FROM seat_allergies WHERE at < datetime('now','-10 minutes') AND table_id IN (SELECT id FROM tables WHERE status <> 'seated')").run(); } catch { /* table gone */ } }), 120_000).unref();
+  every('seat-allergies-cleanup', 120_000, () => forEachLocation(() => { try { db.prepare("DELETE FROM seat_allergies WHERE at < datetime('now','-10 minutes') AND table_id IN (SELECT id FROM tables WHERE status <> 'seated')").run(); } catch { /* table gone */ } }));
 
   /* ===== 3. split by seat ===== */
   staff.get('/bills/:id/seats', (req, res) => {
@@ -183,7 +184,7 @@ export function registerSeat({ app, staff, h }) {
     } catch (e) { if (!/no such table/.test(e.message)) console.error('auto vip', e.message); }
   });
   h.vipSweep = vipSweep;
-  setInterval(vipSweep, 15_000).unref();
+  every('auto-vip', 15_000, vipSweep);
 
   /* ===== 10. course pacing hints ===== */
   let gapCache = { at: 0, by: {} };

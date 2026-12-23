@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
 import { pushToCustomer, emailEnabled, emailGuest } from './notify.js';
+import { every } from './autopilot.js';
 
 registerSchema((db) => {
   const m = db.prepare('PRAGMA table_info(menu_items)').all().map((c) => c.name);
@@ -119,5 +120,5 @@ export function registerFlow({ app, staff, h }) {
   });
   h.runPreorderReminders = remind;
   staff.post('/preorder-reminders/run', mgr, async (req, res) => { await remind(); res.json({ ok: true, sent: db.prepare("SELECT COUNT(*) n FROM bookings WHERE preorder_reminded > datetime('now','-1 minute')").get().n }); });
-  setInterval(remind, 10 * 60_000).unref();
+  every('preorder-reminders', 10 * 60_000, remind);
 }
