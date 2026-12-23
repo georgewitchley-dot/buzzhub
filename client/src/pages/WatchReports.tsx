@@ -274,25 +274,32 @@ function ManagerNotes({ userId, months }: { userId: number; months: string[] }) 
   const [d, reload] = useLive(['watchreports'], () => api(`/staff/watch-reports/staff/${userId}/notes`), [userId]);
   const [month, setMonth] = useState(months[0] || '');
   const [talkedOn, setTalkedOn] = useState('');
+  const [followUpOn, setFollowUpOn] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   if (!d) return null;
   const add = () => {
     if (!text.trim()) { toast('Write a note first', 'err'); return; }
     setBusy(true);
-    api(`/staff/watch-reports/staff/${userId}/notes`, { method: 'POST', body: { month, text, talkedOn: talkedOn || null } })
-      .then(() => { toast('Note saved', 'ok'); setText(''); setTalkedOn(''); reload(); })
+    api(`/staff/watch-reports/staff/${userId}/notes`, { method: 'POST', body: { month, text, talkedOn: talkedOn || null, followUpOn: followUpOn || null } })
+      .then(() => { toast(followUpOn ? `Note saved. We'll remind you on ${dayText(followUpOn)}.` : 'Note saved', 'ok'); setText(''); setTalkedOn(''); setFollowUpOn(''); reload(); })
       .catch((e) => toast(e.message, 'err')).finally(() => setBusy(false));
   };
   const remove = (n: any) => {
     if (!confirm('Delete this note?')) return;
     api(`/staff/watch-reports/notes/${n.id}`, { method: 'DELETE' }).then(() => { toast('Note deleted', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
   };
+  const closeFollowUp = (n: any, action: 'done' | 'dismiss') => {
+    api(`/staff/watch-reports/notes/${n.id}/follow-up`, { method: 'POST', body: { action } })
+      .then(() => { toast(action === 'done' ? 'Follow-up marked done' : 'Follow-up dismissed', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  };
+  const tomorrow = (() => { const t = new Date(); t.setDate(t.getDate() + 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
   return (
     <div className="stack" style={{ marginTop: 8 }}>
       <h4 style={{ margin: 0 }}>Manager notes</h4>
       <div className="dim" style={{ fontSize: 13 }}>
         Private notes for managers and owners, for example a talk you had about comps. {d.name} never sees these.
+        Pick a "check again on" date and you get a phone reminder that day (the reminder never shows the note).
       </div>
       {d.canAdd && (
         <div className="stack" style={{ gap: 6 }}>
@@ -304,6 +311,9 @@ function ManagerNotes({ userId, months }: { userId: number; months: string[] }) 
             </label>
             <label className="stack" style={{ gap: 2, fontSize: 12.5 }}>Talked on (optional)
               <input className="input" type="date" style={{ width: 'auto' }} value={talkedOn} onChange={(e) => setTalkedOn(e.target.value)} />
+            </label>
+            <label className="stack" style={{ gap: 2, fontSize: 12.5 }}>Check again on (optional)
+              <input className="input" type="date" style={{ width: 'auto' }} min={tomorrow} value={followUpOn} onChange={(e) => setFollowUpOn(e.target.value)} />
             </label>
           </div>
           <textarea className="input" rows={2} maxLength={1000} placeholder="What you talked about and what you agreed" value={text} onChange={(e) => setText(e.target.value)} />
@@ -320,6 +330,17 @@ function ManagerNotes({ userId, months }: { userId: number; months: string[] }) 
                 {n.canDelete && <button className="btn sm ghost" onClick={() => remove(n)}>Delete</button>}
               </div>
               <div style={{ fontSize: 14, whiteSpace: 'pre-wrap', marginTop: 4 }}>{n.text}</div>
+              {n.followUpOn && (
+                <div className="row wrap" style={{ gap: 8, fontSize: 12.5, marginTop: 6 }}>
+                  <span className={`chip ${n.followUpStatus === 'due' ? 'amber' : n.followUpStatus === 'done' ? 'teal' : ''}`}>
+                    {n.followUpStatus === 'done' ? `Followed up${n.followUpClosedBy ? ` (${n.followUpClosedBy})` : ''}` : n.followUpStatus === 'dismissed' ? 'Follow-up dismissed' : n.followUpStatus === 'due' ? 'Follow up now' : 'Check again'} · {dayText(n.followUpOn)}
+                  </span>
+                  {n.canDelete && (n.followUpStatus === 'due' || n.followUpStatus === 'waiting') && <>
+                    <button className="btn sm" onClick={() => closeFollowUp(n, 'done')}>Done</button>
+                    <button className="btn sm ghost" onClick={() => closeFollowUp(n, 'dismiss')}>Dismiss</button>
+                  </>}
+                </div>
+              )}
             </div>
           ))}
         </div>
