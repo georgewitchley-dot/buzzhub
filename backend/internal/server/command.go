@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -542,6 +543,10 @@ func (a *App) registerCommandMore(rt *router) {
 				sum[hourOf(r["paid_at"])] += i64(r["total_cents"])
 			}
 		}
+		onClock, err := c.commandStaffByHour(today, loc)
+		if err != nil {
+			return err
+		}
 		hours := make([]M, 24)
 		var soFar, soFarUsual, usualDay int64
 		var peak any
@@ -551,7 +556,7 @@ func (a *App) registerCommandMore(rt *router) {
 			if weeks > 0 {
 				usual = int64(math.Floor(float64(sum[h])/float64(weeks) + 0.5))
 			}
-			hours[h] = M{"h": h, "cents": cents[h], "checks": checks[h], "usual": usual}
+			hours[h] = M{"h": h, "cents": cents[h], "checks": checks[h], "usual": usual, "staff": len(onClock[h])}
 			if h <= hourNow {
 				soFar += cents[h]
 				soFarUsual += usual
@@ -566,6 +571,65 @@ func (a *App) registerCommandMore(rt *router) {
 			"soFar": M{"cents": soFar, "usual": soFarUsual}, "usualDay": usualDay, "peakHour": peak})
 	})
 
+	// One hour of today: the checks paid in it and who was on the clock.
+	rt.staff("GET /command/hours/{hour}", "manager", func(c *C) error {
+		raw := c.Param("hour")
+		if !commandHourRE.MatchString(raw) {
+			return fail(400, "Pick an hour from 0 to 23")
+		}
+		hr, _ := strconv.Atoi(raw)
+		if hr > 23 {
+			return fail(400, "Pick an hour from 0 to 23")
+		}
+		loc := loadTZ(opsTZ(c))
+		today := time.Now().In(loc).Format("2006-01-02")
+		rows, err := c.All(`SELECT id, number, paid_at, total_cents, tip_cents, COALESCE(source,'staff') source, customer_name,
+				(SELECT COALESCE(SUM(qty),0) FROM order_items WHERE order_id = orders.id) items,
+				(SELECT name FROM users WHERE id = orders.created_by) taken_by
+			FROM orders WHERE `+watchPaid+` AND localdate(paid_at) = ? ORDER BY paid_at, id`, today)
+		if err != nil {
+			return err
+		}
+		orders := []M{}
+		total := int64(0)
+		for _, o := range rows {
+			if parseTS(strings.Replace(str(o["paid_at"]), "T", " ", 1)).In(loc).Hour() != hr {
+				continue
+			}
+			var customer, takenBy any
+			if s := str(o["customer_name"]); s != "" {
+				customer = s
+			}
+			if s := str(o["taken_by"]); s != "" {
+				takenBy = s
+			}
+			total += i64(o["total_cents"])
+			orders = append(orders, M{"id": o["id"], "number": o["number"], "paidAt": o["paid_at"], "cents": o["total_cents"], "tipCents": o["tip_cents"],
+				"source": o["source"], "customer": customer, "items": i64(o["items"]), "takenBy": takenBy})
+		}
+		onClock, err := c.commandStaffByHour(today, loc)
+		if err != nil {
+			return err
+		}
+		people := []string{}
+		if ids := onClock[hr]; len(ids) > 0 {
+			args := []any{}
+			marks := []string{}
+			for id := range ids {
+				args = append(args, id)
+				marks = append(marks, "?")
+			}
+			us, err := c.All(`SELECT name FROM users WHERE id IN (`+strings.Join(marks, ",")+`) ORDER BY name, id`, args...)
+			if err != nil {
+				return err
+			}
+			for _, u := range us {
+				people = append(people, str(u["name"]))
+			}
+		}
+		return c.JSON(M{"today": today, "h": hr, "cents": total, "checks": len(orders), "orders": orders, "staff": people})
+	})
+
 	// Each person's Today page in the Command Center: which widgets show, and in what order.
 	rt.staff("GET /command/layout", "manager", func(c *C) error {
 		out, err := c.commandLayout()
@@ -575,45 +639,11 @@ func (a *App) registerCommandMore(rt *router) {
 		return c.JSON(out)
 	})
 	rt.staff("PUT /command/layout", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered("sections", valid.Array(valid.Ordered("id", valid.Enum(commandSections...), "hidden", valid.Bool().Default(false))).Min(1).Max(len(commandSections))))
+		js, err := commandSectionsBody(c)
 		if err != nil {
 			return err
 		}
-		list, _ := b["sections"].([]any)
-		seen := map[string]bool{}
-		saved := []M{}
-		allHidden := true
-		for _, x := range list {
-			m, _ := x.(M)
-			if m == nil {
-				if mm, ok := x.(map[string]any); ok {
-					m = M(mm)
-				}
-			}
-			id := str(m["id"])
-			if seen[id] {
-				return fail(400, "Each section can be listed once")
-			}
-			seen[id] = true
-			hidden := m["hidden"] == true
-			if !hidden {
-				allHidden = false
-			}
-			saved = append(saved, M{"id": id, "hidden": hidden})
-		}
-		if allHidden {
-			return fail(400, "Keep at least one section showing")
-		}
-		js, _ := json.Marshal(saved)
-		if _, err := c.Run(`INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at`,
-			c.U.ID, string(js), store.Now()); err != nil {
-			return err
-		}
-		out, err := c.commandLayout()
-		if err != nil {
-			return err
-		}
-		return c.JSON(out)
+		return c.commandSaveLayout(c.U.ID, js)
 	})
 	rt.staff("DELETE /command/layout", "manager", func(c *C) error {
 		if _, err := c.Run(`DELETE FROM command_layouts WHERE user_id = ?`, c.U.ID); err != nil {
@@ -625,6 +655,120 @@ func (a *App) registerCommandMore(rt *router) {
 		}
 		return c.JSON(out)
 	})
+	// The owner can set a standard layout for the team (kept as user 0); a person's own layout wins over it.
+	rt.staff("PUT /command/layout/standard", "owner", func(c *C) error {
+		js, err := commandSectionsBody(c)
+		if err != nil {
+			return err
+		}
+		if _, err := c.Run(`INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at`,
+			commandTeam, js, store.Now()); err != nil {
+			return err
+		}
+		if err := c.Audit("command.layout", "Set the standard Command Center layout"); err != nil {
+			return err
+		}
+		out, err := c.commandLayout()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	})
+	rt.staff("DELETE /command/layout/standard", "owner", func(c *C) error {
+		if _, err := c.Run(`DELETE FROM command_layouts WHERE user_id = ?`, commandTeam); err != nil {
+			return err
+		}
+		if err := c.Audit("command.layout", "Cleared the standard Command Center layout"); err != nil {
+			return err
+		}
+		out, err := c.commandLayout()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	})
+}
+
+// commandTeam is the command_layouts row that holds the owner's standard layout for the team.
+const commandTeam = 0
+
+var commandHourRE = regexp.MustCompile(`^\d{1,2}$`)
+
+// commandSectionsBody checks a layout body the way sectionsBody() does and returns it as stored JSON.
+func commandSectionsBody(c *C) (string, error) {
+	b, err := c.Body(valid.Ordered("sections", valid.Array(valid.Ordered("id", valid.Enum(commandSections...), "hidden", valid.Bool().Default(false))).Min(1).Max(len(commandSections))))
+	if err != nil {
+		return "", err
+	}
+	list, _ := b["sections"].([]any)
+	seen := map[string]bool{}
+	saved := []M{}
+	allHidden := true
+	for _, x := range list {
+		m, _ := x.(M)
+		if m == nil {
+			if mm, ok := x.(map[string]any); ok {
+				m = M(mm)
+			}
+		}
+		id := str(m["id"])
+		if seen[id] {
+			return "", fail(400, "Each section can be listed once")
+		}
+		seen[id] = true
+		hidden := m["hidden"] == true
+		if !hidden {
+			allHidden = false
+		}
+		saved = append(saved, M{"id": id, "hidden": hidden})
+	}
+	if allHidden {
+		return "", fail(400, "Keep at least one section showing")
+	}
+	js, _ := json.Marshal(saved)
+	return string(js), nil
+}
+
+func (c *C) commandSaveLayout(userID any, js string) error {
+	if _, err := c.Run(`INSERT INTO command_layouts (user_id, sections, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sections = excluded.sections, updated_at = excluded.updated_at`,
+		userID, js, store.Now()); err != nil {
+		return err
+	}
+	out, err := c.commandLayout()
+	if err != nil {
+		return err
+	}
+	return c.JSON(out)
+}
+
+// commandStaffByHour is staffByHour(): each shift walked in five-minute steps from clock-in to clock-out (or now);
+// each step on today marks its hour. Shifts left open count back 36 hours at most.
+func (c *C) commandStaffByHour(today string, loc *time.Location) ([]map[int64]bool, error) {
+	out := make([]map[int64]bool, 24)
+	for i := range out {
+		out[i] = map[int64]bool{}
+	}
+	rows, err := c.All(`SELECT user_id, clock_in, clock_out FROM shifts WHERE clock_out IS NULL OR clock_out >= ? ORDER BY id`, addDays(today, -1)+" 00:00:00")
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixMilli()
+	ms := func(ts any) int64 { return parseTS(strings.Replace(str(ts), "T", " ", 1)).UnixMilli() }
+	for _, s := range rows {
+		end := now
+		if s["clock_out"] != nil && str(s["clock_out"]) != "" {
+			end = min(ms(s["clock_out"]), now)
+		}
+		start := max(ms(s["clock_in"]), now-36*3600*1000)
+		uid := i64(s["user_id"])
+		for t := start; t < end; t += 5 * 60 * 1000 {
+			d := time.UnixMilli(t).In(loc)
+			if d.Format("2006-01-02") == today {
+				out[d.Hour()][uid] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 var commandSections = []string{"needs", "kpi", "hours", "autopilot", "chart", "best", "products", "close", "rules", "live", "locations"}
@@ -638,12 +782,20 @@ func (c *C) commandLayout() (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	t, err := c.One(`SELECT sections FROM command_layouts WHERE user_id = ?`, commandTeam)
+	if err != nil {
+		return nil, err
+	}
+	use := r
+	if use == nil {
+		use = t
+	}
 	var saved []struct {
 		ID     any `json:"id"`
 		Hidden any `json:"hidden"`
 	}
-	if r != nil {
-		if json.Unmarshal([]byte(str(r["sections"])), &saved) != nil {
+	if use != nil {
+		if json.Unmarshal([]byte(str(use["sections"])), &saved) != nil {
 			saved = nil
 		}
 	}
@@ -666,5 +818,5 @@ func (c *C) commandLayout() (M, error) {
 			out = append(out, M{"id": id, "hidden": !commandShown[id]})
 		}
 	}
-	return M{"sections": out, "custom": r != nil}, nil
+	return M{"sections": out, "custom": r != nil, "teamStandard": t != nil}, nil
 }

@@ -16,6 +16,14 @@ def strip(v):
     if isinstance(v, str) and TS.match(v): return 'TS'
     return v
 
+# Round 43: a check paid a minute ago and Mia on the clock for the last two hours, the same on both databases.
+import datetime as _dt
+_now = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0)
+_ts = lambda m: (_now - _dt.timedelta(minutes=m)).strftime('%Y-%m-%d %H:%M:%S')
+both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, customer_name, created_by, created_at, paid_at) VALUES (9901, 'paid', 2450, 300, 'online', 'Ann Sample', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(20)}', '{_ts(1)}')")
+both(f"INSERT INTO order_items (order_id, name, qty, price_cents) VALUES ((SELECT id FROM orders WHERE number = 9901), 'Soup', 2, 900)")
+both(f"INSERT INTO shifts (user_id, clock_in) VALUES ((SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(120)}')")
+
 res = {}
 for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r = res[lab] = []
@@ -110,7 +118,27 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': []}, jar=jar)[0])
     r.append(call(base, 'GET', '/api/staff/command/layout', jar=sj)[0])
     r.append(call(base, 'DELETE', '/api/staff/command/layout', jar=jar))
+    # Round 43: people on the clock each hour, one hour's checks, the owner's standard layout for the team.
+    st, hc = call(base, 'GET', '/api/staff/command/hours', jar=jar)
+    r.append([st, [x['staff'] for x in hc['hours'] if x['h'] <= hc['hourNow']][-3:]])
+    st, one = call(base, 'GET', f"/api/staff/command/hours/{hc['hourNow']}", jar=jar)
+    r.append([st, strip({k: v for k, v in one.items() if k not in ('h', 'today')})])
+    r.append(call(base, 'GET', '/api/staff/command/hours/24', jar=jar))
+    r.append(call(base, 'GET', '/api/staff/command/hours/abc', jar=jar))
+    r.append(call(base, 'GET', '/api/staff/command/hours/3', jar=sj)[0])
+    r.append(call(base, 'PUT', '/api/staff/command/layout/standard', {'sections': [{'id': 'kpi'}, {'id': 'needs'}, {'id': 'hours', 'hidden': True}]}, jar=mj)[0])
+    r.append(call(base, 'PUT', '/api/staff/command/layout/standard', {'sections': [{'id': 'kpi'}, {'id': 'kpi'}]}, jar=jar))
+    r.append(call(base, 'PUT', '/api/staff/command/layout/standard', {'sections': [{'id': 'kpi'}, {'id': 'needs'}, {'id': 'hours', 'hidden': True}]}, jar=jar))
+    r.append(call(base, 'GET', '/api/staff/command/layout', jar=mj))
+    r.append(call(base, 'PUT', '/api/staff/command/layout', {'sections': [{'id': 'close'}]}, jar=mj))
+    r.append(call(base, 'DELETE', '/api/staff/command/layout', jar=mj))
+    r.append(call(base, 'DELETE', '/api/staff/command/layout/standard', jar=mj)[0])
+    r.append(call(base, 'DELETE', '/api/staff/command/layout/standard', jar=jar))
+    r.append(call(base, 'GET', '/api/staff/command/layout', jar=mj))
 
+hrs, one = res['node'][-14], res['node'][-13]
+check('someone counted on the clock this hour', hrs[0] == 200 and hrs[1][-1] >= 1, hrs)
+check("this hour's check and Mia listed", one[0] == 200 and one[1]['checks'] >= 1 and 'Mia Command' in one[1]['staff'], one)
 for i, (a, b) in enumerate(zip(res['node'], res['go'])):
     check(f'step {i}: same answer', a == b, (a, b))
 check('same number of steps', len(res['node']) == len(res['go']))
