@@ -22,6 +22,32 @@ const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 // Compared against when no account matches, so a wrong email takes as long as a wrong password.
 const DUMMY = bcrypt.hashSync('not-a-real-password-for-timing', 12);
 
+// Who was on the clock in each hour of today: every shift is walked in five-minute steps from its clock-in to its
+// clock-out (or now), and each step that falls on today marks its hour. Shifts left open count back 36 hours at most.
+// Shared with the "send someone home" nudge (nudges.js).
+const STEP = 5 * 60 * 1000;
+const addDay = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+export function staffByHour(today) { // today: any local day, YYYY-MM-DD
+  const tz = currentTz();
+  const dayF = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const hourF = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' });
+  const out = Array.from({ length: 24 }, () => new Set());
+  const now = Date.now();
+  const ms = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
+  const lo = ms(`${addDay(today, -1)} 00:00:00`);
+  for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE (clock_out IS NULL OR clock_out >= ?) AND clock_in < ? ORDER BY id').all(`${addDay(today, -1)} 00:00:00`, `${addDay(today, 2)} 00:00:00`)) {
+    const end = Math.min(s.clock_out ? ms(s.clock_out) : now, now);
+    // A closed shift is walked from the day before at the earliest; one left open counts back 36 hours at most.
+    const start = s.clock_out ? Math.max(ms(s.clock_in), lo) : Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
+    if (!(start < end)) continue;
+    for (let t = start; t < end; t += STEP) {
+      const d = new Date(t);
+      if (dayF.format(d) === today) out[Number(hourF.format(d))].add(s.user_id);
+    }
+  }
+  return out;
+}
+
 export function registerCommand({ app, staff, h }) {
   const { wrap, parse, idParam, clientIp, requireAuth, notifyStaff, authLimiter, issueSession, loginBlocked, recordLoginFail, clearLoginFails } = h;
   const mgr = requireAuth('manager');
@@ -179,29 +205,6 @@ export function registerCommand({ app, staff, h }) {
       usualDay: hours.reduce((a, x) => a + x.usual, 0), peakHour: peak ? peak.h : null });
   });
 
-  // Who was on the clock in each hour of today: every shift is walked in five-minute steps from its clock-in to its
-  // clock-out (or now), and each step that falls on today marks its hour. Shifts left open count back 36 hours at most.
-  const STEP = 5 * 60 * 1000;
-  const staffByHour = (today) => { // today: any local day, YYYY-MM-DD
-    const tz = currentTz();
-    const dayF = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const hourF = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' });
-    const out = Array.from({ length: 24 }, () => new Set());
-    const now = Date.now();
-    const ms = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
-    const lo = ms(`${shift(today, -1)} 00:00:00`);
-    for (const s of db.prepare('SELECT user_id, clock_in, clock_out FROM shifts WHERE (clock_out IS NULL OR clock_out >= ?) AND clock_in < ? ORDER BY id').all(`${shift(today, -1)} 00:00:00`, `${shift(today, 2)} 00:00:00`)) {
-      const end = Math.min(s.clock_out ? ms(s.clock_out) : now, now);
-      // A closed shift is walked from the day before at the earliest; one left open counts back 36 hours at most.
-      const start = s.clock_out ? Math.max(ms(s.clock_in), lo) : Math.max(ms(s.clock_in), now - 36 * 3600 * 1000);
-      if (!(start < end)) continue;
-      for (let t = start; t < end; t += STEP) {
-        const d = new Date(t);
-        if (dayF.format(d) === today) out[Number(hourF.format(d))].add(s.user_id);
-      }
-    }
-    return out;
-  };
   // One hour of today: the checks paid in it and who was on the clock.
   staff.get('/command/hours/:hour', mgr, (req, res) => {
     const raw = String(req.params.hour);

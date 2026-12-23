@@ -182,6 +182,8 @@
  "staff_watch_monthly": "1",
  "pace_alert_hour": "13",
  "pace_alert_pct": "70",
+ "sendhome_hours": "2",
+ "sendhome_per_person_cents": "0",
  "pace_default_minutes": "15",
  "pass_alert_minutes": "3",
  "pay_advance_max_cents": "0",
