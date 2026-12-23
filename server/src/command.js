@@ -182,6 +182,8 @@ export function registerCommand({ app, staff, h }) {
   /* ===== Sales by the hour: today against a normal day (the same weekday over the last four weeks) ===== */
   const PAID = "paid_at IS NOT NULL AND status <> 'void'";
   const hourOf = (ts) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`)));
+  // "13:05": the time of a timestamp in the business's time zone
+  const clockOf = (ts) => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(`${String(ts).replace(' ', 'T')}Z`));
   const weekdayOf = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
   staff.get('/command/hours', mgr, (req, res) => {
     const today = localToday(); const hourNow = hourOf(new Date().toISOString().replace('T', ' ').slice(0, 19));
@@ -215,7 +217,7 @@ export function registerCommand({ app, staff, h }) {
         (SELECT name FROM users WHERE id = orders.created_by) taken_by
       FROM orders WHERE ${PAID} AND localdate(paid_at) = ? ORDER BY paid_at, id`).all(today)
       .filter((o) => hourOf(o.paid_at) === hr)
-      .map((o) => ({ id: o.id, number: o.number, paidAt: o.paid_at, cents: o.total_cents, tipCents: o.tip_cents, source: o.source,
+      .map((o) => ({ id: o.id, number: o.number, paidAt: o.paid_at, clock: clockOf(o.paid_at), cents: o.total_cents, tipCents: o.tip_cents, source: o.source,
         customer: o.customer_name || null, items: Number(o.items), takenBy: o.taken_by || null }));
     const namesOf = (set) => { const ids = [...set]; return ids.length ? db.prepare(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name, id`).all(...ids).map((u) => u.name) : []; };
     const people = namesOf(staffByHour(today)[hr]);

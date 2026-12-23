@@ -604,7 +604,7 @@ func (a *App) registerCommandMore(rt *router) {
 				takenBy = s
 			}
 			total += i64(o["total_cents"])
-			orders = append(orders, M{"id": o["id"], "number": o["number"], "paidAt": o["paid_at"], "cents": o["total_cents"], "tipCents": o["tip_cents"],
+			orders = append(orders, M{"id": o["id"], "number": o["number"], "paidAt": o["paid_at"], "clock": parseTS(strings.Replace(str(o["paid_at"]), "T", " ", 1)).In(loc).Format("15:04"), "cents": o["total_cents"], "tipCents": o["tip_cents"],
 				"source": o["source"], "customer": customer, "items": i64(o["items"]), "takenBy": takenBy})
 		}
 		onClock, err := c.commandStaffByHour(today, loc)

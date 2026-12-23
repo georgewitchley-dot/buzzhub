@@ -557,13 +557,13 @@ function HourCurve({ hc }: { hc: any }) {
           {!hr && !msg && <p className="row-m">Loading…</p>}
           {hr && (
             <>
-              {hr.lastWeek && <p className="row-m">Same hour last week: {money(hr.lastWeek.cents)} from {hr.lastWeek.checks} {hr.lastWeek.checks === 1 ? 'check' : 'checks'}{hr.lastWeek.staff.length ? ` · ${hr.lastWeek.staff.length} on the clock · ${per(hr.lastWeek.cents, hr.lastWeek.staff.length)} a person` : ''}{hr.lastWeek.cents ? ` (${hr.cents >= hr.lastWeek.cents ? '▲' : '▼'} ${Math.abs(Math.round(((hr.cents - hr.lastWeek.cents) * 100) / hr.lastWeek.cents))}%)` : ''}</p>}
               <p className="row-m">{money(hr.cents)} from {hr.checks} {hr.checks === 1 ? 'check' : 'checks'}{hr.staff.length ? ` · ${hr.staff.length} on the clock (${hr.staff.join(', ')}) · ${per(hr.cents, hr.staff.length)} a person` : ' · nobody on the clock'}</p>
+              {hr.lastWeek && <p className="row-m">Same hour last week: {money(hr.lastWeek.cents)} from {hr.lastWeek.checks} {hr.lastWeek.checks === 1 ? 'check' : 'checks'}{hr.lastWeek.staff.length ? ` · ${hr.lastWeek.staff.length} on the clock · ${per(hr.lastWeek.cents, hr.lastWeek.staff.length)} a person` : ''}{hr.lastWeek.cents ? (Math.abs(hr.cents - hr.lastWeek.cents) * 100 < hr.lastWeek.cents ? ' (about the same)' : ` (this week ${hr.cents >= hr.lastWeek.cents ? '▲' : '▼'} ${Math.abs(Math.round(((hr.cents - hr.lastWeek.cents) * 100) / hr.lastWeek.cents))}%)`) : ''}</p>}
               {!hr.orders.length ? <p className="empty">No checks paid in this hour.</p> : (
                 <div className="rows">{hr.orders.map((o: any) => (
                   <div key={o.id} className="row">
                     <div className="grow"><div className="row-t">#{o.number} · {SOURCE[o.source] || o.source}{o.customer ? ` · ${o.customer}` : ''}</div>
-                      <p className="row-m">{fmtClock(o.paidAt)} · {o.items} {o.items === 1 ? 'item' : 'items'}{o.takenBy ? ` · ${o.takenBy}` : ''}{o.tipCents ? ` · tip ${money(o.tipCents)}` : ''}</p></div>
+                      <p className="row-m">{o.clock ? clock12(o.clock) : fmtClock(o.paidAt)} · {o.items} {o.items === 1 ? 'item' : 'items'}{o.takenBy ? ` · ${o.takenBy}` : ''}{o.tipCents ? ` · tip ${money(o.tipCents)}` : ''}</p></div>
                     <strong>{money(o.cents)}</strong>
                   </div>
                 ))}</div>
@@ -575,6 +575,7 @@ function HourCurve({ hc }: { hc: any }) {
     </div>
   );
 }
+const clock12 = (hm: string) => { const [h, m] = hm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 const fmtClock = (ts: string) => new Date(`${String(ts).replace(' ', 'T')}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function DaysChart({ ov }: { ov: any }) {
