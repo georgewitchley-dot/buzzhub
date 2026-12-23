@@ -72,6 +72,39 @@ export function registerWatchReports({ staff, h }) {
     res.json({ days, from, to, minEvents: WATCH_MIN_EVENTS, team, people: list });
   });
 
+  // One person's discounts, comps, voids and refunds in the period, one line each, read from exactly the same records
+  // (and with the same rules) as the totals above, so the lines add up to that person's totals.
+  staff.get('/watch-reports/staff/:id', mgr, (req, res) => {
+    const uid = h.idParam(req);
+    const days = qInt(req.query.days, 30, 7, 90);
+    const to = today(); const from = addDays(to, -(days - 1));
+    const u = db.prepare('SELECT id, name, role FROM users WHERE id = ?').get(uid);
+    const events = [];
+    for (const r of db.prepare(`SELECT o.id oid, o.number, o.created_at at, o.discount_cents d, o.promo_code, (SELECT COALESCE(SUM(v.amount_cents),0) FROM void_log v WHERE v.order_id = o.id AND v.kind = 'comp') c
+      FROM orders o WHERE o.status <> 'void' AND o.created_by = ? AND o.discount_cents > 0 AND localdate(o.created_at) BETWEEN ? AND ?`).all(uid, from, to)) {
+      const d = r.d - r.c; if (d <= 0) continue;
+      events.push({ kind: 'discount', rid: r.oid, at: r.at, orderId: r.oid, orderNumber: r.number, amountCents: d, reason: '', note: r.promo_code ? `Promo code ${r.promo_code}` : '', approvedBy: null });
+    }
+    for (const r of db.prepare(`SELECT v.id, v.kind, v.order_id, o.number, v.amount_cents, v.reason, v.note, v.approved_by, v.at FROM void_log v LEFT JOIN orders o ON o.id = v.order_id
+      WHERE v.user_id = ? AND v.kind IN ('void','comp') AND localdate(v.at) BETWEEN ? AND ?`).all(uid, from, to)) {
+      events.push({ kind: r.kind, rid: r.id, at: r.at, orderId: r.order_id, orderNumber: r.number ?? null, amountCents: r.amount_cents, reason: r.reason || '', note: r.note || '', approvedBy: r.approved_by });
+    }
+    for (const r of db.prepare(`SELECT f.id, f.order_id, o.number, f.amount_cents, f.reason, f.method, f.approved_by, f.at FROM refunds f LEFT JOIN orders o ON o.id = f.order_id
+      WHERE f.user_id = ? AND localdate(f.at) BETWEEN ? AND ?`).all(uid, from, to)) {
+      events.push({ kind: 'refund', rid: r.id, at: r.at, orderId: r.order_id, orderNumber: r.number ?? null, amountCents: r.amount_cents, reason: r.reason || '', note: r.method ? `Refunded by ${r.method}` : '', approvedBy: r.approved_by });
+    }
+    const nameOf = db.prepare('SELECT name FROM users WHERE id = ?');
+    const itemsOf = db.prepare('SELECT name, qty FROM order_items WHERE order_id = ? ORDER BY id');
+    events.sort((a, b) => strCmp(b.at, a.at) || strCmp(a.kind, b.kind) || b.rid - a.rid);
+    const totals = {};
+    for (const k of WATCH_METRICS) totals[k] = { cents: 0, count: 0 };
+    const list = events.map(({ rid, ...e }) => {
+      totals[e.kind].cents += e.amountCents; totals[e.kind].count += 1;
+      return { ...e, items: itemsOf.all(e.orderId).map((i) => ({ name: i.name, qty: i.qty })), approvedBy: e.approvedBy ? nameOf.get(e.approvedBy)?.name || 'Unknown' : null };
+    });
+    res.json({ userId: uid, name: u ? u.name : 'Unknown', role: u ? u.role : null, days, from, to, totals, events: list });
+  });
+
   staff.get('/watch-reports/returns', mgr, (req, res) => {
     const months = qInt(req.query.months, 6, 3, 12);
     const t = today();

@@ -207,6 +207,122 @@ func (a *App) registerWatchReports(rt *router) {
 		return c.JSON(M{"days": days, "from": from, "to": to, "minEvents": watchMinEvents, "team": team, "people": ps})
 	})
 
+	// One person's discounts, comps, voids and refunds in the period, one line each, read from exactly the same records
+	// (and with the same rules) as the totals above, so the lines add up to that person's totals.
+	rt.staff("GET /watch-reports/staff/{id}", "manager", func(c *C) error {
+		uid, err := c.ID()
+		if err != nil {
+			return err
+		}
+		days := watchQInt(c, "days", 30, 7, 90)
+		to, err := today(c)
+		if err != nil {
+			return err
+		}
+		from := addDays(to, -(days - 1))
+		u, err := c.One(`SELECT id, name, role FROM users WHERE id = ?`, uid)
+		if err != nil {
+			return err
+		}
+		type event struct {
+			kind, at, reason, note string
+			rid, orderID           int64
+			orderNumber            any
+			amount                 int64
+			approvedBy             any
+		}
+		events := []event{}
+		rows, err := c.All(`SELECT o.id oid, o.number, o.created_at at, o.discount_cents d, o.promo_code, (SELECT COALESCE(SUM(v.amount_cents),0)::bigint FROM void_log v WHERE v.order_id = o.id AND v.kind = 'comp') c
+			FROM orders o WHERE o.status <> 'void' AND o.created_by = ? AND o.discount_cents > 0 AND localdate(o.created_at) BETWEEN ? AND ?`, uid, from, to)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			d := i64(r["d"]) - i64(r["c"])
+			if d <= 0 {
+				continue
+			}
+			note := ""
+			if p := str(r["promo_code"]); p != "" {
+				note = "Promo code " + p
+			}
+			events = append(events, event{kind: "discount", rid: i64(r["oid"]), at: str(r["at"]), orderID: i64(r["oid"]), orderNumber: r["number"], amount: d, note: note})
+		}
+		rows, err = c.All(`SELECT v.id, v.kind, v.order_id, o.number, v.amount_cents, v.reason, v.note, v.approved_by, v.at FROM void_log v LEFT JOIN orders o ON o.id = v.order_id
+			WHERE v.user_id = ? AND v.kind IN ('void','comp') AND localdate(v.at) BETWEEN ? AND ?`, uid, from, to)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			events = append(events, event{kind: str(r["kind"]), rid: i64(r["id"]), at: str(r["at"]), orderID: i64(r["order_id"]), orderNumber: r["number"], amount: i64(r["amount_cents"]),
+				reason: str(r["reason"]), note: str(r["note"]), approvedBy: r["approved_by"]})
+		}
+		rows, err = c.All(`SELECT f.id, f.order_id, o.number, f.amount_cents, f.reason, f.method, f.approved_by, f.at FROM refunds f LEFT JOIN orders o ON o.id = f.order_id
+			WHERE f.user_id = ? AND localdate(f.at) BETWEEN ? AND ?`, uid, from, to)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			note := ""
+			if m := str(r["method"]); m != "" {
+				note = "Refunded by " + m
+			}
+			events = append(events, event{kind: "refund", rid: i64(r["id"]), at: str(r["at"]), orderID: i64(r["order_id"]), orderNumber: r["number"], amount: i64(r["amount_cents"]),
+				reason: str(r["reason"]), note: note, approvedBy: r["approved_by"]})
+		}
+		sort.SliceStable(events, func(i, j int) bool {
+			a, b := events[i], events[j]
+			if a.at != b.at {
+				return a.at > b.at
+			}
+			if a.kind != b.kind {
+				return a.kind < b.kind
+			}
+			return a.rid > b.rid
+		})
+		totals := M{}
+		tally := map[string]*watchTally{}
+		for _, k := range watchMetrics {
+			tally[k] = &watchTally{}
+		}
+		list := []M{}
+		for _, e := range events {
+			if t := tally[e.kind]; t != nil {
+				t.cents += e.amount
+				t.count++
+			}
+			its, err := c.All(`SELECT name, qty FROM order_items WHERE order_id = ? ORDER BY id`, e.orderID)
+			if err != nil {
+				return err
+			}
+			items := []M{}
+			for _, it := range its {
+				items = append(items, M{"name": it["name"], "qty": i64(it["qty"])})
+			}
+			var approved any
+			if truthy(e.approvedBy) {
+				n, err := c.crewpathName(e.approvedBy)
+				if err != nil {
+					return err
+				}
+				if n == nil {
+					n = "Unknown"
+				}
+				approved = n
+			}
+			list = append(list, M{"kind": e.kind, "at": e.at, "orderId": e.orderID, "orderNumber": e.orderNumber, "amountCents": e.amount, "reason": e.reason, "note": e.note,
+				"approvedBy": approved, "items": items})
+		}
+		for _, k := range watchMetrics {
+			totals[k] = M{"cents": tally[k].cents, "count": tally[k].count}
+		}
+		name, role := any("Unknown"), any(nil)
+		if u != nil {
+			name, role = u["name"], u["role"]
+		}
+		return c.JSON(M{"userId": uid, "name": name, "role": role, "days": days, "from": from, "to": to, "totals": totals, "events": list})
+	})
+
 	rt.staff("GET /watch-reports/returns", "manager", func(c *C) error {
 		months := watchQInt(c, "months", 6, 3, 12)
 		t, err := today(c)
