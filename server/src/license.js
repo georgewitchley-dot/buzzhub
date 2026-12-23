@@ -43,7 +43,7 @@ const SUSPENDED_READ_OK = new Set([
    page instead of the app. Everything else in the browser app is the staff command center and keeps working. */
 const PUBLIC_PAGES = ['/b/', '/join', '/account', '/f/', '/p/', '/order', '/t/', '/gift', '/pay/', '/r/', '/kiosk', '/i/', '/w/', '/go',
   '/screen', '/display', '/catering-order', '/timeclock', '/allergens', '/rate/', '/kds', '/print-agent', '/menuboard', '/event-rooms',
-  '/event-room/', '/events', '/ticket/', '/sds', '/c/', '/spot/'];
+  '/event-room/', '/events', '/ticket/', '/sds', '/c/', '/spot/', '/inspect/'];
 const isPublicPage = (p) => PUBLIC_PAGES.some((x) => (x.endsWith('/') ? p.startsWith(x) : p === x || p.startsWith(`${x}/`)));
 
 /* ---------- settings ---------- */

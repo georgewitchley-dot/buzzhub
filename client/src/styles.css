@@ -1143,6 +1143,10 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .binder-bad td { background: rgba(225, 29, 72, .07); }
 .binder-out { color: var(--dirty, #e11d48); font-weight: 700; }
 .binder-print { display: none; }
+@media print { .inspect-bar { display: none !important; } .inspect-page { color: #111; } .inspect-page .panel { background: #fff !important; border-color: #bbb !important; box-shadow: none !important; }
+  .inspect-page .muted, .inspect-page .dim { color: #555 !important; } .inspect-page .chip { border: 1px solid #999; background: #fff !important; color: #111 !important; }
+  .inspect-page table.list th, .inspect-page table.list td { color: #111 !important; border-color: #ccc !important; } .inspect-page tr { break-inside: avoid; }
+  .inspect-page .binder-bad td { background: #fde8ec !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 @media print {
   body.printing-binder > *:not(.binder-print) { display: none !important; }
   body.printing-binder .binder-print { display: block; color: #111; background: #fff; font-size: 12px; }
