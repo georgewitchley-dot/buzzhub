@@ -469,6 +469,9 @@ func (c *C) teamcareRestIssues(uid any, date, start, end string) ([]string, erro
 		return out, nil
 	}
 	meS, meE := date+" "+start, date+" "+end
+	if end <= start {
+		meE = addDays(date, 1) + " " + end // a shift whose end is not after its start ends the next morning
+	}
 	rows, err := c.All(`SELECT start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) COLLATE "C" >= ? AND substr(start_local,1,10) COLLATE "C" <= ? ORDER BY start_local COLLATE "C"`,
 		uid, addDays(date, -1), addDays(date, 1))
 	if err != nil {

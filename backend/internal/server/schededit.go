@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
 )
 
@@ -232,4 +233,46 @@ func (a *App) registerSchedEdit(rt *router) {
 		c.Notify("shifts")
 		return c.JSON(M{"ok": true, "warnings": warnings, "posted": posted, "premiumCents": premium, "notice": notice})
 	})
+}
+
+// schededitRemoved is h.scheduleRemoved in shiftrules.js (round 49): a shift taken off a posted week (DELETE
+// /schedule/:id in ops.go) is handled like an edit. The removal is logged right away with any predictability pay it
+// owes, and the person gets an alert if the shift is today or later. It fills posted, premiumCents and notice in out.
+func (c *C) schededitRemoved(gone store.Row, out M) error {
+	sl, el := str(gone["start_local"]), str(gone["end_local"])
+	day := schedcheckSub(sl, 0, 10)
+	posted, err := c.schededitTracked(c.shiftrulesWeekStart(day))
+	if err != nil || !posted {
+		return err
+	}
+	last, err := c.One(`SELECT COALESCE(MAX(id), 0) m FROM schedule_changes`)
+	if err != nil {
+		return err
+	}
+	if _, err := c.shiftrulesDetect(); err != nil {
+		return err
+	}
+	sum, err := c.One(`SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?`, i64(last["m"]), gone["id"])
+	if err != nil {
+		return err
+	}
+	premium := i64(sum["c"])
+	wd, md := schedcheckDayText(day)
+	rng := schedcheckRangeText(schedcheckSub(sl, 11, 16), schedcheckSub(el, 11, 16))
+	tell := ""
+	if name := str(gone["name"]); day >= opsToday(c) && name != "" {
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{"staff", "manager", "owner"}, M{"title": "Your schedule changed", "tag": "schedule", "url": "/my-shifts",
+			"body": fmt.Sprintf("Your %s %s shift (%s) was taken off the schedule.", wd, rng, md)}, i64(gone["user_id"]))
+		tell = strings.SplitN(name, " ", 2)[0]
+	}
+	n := "This week was already posted, so removing the shift is logged"
+	if tell != "" {
+		n += " and " + tell + " gets an alert"
+	}
+	n += "."
+	if premium > 0 {
+		n += fmt.Sprintf(" It is inside the notice window, so $%s predictability pay is owed unless you waive it on the Fair schedule page.", dollars(premium))
+	}
+	out["posted"], out["premiumCents"], out["notice"] = true, premium, n
+	return nil
 }

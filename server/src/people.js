@@ -39,7 +39,7 @@ export function shiftConflicts(userId, date, start, end) {
   if (pend) out.push('a time-off request waiting for approval');
   const a = db.prepare('SELECT * FROM availability WHERE user_id = ? AND dow = ?').get(userId, dowOf(date));
   if (a && !a.available) out.push(`not available on ${DAYS[a.dow]}s`);
-  else if (a?.start_time && a?.end_time && (start < a.start_time || end > a.end_time)) out.push(`available ${a.start_time}–${a.end_time} on ${DAYS[a.dow]}s`);
+  else if (a?.start_time && a?.end_time && (start < a.start_time || end > a.end_time || end <= start)) out.push(`available ${a.start_time}–${a.end_time} on ${DAYS[a.dow]}s`);
   return out;
 }
 

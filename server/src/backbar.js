@@ -248,7 +248,7 @@ export function registerBackbar({ app, staff, h }) {
   const rules = () => { const s = getSettings(); return { dayHours: Number(s.minor_day_hours) || 8, weekHours: Number(s.minor_week_hours) || 40, latestEnd: HM.test(s.minor_latest_end) ? s.minor_latest_end : '22:00' }; };
   const weekStart = (d) => { const s = Number(getSettings().payroll_week_start) || 1; return addDays(d, -((dowOf(d) - s + 7) % 7)); };
   const minorOn = (uid, day) => { const m = db.prepare('SELECT birth_date FROM minor_staff WHERE user_id = ?').get(uid); return m && ageOn(m.birth_date, day) < 18 ? m : null; };
-  const spanH = (s, e) => Math.max(0, hmMin(e) - hmMin(s)) / 60;
+  const spanH = (s, e) => (hmMin(e) - hmMin(s) + (e <= s ? 1440 : 0)) / 60; // an end not after the start is the next morning
   const shiftsOf = (uid, from, to) => db.prepare('SELECT id, start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local, id').all(uid, from, to);
   /** What breaks the under-18 rules on this shift (extra = count it on top of what is saved). */
   const minorIssues = (uid, date, start, end, extra) => {
@@ -257,7 +257,7 @@ export function registerBackbar({ app, staff, h }) {
     const day = shiftsOf(uid, date, date).reduce((a, s) => a + spanH(s.start_local.slice(11), s.end_local.slice(11)), 0) + (extra ? spanH(start, end) : 0);
     const ws = weekStart(date);
     const week = shiftsOf(uid, ws, addDays(ws, 6)).reduce((a, s) => a + spanH(s.start_local.slice(11), s.end_local.slice(11)), 0) + (extra ? spanH(start, end) : 0);
-    if (end > r.latestEnd) out.push(`under 18: ends after ${r.latestEnd}`);
+    if (end > r.latestEnd || end <= start) out.push(`under 18: ends after ${r.latestEnd}`);
     if (day > r.dayHours) out.push(`under 18: ${r1(day)} hours that day (limit ${r.dayHours})`);
     if (week > r.weekHours) out.push(`under 18: ${r1(week)} hours that week (limit ${r.weekHours})`);
     return out;

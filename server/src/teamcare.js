@@ -208,7 +208,8 @@ export function registerTeamCare({ app, staff, h }) {
   const niceDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
   const restIssues = (uid, date, start, end) => {
     const min = restMin(); if (!min) return [];
-    const me = { s: `${date} ${start}`, e: `${date} ${end}` };
+    // A shift whose end is not after its start ends the next morning (a 6 pm to 2 am close).
+    const me = { s: `${date} ${start}`, e: `${end <= start ? addDays(date, 1) : date} ${end}` };
     const rows = db.prepare('SELECT start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local').all(uid, addDays(date, -1), addDays(date, 1));
     let skippedSelf = false; const out = [];
     for (const r of rows) {
