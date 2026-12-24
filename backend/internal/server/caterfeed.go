@@ -172,7 +172,11 @@ func (c *C) caterholdFeedNotes(h store.Row, m M) (string, error) {
 		if o > 0 {
 			left = watchMoney(o) + " still owed"
 		}
-		out = append(out, fmt.Sprintf("Total %s, paid %s, %s.", watchMoney(i64(m["totalCents"])), watchMoney(i64(m["paidCents"])), left))
+		svc := ""
+		if i64(m["serviceCents"]) != 0 {
+			svc = fmt.Sprintf(" with a %s%% service charge", fmtJSNum(m["servicePct"].(float64)))
+		}
+		out = append(out, fmt.Sprintf("Total %s%s, paid %s, %s.", watchMoney(i64(m["totalCents"])), svc, watchMoney(i64(m["paidCents"])), left))
 	}
 	if str(h["status"]) == "used" {
 		out = append(out, "Marked used.")
@@ -559,8 +563,26 @@ func (a *App) registerCaterFeed(rt *router) {
 		if first {
 			kind = "deposit"
 		}
+		// The money was taken, so it is always recorded. When the event is no longer booked, or this pays more than was
+		// owed, the owners are told to refund it (or book the event again).
+		st := str(x["status"])
+		booked := st == "held" || st == "used"
+		after, err := c.caterholdMoney(x)
+		if err != nil {
+			return nil, err
+		}
+		var over int64
+		if after["owedCents"] != nil && i64(after["owedCents"]) < 0 {
+			over = -i64(after["owedCents"])
+		}
+		note := ""
+		if !booked {
+			note = ", but the event is no longer booked"
+		} else if over > 0 {
+			note = ", " + watchMoney(over) + " more than was owed"
+		}
 		name, ev := str(x["name"]), str(x["event_date"])
-		if err := c.AuditAs(nil, "catering.payment", fmt.Sprintf("%s (%s): %s %s paid online by %s", name, ev, kind, watchMoney(amt), method), ""); err != nil {
+		if err := c.AuditAs(nil, "catering.payment", fmt.Sprintf("%s (%s): %s %s paid online by %s%s", name, ev, kind, watchMoney(amt), method, note), ""); err != nil {
 			return nil, err
 		}
 		c.Notify("menu")
@@ -568,7 +590,15 @@ func (a *App) registerCaterFeed(rt *router) {
 		if who == "" {
 			who = "The client"
 		}
-		c.alertOwners(c.S()["business_name"]+": catering payment", fmt.Sprintf("%s paid %s online for %s on %s.", who, watchMoney(amt), name, caterholdDayLabel(ev)), fmt.Sprintf("cat-paid-%d", i64(x["id"])))
+		msg := fmt.Sprintf("%s paid %s online for %s on %s", who, watchMoney(amt), name, caterholdDayLabel(ev))
+		if !booked {
+			msg += ", but that event is no longer booked. Refund the payment, or book the event again."
+		} else if over > 0 {
+			msg += ". That is " + watchMoney(over) + " more than was owed, so refund the difference."
+		} else {
+			msg += "."
+		}
+		c.alertOwners(c.S()["business_name"]+": catering payment", msg, fmt.Sprintf("cat-paid-%d", i64(x["id"])))
 		return nil, nil
 	}
 }

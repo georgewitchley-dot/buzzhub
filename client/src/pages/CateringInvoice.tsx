@@ -1,5 +1,6 @@
 // Quote or invoice for one catering event (Scale for catering page): a clean page the owner prints or saves as a PDF
-// from the browser, or emails to the client. Also the small "Client" form (name, email, phone, note, sales tax).
+// from the browser, or emails to the client. Also the small "Client" form (name, email, phone, note, sales tax, service
+// charge, suggested gratuity).
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, money } from '../lib';
@@ -8,14 +9,17 @@ import { Modal, useToast } from '../ui';
 const longDay = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }) : '');
 const TITLE: Record<string, string> = { quote: 'Quote', invoice: 'Invoice', paid: 'Invoice: paid' };
 
-/** The client for an event and whether sales tax goes on top of the price. */
+/** The client for an event, whether sales tax goes on top of the price, the service charge and the suggested gratuity. */
 export function ClientForm({ h, taxRate, onClose, onSaved }: { h: any; taxRate: number; onClose: () => void; onSaved: (v: any) => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ clientName: h.clientName || '', clientEmail: h.clientEmail || '', clientPhone: h.clientPhone || '', clientNote: h.clientNote || '', addTax: !!h.addTax });
+  const [f, setF] = useState({ clientName: h.clientName || '', clientEmail: h.clientEmail || '', clientPhone: h.clientPhone || '', clientNote: h.clientNote || '', addTax: !!h.addTax,
+    servicePct: String(h.servicePct || 0), tipPct: h.tipPct ? String(h.tipPct) : '' });
   const [busy, setBusy] = useState(false);
   const save = async () => {
+    const svc = Number(f.servicePct.trim() || 0); const tip = Number(f.tipPct.trim() || 0);
+    if (Number.isNaN(svc) || Number.isNaN(tip)) { toast('Enter the service charge and gratuity as numbers, like 18.', 'err'); return; }
     setBusy(true);
-    try { const v = await api(`/staff/catering-holds/${h.id}/client`, { method: 'PUT', body: f }); toast('Client details saved', 'ok'); onSaved(v); onClose(); } catch (e: any) { toast(e.message, 'err'); }
+    try { const v = await api(`/staff/catering-holds/${h.id}/client`, { method: 'PUT', body: { ...f, servicePct: svc !== (h.servicePct || 0) ? svc : undefined, tipPct: tip !== (h.tipPct || 0) ? tip : undefined } }); toast('Client details saved', 'ok'); onSaved(v); onClose(); } catch (e: any) { toast(e.message, 'err'); }
     setBusy(false);
   };
   return (
@@ -29,6 +33,11 @@ export function ClientForm({ h, taxRate, onClose, onSaved }: { h: any; taxRate: 
         </div>
         <label className="field"><span>Note on the quote (optional)</span><textarea className="input" rows={3} maxLength={500} value={f.clientNote} onChange={(e) => setF({ ...f, clientNote: e.target.value })} placeholder="Buffet for 60, set up by 11:30" /></label>
         {taxRate > 0 && <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={f.addTax} onChange={(e) => setF({ ...f, addTax: e.target.checked })} />Add sales tax ({taxRate}%) on top of the price</label>}
+        <div className="row" style={{ gap: 8 }}>
+          <label className="field grow"><span>Service charge % (0 = none)</span><input className="input" type="number" min={0} max={30} step={0.5} value={f.servicePct} onChange={(e) => setF({ ...f, servicePct: e.target.value })} /></label>
+          <label className="field grow"><span>Suggested gratuity % (optional)</span><input className="input" type="number" min={0} max={30} step={0.5} value={f.tipPct} onChange={(e) => setF({ ...f, tipPct: e.target.value })} placeholder="None" /></label>
+        </div>
+        <p className="dim" style={{ margin: 0, fontSize: 12.5 }}>The service charge is added to what the client owes (no sales tax on it). The suggested gratuity only shows on the quote as a suggestion; it is not added to the total.</p>
         <button className="btn primary lg block" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
     </Modal>
@@ -87,13 +96,15 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
           <thead><tr><th>Description</th><th className="num">Amount</th></tr></thead>
           <tbody>
             {v.lines.map((l: any, i: number) => <tr key={i}><td>{l.label}</td><td className="num">{m(l.amountCents)}</td></tr>)}
-            {v.taxCents > 0 && <><tr><td className="num">Subtotal</td><td className="num">{m(v.subtotalCents)}</td></tr>
-              <tr><td className="num">Sales tax ({v.taxRate}%)</td><td className="num">{m(v.taxCents)}</td></tr></>}
+            {(v.taxCents > 0 || v.serviceCents > 0) && <tr><td className="num">Subtotal</td><td className="num">{m(v.subtotalCents)}</td></tr>}
+            {v.serviceCents > 0 && <tr><td className="num">Service charge ({v.servicePct}%)</td><td className="num">{m(v.serviceCents)}</td></tr>}
+            {v.taxCents > 0 && <tr><td className="num">Sales tax ({v.taxRate}%)</td><td className="num">{m(v.taxCents)}</td></tr>}
             <tr className="invoice-total"><td className="num">Total</td><td className="num">{m(v.totalCents)}</td></tr>
             {v.payments.map((p: any, i: number) => <tr key={`p${i}`}><td className="num">{p.deposit ? 'Deposit' : 'Payment'} received {longDay(p.paidOn)}{p.method ? ` (${p.method})` : ''}</td><td className="num">-{m(p.amountCents)}</td></tr>)}
             <tr className="invoice-total"><td className="num">{v.balanceCents > 0 ? 'Balance due' : 'Balance'}</td><td className="num">{m(Math.max(0, v.balanceCents))}</td></tr>
           </tbody>
         </table>
+        {v.tipText && <p>{v.tipText} <span className="dim">(not included in the total, up to you)</span></p>}
         {v.deposit.dueCents > 0 && <p><b>Deposit to confirm the booking: {m(v.deposit.dueCents)}</b> ({v.deposit.pct}%), due by {longDay(v.deposit.dueOn)}.</p>}
         {v.kind === 'paid' && <p><b>Paid in full. Thank you!</b></p>}
         {v.payLink && <p className="invoice-pay">Pay the {v.payPart} of <b>{m(v.payCents)}</b> online: <a href={v.payLink}>{v.payLink}</a></p>}

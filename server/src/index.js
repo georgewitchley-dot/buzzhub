@@ -759,6 +759,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     noshow_flag_count: z.coerce.number().int().min(0).max(10),
     catering_deposit_days: z.coerce.number().int().min(0).max(30),
     catering_repeat_days: z.coerce.number().int().min(0).max(90),
+    catering_service_pct: z.coerce.number().min(0).max(30),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),

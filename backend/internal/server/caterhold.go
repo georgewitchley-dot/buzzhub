@@ -28,7 +28,15 @@ package server
 // past event (used or held, not released) that nobody booked again, owners and managers get one phone alert per event
 // (autopilot job "catering repeats", repeat_warned_at remembers it). The list shows those anniversaries (repeats).
 // (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040, the price and
-// payments by 0044, deposit_warned_at by 0047, the client, add_tax and repeat_warned_at by 0057.)
+// payments by 0044, deposit_warned_at by 0047, the client, add_tax and repeat_warned_at by 0057, service_pct and
+// tip_pct by 0062.)
+// Service charge and suggested gratuity: an event can carry a service charge (service_pct, 0-30, decimals ok; new events
+// start from the catering_service_pct setting, default 0) and a suggested gratuity (tip_pct, 0-30, 0 = not shown). The
+// service charge is worked out on the price like the auto-gratuity on orders (a percent of the amount before tax,
+// rounded to the cent) and, like it, sales tax is not charged on it. It is part of the total owed: total = price +
+// service charge + sales tax, so the deposit, balance, pay link, invoice, calendar feed and the payment and price checks
+// all use it. The suggested gratuity is only text on the quote and invoice ("Suggested gratuity 15%: $X", worked out on
+// the price) and is not owed. Both are set on create, carried over by Book again and changed with PUT /client.
 
 import (
 	"fmt"
@@ -141,15 +149,68 @@ func (c *C) caterholdMoney(h store.Row) (M, error) {
 		list = append(list, M{"id": p["id"], "amountCents": i64(p["amount_cents"]), "paidOn": p["paid_on"], "method": p["method"], "deposit": i == 0, "by": by})
 	}
 	var price, owed, total any
-	tax := int64(0)
+	tax, svc, tip := int64(0), int64(0), int64(0)
 	if h["price_cents"] != nil {
-		price = i64(h["price_cents"])
-		tax = c.caterholdTaxOn(h, i64(h["price_cents"]))
-		total = i64(h["price_cents"]) + tax
-		owed = i64(h["price_cents"]) + tax - paid
+		p := i64(h["price_cents"])
+		price = p
+		tax = c.caterholdTaxOn(h, p)
+		svc = caterholdPctOn(h["service_pct"], p)
+		tip = caterholdPctOn(h["tip_pct"], p)
+		total = p + svc + tax
+		owed = p + svc + tax - paid
 	}
-	return M{"priceCents": price, "addTax": i64(h["add_tax"]) == 1, "taxCents": tax, "totalCents": total,
+	return M{"priceCents": price, "addTax": i64(h["add_tax"]) == 1, "taxCents": tax, "servicePct": caterholdPct(h["service_pct"]), "serviceCents": svc,
+		"tipPct": caterholdPct(h["tip_pct"]), "tipCents": tip, "totalCents": total,
 		"depositCents": deposit, "paidCents": paid, "owedCents": owed, "payments": list}, nil
+}
+
+// caterholdPct: a percent column (service charge, suggested gratuity) as a number, 0 when unset.
+func caterholdPct(v any) float64 {
+	if v == nil {
+		return 0
+	}
+	n := f64(v)
+	if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// caterholdPctOn: a percent of a price, rounded to the cent like the auto-gratuity on orders (0 without one).
+func caterholdPctOn(pct any, price int64) int64 {
+	p := caterholdPct(pct)
+	if price == 0 || p <= 0 {
+		return 0
+	}
+	return roundJS(float64(price) * p / 100)
+}
+
+// caterholdTotal: what the event costs in all, price + service charge + sales tax (the price must be set).
+func (c *C) caterholdTotal(h store.Row, price int64) int64 {
+	return price + caterholdPctOn(h["service_pct"], price) + c.caterholdTaxOn(h, price)
+}
+
+// caterholdDefaultServicePct: the service charge new events start with (catering_service_pct, 0 when unset or out of range).
+func (c *C) caterholdDefaultServicePct() float64 {
+	n := ownerNum(c.S()["catering_service_pct"])
+	if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 30 {
+		return 0
+	}
+	return backRound(n, 2)
+}
+
+// caterholdPctField: a service charge or suggested gratuity percent sent by the client: 0 to 30, kept to 2 decimals.
+// ok is false when it wasn't sent.
+func caterholdPctField(b valid.M, key, what string) (float64, bool, error) {
+	v, has := b[key]
+	if !has || v == nil {
+		return 0, false, nil
+	}
+	n := f64(v)
+	if !(n >= 0 && n <= 30) {
+		return 0, false, bad(fmt.Sprintf("Keep the %s between 0%% and 30%%", what))
+	}
+	return backRound(n, 2), true, nil
 }
 
 // caterholdTaxRate: the sales tax rate used for orders (percent), 0 when it isn't a number.
@@ -528,11 +589,17 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 	if m["addTax"] == true {
 		rate = c.caterholdTaxRate()
 	}
+	var tipText any
+	if t := i64(m["tipCents"]); t > 0 {
+		tipText = fmt.Sprintf("Suggested gratuity %s%%: %s", fmtJSNum(m["tipPct"].(float64)), watchMoney(t))
+	}
 	out := M{"kind": kind, "number": fmt.Sprintf("C-%d", i64(h["id"])), "issuedOn": today,
 		"business": M{"name": s["business_name"], "address": s["business_address"], "phone": s["business_phone"]},
 		"event":    M{"id": h["id"], "name": h["name"], "eventDate": ev, "day": caterholdDayLabel(ev), "status": h["status"]},
 		"client":   M{"name": str(h["client_name"]), "email": str(h["client_email"]), "phone": str(h["client_phone"]), "note": str(h["client_note"])},
-		"hasPrice": m["priceCents"] != nil, "lines": lines, "subtotalCents": subtotal, "addTax": m["addTax"], "taxRate": rate, "taxCents": m["taxCents"], "totalCents": total,
+		"hasPrice": m["priceCents"] != nil, "lines": lines, "subtotalCents": subtotal, "addTax": m["addTax"], "taxRate": rate, "taxCents": m["taxCents"],
+		"servicePct": m["servicePct"], "serviceCents": m["serviceCents"], "totalCents": total,
+		"tipPct": m["tipPct"], "tipCents": m["tipCents"], "tipText": tipText,
 		"payments": ps, "paidCents": paid, "deposit": M{"pct": pct, "dueCents": dueCents, "dueOn": dueOn, "paidCents": m["depositCents"]},
 		"balanceCents": balance, "emailEnabled": emailEnabled(), "payLink": nil, "payPart": nil, "payCents": 0}
 	if base != "" {
@@ -680,7 +747,7 @@ func (a *App) registerCaterHold(rt *router) {
 		shape := []any{"name", valid.String().Max(200).Default(""), "eventDate", valid.String().Max(20).Default(""),
 			"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6))).Max(100).Default([]any{}),
 			"prepDayBefore", valid.Bool().Default(false)}
-		shape = append(append(shape, caterholdClientShape()...), "addTax", valid.Bool().Default(false))
+		shape = append(append(shape, caterholdClientShape()...), "addTax", valid.Bool().Default(false), "servicePct", valid.Number().Optional(), "tipPct", valid.Number().Optional())
 		b, err := c.Body(valid.Ordered(shape...))
 		if err != nil {
 			return err
@@ -735,6 +802,17 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
+		svc, has, err := caterholdPctField(b, "servicePct", "service charge")
+		if err != nil {
+			return err
+		}
+		if !has {
+			svc = c.caterholdDefaultServicePct()
+		}
+		tip, _, err := caterholdPctField(b, "tipPct", "suggested gratuity")
+		if err != nil {
+			return err
+		}
 		for _, l := range lines {
 			g, err := c.One(`SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1`, l.id)
 			if err != nil {
@@ -753,8 +831,8 @@ func (a *App) registerCaterHold(rt *router) {
 		if b["addTax"] == true {
 			addTax = 1
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax) VALUES (?,?,?,?,?,?,?,?,?)`,
-			name, ev, c.U.ID, prepDay, caterholdField(cf, "client_name"), caterholdField(cf, "client_email"), caterholdField(cf, "client_phone"), caterholdField(cf, "client_note"), addTax)
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			name, ev, c.U.ID, prepDay, caterholdField(cf, "client_name"), caterholdField(cf, "client_email"), caterholdField(cf, "client_phone"), caterholdField(cf, "client_note"), addTax, svc, tip)
 		if err != nil {
 			return err
 		}
@@ -850,8 +928,9 @@ func (a *App) registerCaterHold(rt *router) {
 		if i64(x["add_tax"]) == 1 {
 			addTax = 1
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax)
-			VALUES (?,?,?,?,?,?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price, str(x["client_name"]), str(x["client_email"]), str(x["client_phone"]), str(x["client_note"]), addTax)
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price, str(x["client_name"]), str(x["client_email"]), str(x["client_phone"]), str(x["client_note"]), addTax,
+			caterholdPct(x["service_pct"]), caterholdPct(x["tip_pct"]))
 		if err != nil {
 			return err
 		}
@@ -895,9 +974,10 @@ func (a *App) registerCaterHold(rt *router) {
 		v["reminded"] = n
 		return c.JSON(v)
 	})
-	// The client for the event and whether sales tax goes on top of the price. Only the fields sent change.
+	// The client for the event, whether sales tax goes on top of the price, the service charge and the suggested gratuity.
+	// Only the fields sent change. The total can't go under what is already paid.
 	rt.staff("PUT /catering-holds/{id}/client", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered(append(caterholdClientShape(), "addTax", valid.Bool().Optional())...))
+		b, err := c.Body(valid.Ordered(append(caterholdClientShape(), "addTax", valid.Bool().Optional(), "servicePct", valid.Number().Optional(), "tipPct", valid.Number().Optional())...))
 		if err != nil {
 			return err
 		}
@@ -917,22 +997,66 @@ func (a *App) registerCaterHold(rt *router) {
 		if len(cf) > 0 {
 			what = append(what, "client details")
 		}
-		if at, ok := b["addTax"]; ok && at != nil {
-			on := at == true
+		svc, hasSvc, err := caterholdPctField(b, "servicePct", "service charge")
+		if err != nil {
+			return err
+		}
+		tip, hasTip, err := caterholdPctField(b, "tipPct", "suggested gratuity")
+		if err != nil {
+			return err
+		}
+		at, hasTax := b["addTax"]
+		hasTax = hasTax && at != nil
+		next := store.Row{}
+		for k, v := range x {
+			next[k] = v
+		}
+		if hasTax {
+			next["add_tax"] = int64(0)
+			if at == true {
+				next["add_tax"] = int64(1)
+			}
+		}
+		if hasSvc {
+			next["service_pct"] = svc
+		}
+		if x["price_cents"] != nil && (hasTax || hasSvc) {
 			m, err := c.caterholdMoney(x)
 			if err != nil {
 				return err
 			}
-			paid := i64(m["paidCents"])
-			if !on && x["price_cents"] != nil && i64(x["price_cents"]) < paid {
-				return conflict(fmt.Sprintf("%s is already paid for this event, which is more than the price without tax.", watchMoney(paid)))
+			paid, price := i64(m["paidCents"]), i64(x["price_cents"])
+			nt := c.caterholdTotal(next, price)
+			if nt < paid && (at == false || nt < c.caterholdTotal(x, price)) {
+				if !hasSvc {
+					return conflict(fmt.Sprintf("%s is already paid for this event, which is more than the price without tax.", watchMoney(paid)))
+				}
+				return conflict(fmt.Sprintf("%s is already paid for this event, which is more than the new total of %s.", watchMoney(paid), watchMoney(nt)))
 			}
+		}
+		if hasTax {
 			v, word := 0, "no sales tax"
-			if on {
+			if at == true {
 				v, word = 1, "sales tax added"
 			}
 			sets, args = append(sets, "add_tax = ?"), append(args, v)
 			what = append(what, word)
+		}
+		if hasSvc {
+			sets, args = append(sets, "service_pct = ?"), append(args, svc)
+			if svc > 0 {
+				what = append(what, "service charge "+fmtJSNum(svc)+"%")
+			} else {
+				what = append(what, "no service charge")
+			}
+		}
+		if hasTip {
+			sets, args = append(sets, "tip_pct = ?"), append(args, tip)
+			if tip > 0 {
+				what = append(what, "suggested gratuity "+fmtJSNum(tip)+"%")
+			} else {
+				what = append(what, "no suggested gratuity")
+			}
 		}
 		if len(sets) == 0 {
 			return bad("Nothing to change")
@@ -990,8 +1114,17 @@ func (a *App) registerCaterHold(rt *router) {
 		}
 		dep := v["deposit"].(M)
 		lines := []string{"Price: " + watchMoney(i64(v["subtotalCents"]))}
+		if sc := i64(v["serviceCents"]); sc != 0 {
+			lines = append(lines, fmt.Sprintf("Service charge (%s%%): %s", fmtJSNum(v["servicePct"].(float64)), watchMoney(sc)))
+		}
 		if t := i64(v["taxCents"]); t != 0 {
-			lines = append(lines, fmt.Sprintf("Sales tax (%s%%): %s", strconv.FormatFloat(v["taxRate"].(float64), 'f', -1, 64), watchMoney(t)), "Total: "+watchMoney(i64(v["totalCents"])))
+			lines = append(lines, fmt.Sprintf("Sales tax (%s%%): %s", strconv.FormatFloat(v["taxRate"].(float64), 'f', -1, 64), watchMoney(t)))
+		}
+		if i64(v["serviceCents"]) != 0 || i64(v["taxCents"]) != 0 {
+			lines = append(lines, "Total: "+watchMoney(i64(v["totalCents"])))
+		}
+		if v["tipText"] != nil {
+			lines = append(lines, str(v["tipText"])+" (not included in the total, up to you)")
 		}
 		if p := i64(v["paidCents"]); p != 0 {
 			lines = append(lines, "Paid so far: "+watchMoney(p))
@@ -1081,7 +1214,7 @@ func (a *App) registerCaterHold(rt *router) {
 		if price == nil && paid > 0 {
 			return conflict("Payments are recorded for this event. Remove them before clearing the price.")
 		}
-		if price != nil && i64(price)+c.caterholdTaxOn(h, i64(price)) < paid {
+		if price != nil && c.caterholdTotal(h, i64(price)) < paid {
 			return conflict(fmt.Sprintf("%s is already paid for this event, so the price can't be less than that.", watchMoney(paid)))
 		}
 		if _, err := c.Run(`UPDATE catering_holds SET price_cents = ? WHERE id = ?`, price, h["id"]); err != nil {
