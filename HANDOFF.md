@@ -741,3 +741,12 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Voids, refunds and comps by week:** `GET /watch-reports/weeks?weeks=` (watchreports.js / watchweeks.go) on the Staff and guest watch page.
 - **Menu mix:** `GET /menu-mix?period=month|4w` (menumix.js / menumix.go) on the Menu engineering page.
 - No migrations this round.
+
+### Round 50: deleted-shift alert, shifts past midnight, price to keep the margin, book catering again, labor by location, three Command Center cards, goals from last year
+- **Deleting a shift on a posted week:** `DELETE /schedule/:id` now runs the schedule-change sweep at once, works out predictability pay, alerts the person (tag `schedule`) when the shift is today or later, and answers `{ok, posted, premiumCents, notice}` (shiftrules.js `scheduleRemoved`; schededit.go `schededitRemoved`).
+- **Shifts past midnight:** a shift whose end is not after its start ends the next morning in the rest-between-shifts warning (teamcare), the under-18 rules (backbar) and the availability warning (people). Still reading times without the date, not changed: team.js staffing forecast, backbar manager on duty, smart.js auto-schedule hourly counts, otheads after midnight, and some end-time displays.
+- **Price to keep the margin:** `GET /price-watch` dishes add `suggestCents` / `suggestUpCents` (price × costNow / costBefore, rounded up to $0.25); the cost-rise alert names it; owners schedule it with the existing `POST /price-schedule`.
+- **Book catering again:** `POST /catering-holds/:id/copy {eventDate, name?}` (lines, price, prep flag; no payments; `leftOut` for ingredients gone); `GET /catering-holds` adds `timesBooked` (a trailing " (again)" is ignored).
+- **Labor by location:** `GET /locations/labor` (owner; loclabor.js / loclabor.go): today, this week, last week and the scheduled rest of the week per location against its own target, worst first; panel on All locations.
+- **Command Center (client):** Store → Overtime, Store → Voids and refunds, Menu → Menu mix. `GET /command/goals/suggest?from=lastyear` averages the same weeks a year ago (days with sales only) and adds `from`, `firstDay`, `lastDay`, `goals[].days`.
+- No migrations this round.
