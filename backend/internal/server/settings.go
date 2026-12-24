@@ -425,6 +425,7 @@ var settingsFields = []field{
 	{"noshow_flag_count", valid.Coerce().Int().Min(0).Max(10)},
 	{"catering_deposit_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"catering_repeat_days", valid.Coerce().Int().Min(0).Max(90)},
+	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
 	{"google_place_id", valid.String().Trim().Max(300).Refine(func(v string) bool { return settingsPlaceIDRE.MatchString(v) }, "That place ID has unexpected characters")},
 	{"noshow_block", valid.Enum("0", "1")},
@@ -497,6 +498,9 @@ func (a *App) putSettings(c *C) error {
 	}
 	if v, ok := kv["comp_limit_cents"]; ok && v != before["comp_limit_cents"] && c.U.Role != "owner" {
 		return forbidden("Only the owner can change the comp allowance")
+	}
+	if v, ok := kv["waste_alert_pct"]; ok && v != before["waste_alert_pct"] && c.U.Role != "owner" {
+		return forbidden("Only the owner can change the waste alert")
 	}
 	for _, k := range watchBigKinds {
 		if v, ok := kv["bigticket_"+k+"_cents"]; ok && v != before["bigticket_"+k+"_cents"] && c.U.Role != "owner" {

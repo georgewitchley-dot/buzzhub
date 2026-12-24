@@ -296,9 +296,10 @@ export function Timeline() {
 
 /* ================= Waste tracker ================= */
 export function Waste() {
-  const { settings } = useCC(); const cur = settings.currency; const toast = useToast();
+  const { settings, can } = useCC(); const cur = settings.currency; const toast = useToast();
   const [days, setDays] = useState(7);
   const [d, reload] = useLive(['waste'], () => api(`/staff/waste?days=${days}`), [days]);
+  const [watch, reloadWatch] = useLive(['waste', 'settings', 'menu'], () => (can('manager') ? api('/staff/waste/watch') : Promise.resolve(null)));
   const [opts] = useLive(['menu'], () => api('/staff/waste/options'));
   const [f, setF] = useState<any>({ kind: 'item', id: '', qty: '1', reason: 'dropped', note: '' });
   if (!d || !opts) return null;
@@ -323,10 +324,48 @@ export function Waste() {
           {d.top.length > 0 && <><b style={{ marginTop: 8 }}>Biggest losses</b>{d.top.slice(0, 5).map((x) => <div key={x.key} className="row" style={{ fontSize: 14 }}><span className="grow">{x.key}</span><span className="muted num">{Math.round(x.qty * 10) / 10}</span><span className="num" style={{ width: 80, textAlign: 'right' }}>{money(x.cents, cur)}</span></div>)}</>}
         </div></section>
       </div>
+      {watch && <WasteWatch w={watch} reload={reloadWatch} />}
       {d.rows.length > 0 && <section className="panel" style={{ marginTop: 18 }}><table className="list"><thead><tr><th>When</th><th>What</th><th>Amount</th><th>Why</th><th>Cost</th><th>By</th></tr></thead><tbody>{d.rows.slice(0, 40).map((r) => (
         <tr key={r.id}><td className="muted">{new Date(`${r.at.replace(' ', 'T')}Z`).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td><td>{r.name}{r.note && <div className="dim" style={{ fontSize: 12 }}>{r.note}</div>}</td><td className="num">{r.qty} {r.unit || ''}</td><td style={{ textTransform: 'capitalize' }}>{r.reason}</td><td className="num">{money(r.cost_cents, cur)}</td><td className="muted">{r.by_name}</td></tr>
       ))}</tbody></table></section>}
     </>
+  );
+}
+
+/* Waste alert: the line from Settings (owner can change it here) and where the last 7 days stand against it. */
+function WasteWatch({ w, reload }: { w: any; reload: () => void }) {
+  const { settings, user, reloadSettings } = useCC() as any; const cur = settings.currency; const toast = useToast();
+  const owner = user?.role === 'owner';
+  const [pct, setPct] = useState(String(w.alertPct));
+  useEffect(() => setPct(String(w.alertPct)), [w.alertPct]);
+  const save = () => api('/staff/settings', { method: 'PUT', body: { waste_alert_pct: pct === '' ? '0' : pct } })
+    .then(() => { toast(Number(pct) > 0 ? `Saved. You'll hear about it when waste goes over ${Number(pct)}% of sales.` : 'Saved. Waste alerts are off.', 'ok'); reloadSettings?.(); reload(); })
+    .catch((e) => toast(e.message, 'err'));
+  const check = () => api('/staff/waste/watch/check', { method: 'POST' })
+    .then((r) => { toast(r.sent ? 'Alert sent to owners and managers.' : r.over ? 'Already sent this week.' : 'Waste is under your line. No alert needed.', 'ok'); reload(); })
+    .catch((e) => toast(e.message, 'err'));
+  const status = !w.on ? 'Waste alerts are off.'
+    : w.pct === null ? 'No sales in the last 7 days yet, so there is nothing to compare.'
+      : w.over ? w.text : `Waste is at ${w.pct}% of sales in the last 7 days (${money(w.totalCents, cur)}). That is under your line.`;
+  return (
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">Waste alert</h3>{w.on && <span className={`chip ${w.over ? 'amber' : 'teal'}`}>{w.over ? 'Over the line' : 'Under the line'}</span>}</div>
+      <div className="panel-b stack">
+        <span>{status}</span>
+        <span className="dim" style={{ fontSize: 12.5 }}>
+          {w.on ? `Owners and managers get one phone alert a week when waste in the last 7 days goes over ${w.alertPct}% of sales.` : 'Turn it on to get a phone alert when waste runs high.'}
+          {w.alertedThisWeek ? ' This week\'s alert has been sent.' : ''}
+        </span>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'end' }}>
+          {owner ? <>
+            <label className="stack" style={{ gap: 4 }}><span style={{ fontSize: 13 }}>Alert me when waste is over this % of sales (0 is off)</span>
+              <input className="input" style={{ width: 120 }} type="number" min={0} max={20} step={0.5} value={pct} onChange={(e) => setPct(e.target.value)} /></label>
+            <button className="btn" disabled={pct === String(w.alertPct)} onClick={save}>Save</button>
+          </> : <span className="dim" style={{ fontSize: 12.5 }}>Only the owner can change the line.</span>}
+          {w.on && <button className="btn ghost" onClick={check}>Check now</button>}
+        </div>
+      </div>
+    </section>
   );
 }
 
