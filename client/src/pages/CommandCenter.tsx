@@ -198,7 +198,7 @@ const NAV = [
   { g: 'team', to: '/referral-bonuses', icon: 'gift', label: 'Referral bonuses', min: 'manager' },
   { g: 'team', to: '/shoutouts', icon: 'star', label: 'Shout-outs' },
   { g: 'team', to: '/leavers', icon: 'staff', label: 'Leaving checklist', min: 'manager' },
-  { g: 'team', to: '/break-compliance', icon: 'clock', label: 'Break compliance', min: 'manager' },
+  { g: 'team', to: '/break-compliance', icon: 'clock', label: 'Missed meal breaks', min: 'manager' },
   { g: 'team', to: '/rest-gaps', icon: 'clock', label: 'Rest between shifts', min: 'manager' },
   { g: 'team', to: '/staff-survey', icon: 'star', label: 'Staff survey', min: 'manager' },
   { g: 'team', to: '/minors', icon: 'staff', label: 'Staff under 18', min: 'manager' },

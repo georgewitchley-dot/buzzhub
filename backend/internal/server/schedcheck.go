@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 )
 
 func init() { modules = append(modules, (*App).registerScheduleCheck) }
@@ -59,13 +61,14 @@ func (c *C) schedcheckBuild(weekStart string) (M, error) {
 	}
 
 	// minutes each person is scheduled in each hour of the week; 30 minutes or more counts
-	shifts, err := c.All(`SELECT user_id, start_local, end_local FROM schedule WHERE start_local >= ? AND start_local < ? ORDER BY id`, addDays(ws, -1)+" 00:00", addDays(ws, 7)+" 00:00")
+	shifts, err := c.All(`SELECT id, user_id, start_local, end_local FROM schedule WHERE start_local >= ? AND start_local < ? ORDER BY id`, addDays(ws, -1)+" 00:00", addDays(ws, 7)+" 00:00")
 	if err != nil {
 		return nil, err
 	}
 	mins := map[int64]map[int]int{}
 	order := []int64{}
 	count := 0
+	cutShifts := []schedcheckShift{}
 	for _, s := range shifts {
 		a, ok1 := schedcheckMinute(ws, s["start_local"])
 		b, ok2 := schedcheckMinute(ws, s["end_local"])
@@ -75,6 +78,7 @@ func (c *C) schedcheckBuild(weekStart string) (M, error) {
 		if b <= a {
 			b += 1440
 		}
+		cutShifts = append(cutShifts, schedcheckShift{id: i64(s["id"]), userID: i64(s["user_id"]), a: a, b: b})
 		a, b = max(0, a), min(7*1440, b)
 		if !(a < b) {
 			continue
@@ -173,7 +177,7 @@ func (c *C) schedcheckBuild(weekStart string) (M, error) {
 		}
 		days = append(days, M{"date": date, "wd": wd, "name": schedcheckWD[wd], "people": len(who), "hours": hours, "flags": flags})
 	}
-	labor, err := c.schedcheckLabor(ws, &avg)
+	labor, err := c.schedcheckLabor(ws, &avg, schedcheckStaffing{shifts: cutShifts, typical: typ, busiest: busiest, count: count})
 	if err != nil {
 		return nil, err
 	}
@@ -195,9 +199,98 @@ func schedcheckOver(pct any, target float64) bool {
 	return ok && p > target
 }
 
-// schedcheckLabor is laborForecast(ws, avg): scheduled hours x pay rate (overtime past the weekly line at time and a
-// half, premium days on top) against the usual sales for each day; people with no pay rate count in hours only.
-func (c *C) schedcheckLabor(ws string, avg *[7][24]int64) (M, error) {
+// schedcheckRow is one scheduled shift of the week for the labor forecast: a, b are minutes after the week starts, i the day.
+type schedcheckRow struct {
+	id, userID, rate int64
+	name             string
+	a, b, i          int
+}
+
+// schedcheckSpan is a shift's start and end (minutes after the week starts), as changed by a suggested cut.
+type schedcheckSpan struct{ a, b int }
+
+type schedcheckDayAcc struct{ minutes, cents int64 }
+
+type schedcheckNoRate struct {
+	id      int64
+	name    string
+	minutes int64
+}
+
+type schedcheckPriced struct {
+	days         [7]schedcheckDayAcc
+	otMinutes    int64
+	premiumCents int64
+	noRate       []*schedcheckNoRate
+}
+
+// schedcheckPrice is priceShifts(rows, ws, prem, otAt, mods): shifts priced the way payroll pays them.
+func schedcheckPrice(rows []schedcheckRow, ws string, prem map[string]store.Row, otAt float64, mods map[int64]schedcheckSpan) schedcheckPriced {
+	var out schedcheckPriced
+	weekMin := map[int64]int64{}
+	noRate := map[int64]*schedcheckNoRate{}
+	bonusSeen := map[string]bool{}
+	otLine := otAt * 60
+	for _, r := range rows {
+		t := schedcheckSpan{r.a, r.b}
+		if x, ok := mods[r.id]; ok {
+			t = x
+		}
+		m := int64(t.b - t.a)
+		day := addDays(ws, r.i)
+		before := weekMin[r.userID]
+		weekMin[r.userID] = before + m
+		ot := int64(math.Max(0, float64(before+m)-otLine) - math.Max(0, float64(before)-otLine))
+		out.otMinutes += ot
+		var cents int64
+		if r.rate > 0 {
+			rate := r.rate
+			cents = roundJS(float64((m-ot)*rate*2+ot*rate*3) / 120)
+			if pd, ok := prem[day]; ok {
+				if str(pd["kind"]) == "bonus" {
+					k := fmt.Sprintf("%d|%s", r.userID, day)
+					if !bonusSeen[k] {
+						bonusSeen[k] = true
+						cents += i64(pd["bonus_cents"])
+						out.premiumCents += i64(pd["bonus_cents"])
+					}
+				} else {
+					p := roundJS(float64(m) * float64(rate) * (f64(pd["multiplier"]) - 1) / 60)
+					cents += p
+					out.premiumCents += p
+				}
+			}
+		} else {
+			x := noRate[r.userID]
+			if x == nil {
+				x = &schedcheckNoRate{id: r.userID, name: r.name}
+				noRate[r.userID] = x
+				out.noRate = append(out.noRate, x)
+			}
+			x.minutes += m
+		}
+		out.days[r.i].minutes += m
+		out.days[r.i].cents += cents
+	}
+	return out
+}
+
+// schedcheckStaffing is what laborCuts needs from the schedule check: every shift touching the week and the flag lines.
+type schedcheckStaffing struct {
+	shifts           []schedcheckShift
+	typical, busiest int64
+	count            int
+}
+
+type schedcheckShift struct {
+	id, userID int64
+	a, b       int
+}
+
+// schedcheckLabor is laborForecast(ws, avg, staffing): scheduled hours x pay rate (overtime past the weekly line at time and a
+// half, premium days on top) against the usual sales for each day; people with no pay rate count in hours only. Days over
+// the labor target get suggested cuts.
+func (c *C) schedcheckLabor(ws string, avg *[7][24]int64, st schedcheckStaffing) (M, error) {
 	s := c.S()
 	target := backNum(s["labor_target_pct"], 25)
 	otAt := backNum(s["ot_weekly_hours"], 40)
@@ -205,25 +298,13 @@ func (c *C) schedcheckLabor(ws string, avg *[7][24]int64) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.All(`SELECT s.id, s.user_id, s.start_local, s.end_local, u.name, u.hourly_cents FROM schedule s JOIN users u ON u.id = s.user_id WHERE s.start_local >= ? AND s.start_local < ? ORDER BY s.start_local, s.id`,
+	dbRows, err := c.All(`SELECT s.id, s.user_id, s.start_local, s.end_local, u.name, u.hourly_cents FROM schedule s JOIN users u ON u.id = s.user_id WHERE s.start_local >= ? AND s.start_local < ? ORDER BY s.start_local, s.id`,
 		ws+" 00:00", addDays(ws, 7)+" 00:00")
 	if err != nil {
 		return nil, err
 	}
-	type dayAcc struct{ minutes, cents int64 }
-	type noRateAcc struct {
-		id      int64
-		name    string
-		minutes int64
-	}
-	var days [7]dayAcc
-	weekMin := map[int64]int64{}
-	noRate := map[int64]*noRateAcc{}
-	noRateOrder := []int64{}
-	bonusSeen := map[string]bool{}
-	var otMinutes, premiumCents int64
-	otLine := otAt * 60
-	for _, r := range rows {
+	rows := []schedcheckRow{}
+	for _, r := range dbRows {
 		a, ok1 := schedcheckMinute(ws, r["start_local"])
 		b, ok2 := schedcheckMinute(ws, r["end_local"])
 		if !ok1 || !ok2 {
@@ -232,47 +313,13 @@ func (c *C) schedcheckLabor(ws string, avg *[7][24]int64) (M, error) {
 		if b <= a {
 			b += 1440
 		}
-		m := int64(b - a)
 		i := int(math.Floor(float64(a) / 1440))
 		if i < 0 || i > 6 {
 			continue
 		}
-		day := addDays(ws, i)
-		rate := i64(r["hourly_cents"])
-		uid := i64(r["user_id"])
-		before := weekMin[uid]
-		weekMin[uid] = before + m
-		ot := int64(math.Max(0, float64(before+m)-otLine) - math.Max(0, float64(before)-otLine))
-		otMinutes += ot
-		var cents int64
-		if rate > 0 {
-			cents = roundJS(float64((m-ot)*rate*2+ot*rate*3) / 120)
-			if pd, ok := prem[day]; ok {
-				if str(pd["kind"]) == "bonus" {
-					k := fmt.Sprintf("%d|%s", uid, day)
-					if !bonusSeen[k] {
-						bonusSeen[k] = true
-						cents += i64(pd["bonus_cents"])
-						premiumCents += i64(pd["bonus_cents"])
-					}
-				} else {
-					p := roundJS(float64(m) * float64(rate) * (f64(pd["multiplier"]) - 1) / 60)
-					cents += p
-					premiumCents += p
-				}
-			}
-		} else {
-			x := noRate[uid]
-			if x == nil {
-				x = &noRateAcc{id: uid, name: str(r["name"])}
-				noRate[uid] = x
-				noRateOrder = append(noRateOrder, uid)
-			}
-			x.minutes += m
-		}
-		days[i].minutes += m
-		days[i].cents += cents
+		rows = append(rows, schedcheckRow{id: i64(r["id"]), userID: i64(r["user_id"]), rate: i64(r["hourly_cents"]), name: str(r["name"]), a: a, b: b, i: i})
 	}
+	priced := schedcheckPrice(rows, ws, prem, otAt, nil)
 	var minutes, cents, sales int64
 	out := []M{}
 	for i := 0; i < 7; i++ {
@@ -282,23 +329,245 @@ func (c *C) schedcheckLabor(ws string, avg *[7][24]int64) (M, error) {
 		for _, v := range avg[wd] {
 			salesCents += v
 		}
-		minutes += days[i].minutes
-		cents += days[i].cents
+		d := priced.days[i]
+		minutes += d.minutes
+		cents += d.cents
 		sales += salesCents
-		pct := schedcheckPct(days[i].cents, salesCents)
-		out = append(out, M{"date": date, "wd": wd, "name": schedcheckWD[wd], "hours": schedcheckR2(float64(days[i].minutes) / 60), "laborCents": days[i].cents,
-			"salesCents": salesCents, "pct": pct, "over": schedcheckOver(pct, target)})
+		pct := schedcheckPct(d.cents, salesCents)
+		out = append(out, M{"date": date, "wd": wd, "name": schedcheckWD[wd], "hours": schedcheckR2(float64(d.minutes) / 60), "laborCents": d.cents,
+			"salesCents": salesCents, "pct": pct, "over": schedcheckOver(pct, target), "cuts": []M{}, "afterPct": pct, "stillOverCents": int64(0)})
 	}
+	schedcheckCuts(ws, avg, out, rows, func(mods map[int64]schedcheckSpan) [7]schedcheckDayAcc {
+		return schedcheckPrice(rows, ws, prem, otAt, mods).days
+	}, target, st)
 	nr := []M{}
-	for _, uid := range noRateOrder {
-		x := noRate[uid]
+	for _, x := range priced.noRate {
 		nr = append(nr, M{"userId": x.id, "name": x.name, "hours": schedcheckR2(float64(x.minutes) / 60)})
 	}
 	pct := schedcheckPct(cents, sales)
 	return M{"targetPct": target, "overtimeAfter": otAt, "days": out,
 		"week": M{"hours": schedcheckR2(float64(minutes) / 60), "laborCents": cents, "salesCents": sales, "pct": pct, "over": schedcheckOver(pct, target),
-			"overtimeHours": schedcheckR2(float64(otMinutes) / 60), "premiumCents": premiumCents},
+			"overtimeHours": schedcheckR2(float64(priced.otMinutes) / 60), "premiumCents": priced.premiumCents},
 		"noRate": nr}, nil
+}
+
+// schedcheckClock12 is clock12(min): "8:30 pm", "10 pm", "12 am".
+func schedcheckClock12(min int) string {
+	m := ((min % 1440) + 1440) % 1440
+	h, mm := m/60, m%60
+	n := h % 12
+	if n == 0 {
+		n = 12
+	}
+	ap := "pm"
+	if h < 12 {
+		ap = "am"
+	}
+	if mm != 0 {
+		return fmt.Sprintf("%d:%02d %s", n, mm, ap)
+	}
+	return fmt.Sprintf("%d %s", n, ap)
+}
+
+// schedcheckStamp is stampOf(ws, min): 'YYYY-MM-DD HH:MM'.
+func schedcheckStamp(ws string, min int) string {
+	return fmt.Sprintf("%s %02d:%02d", addDays(ws, int(math.Floor(float64(min)/1440))), (min%1440)/60, min%60)
+}
+
+const schedcheckCutStep = 30
+const schedcheckCutMinShift = 180
+
+// schedcheckCuts is laborCuts: "Cut here" suggestions for each day over the labor target. Shifts are shortened 30
+// minutes at a time (end earlier or start later), hours with more people than sales first, then the lowest usual sales
+// per person, never leaving an hour with too few people and never under 3 hours, until the day is at the target.
+func schedcheckCuts(ws string, avg *[7][24]int64, days []M, rows []schedcheckRow, dayCosts func(map[int64]schedcheckSpan) [7]schedcheckDayAcc, target float64, st schedcheckStaffing) {
+	if !(st.typical > 0) || !(st.count > 0) {
+		return
+	}
+	typical, busiest := st.typical, st.busiest
+	centsAt := func(k int) int64 { return avg[dow(addDays(ws, k/24))][k%24] }
+	flagAt := func(k int, n int64) string {
+		cents := centsAt(k)
+		if cents > 0 && cents*10 >= busiest && (n == 0 || cents*2 > typical*3*n) {
+			return "few"
+		}
+		if n >= 2 && cents*2 < typical*n {
+			return "many"
+		}
+		return ""
+	}
+	peopleOf := func(mods map[int64]schedcheckSpan) []int64 {
+		mins := map[int64]map[int]int{}
+		for _, s := range st.shifts {
+			t := schedcheckSpan{s.a, s.b}
+			if x, ok := mods[s.id]; ok {
+				t = x
+			}
+			a, b := max(0, t.a), min(7*1440, t.b)
+			if !(a < b) {
+				continue
+			}
+			per := mins[s.userID]
+			if per == nil {
+				per = map[int]int{}
+				mins[s.userID] = per
+			}
+			for k := a / 60; k*60 < b; k++ {
+				per[k] += min(b, (k+1)*60) - max(a, k*60)
+			}
+		}
+		people := make([]int64, 7*24)
+		for _, per := range mins {
+			for k, m := range per {
+				if m >= 30 {
+					people[k]++
+				}
+			}
+		}
+		return people
+	}
+	copyMods := func(m map[int64]schedcheckSpan) map[int64]schedcheckSpan {
+		out := make(map[int64]schedcheckSpan, len(m)+1)
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
+	}
+	over := func(cost, sales int64) bool { return schedcheckOver(schedcheckPct(cost, sales), target) }
+	mods := map[int64]schedcheckSpan{}
+	for i, day := range days {
+		if !day["over"].(bool) {
+			continue
+		}
+		sales := day["salesCents"].(int64)
+		base := copyMods(mods)
+		cost := dayCosts(mods)[i].cents
+		order := []int64{}
+		for over(cost, sales) {
+			people := peopleOf(mods)
+			type cand struct {
+				id    int64
+				next  schedcheckSpan
+				idx   int
+				many  int
+				per   float64
+				saves int64
+			}
+			var best *cand
+			for idx, r := range rows {
+				if r.i != i || !(r.rate > 0) {
+					continue
+				}
+				t := schedcheckSpan{r.a, r.b}
+				if x, ok := mods[r.id]; ok {
+					t = x
+				}
+				if t.b-t.a-schedcheckCutStep < schedcheckCutMinShift {
+					continue
+				}
+				for _, side := range []string{"end", "start"} {
+					next := schedcheckSpan{t.a, t.b - schedcheckCutStep}
+					slot := t.b - schedcheckCutStep
+					if side == "start" {
+						next = schedcheckSpan{t.a + schedcheckCutStep, t.b}
+						slot = t.a
+					}
+					trial := copyMods(mods)
+					trial[r.id] = next
+					after := peopleOf(trial)
+					safe := true
+					for k := 0; k < 7*24; k++ {
+						if after[k] != people[k] && flagAt(k, after[k]) == "few" {
+							safe = false
+							break
+						}
+					}
+					if !safe {
+						continue
+					}
+					k := int(math.Floor(float64(slot) / 60))
+					n := int64(0)
+					if k < 7*24 {
+						n = people[k]
+					}
+					many := 1
+					if k < 7*24 && flagAt(k, n) == "many" {
+						many = 0
+					}
+					cd := cand{id: r.id, next: next, idx: idx, many: many, per: float64(centsAt(k)) / float64(max(1, n)), saves: cost - dayCosts(trial)[i].cents}
+					if best == nil || cd.many < best.many || (cd.many == best.many && (cd.per < best.per || (cd.per == best.per && (cd.saves > best.saves || (cd.saves == best.saves && cd.idx < best.idx))))) {
+						c := cd
+						best = &c
+					}
+				}
+			}
+			if best == nil {
+				break
+			}
+			mods[best.id] = best.next
+			seen := false
+			for _, id := range order {
+				if id == best.id {
+					seen = true
+				}
+			}
+			if !seen {
+				order = append(order, best.id)
+			}
+			cost = dayCosts(mods)[i].cents
+		}
+		step := copyMods(base)
+		before := dayCosts(step)[i].cents
+		cuts := []M{}
+		name := str(day["name"])
+		for _, id := range order {
+			var r schedcheckRow
+			for _, x := range rows {
+				if x.id == id {
+					r = x
+					break
+				}
+			}
+			t := mods[id]
+			step[id] = t
+			now := dayCosts(step)[i].cents
+			pct := schedcheckPct(now, sales)
+			was := schedcheckSpan{r.a, r.b}
+			if x, ok := base[id]; ok {
+				was = x
+			}
+			first := strings.SplitN(r.name, " ", 2)[0]
+			var what string
+			switch {
+			case t.a == was.a:
+				what = fmt.Sprintf("Cut %s's %s shift to end at %s instead of %s", first, name, schedcheckClock12(t.b), schedcheckClock12(was.b))
+			case t.b == was.b:
+				what = fmt.Sprintf("Start %s's %s shift at %s instead of %s", first, name, schedcheckClock12(t.a), schedcheckClock12(was.a))
+			default:
+				what = fmt.Sprintf("Cut %s's %s shift to %s–%s instead of %s–%s", first, name, schedcheckClock12(t.a), schedcheckClock12(t.b), schedcheckClock12(was.a), schedcheckClock12(was.b))
+			}
+			cuts = append(cuts, M{"scheduleId": id, "userId": r.userID, "name": r.name, "start": schedcheckStamp(ws, was.a), "end": schedcheckStamp(ws, was.b),
+				"newStart": schedcheckStamp(ws, t.a), "newEnd": schedcheckStamp(ws, t.b), "minutes": (t.a - was.a) + (was.b - t.b), "savesCents": before - now, "pct": pct,
+				"text": fmt.Sprintf("%s: saves $%s, labor %s%%", what, dollars(before-now), schedcheckPctText(pct))})
+			before = now
+		}
+		day["cuts"] = cuts
+		afterPct := schedcheckPct(cost, sales)
+		day["afterPct"] = afterPct
+		still := int64(0)
+		if schedcheckOver(afterPct, target) {
+			still = max(0, roundJS(float64(cost)-float64(sales)*target/100))
+		}
+		day["stillOverCents"] = still
+	}
+}
+
+// schedcheckPctText is `${pct}` for a labor % (null when there are no sales).
+func schedcheckPctText(p any) string {
+	if f, ok := p.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return "null"
 }
 
 // schedcheckHourRange is hourRange(h1, h2): "6–8 pm", "11 am–1 pm".

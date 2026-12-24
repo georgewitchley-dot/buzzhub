@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentSlug } from './db.js';
+import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentSlug, currentTz } from './db.js';
 import { pushToUsers, pushToGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 
@@ -247,16 +247,39 @@ export function registerSidework({ app, staff, h }) {
   staff.delete('/oil/:id', mgr, (req, res) => { const r = db.prepare('DELETE FROM oil_logs WHERE id = ?').run(idParam(req)); if (!r.changes) throw err('Not found', 404); notifyStaff('oil'); res.json({ ok: true }); });
 
   /* ================= meal-break compliance ================= */
+  // Closed shifts longer than the break line (Settings, Team) with no break or a break shorter than the planned break.
+  // ?weeks=1..8 looks back that many weeks (default 2); the older ?days=1..62 still works. Listed per shift with the
+  // clock-in and clock-out times, per person, and per payroll week with the people who missed breaks that week.
   staff.get('/breaks/compliance', mgr, (req, res) => {
     const s = getSettings(); const after = Number(s.break_after_hours) || 6; const minM = Number(s.break_minutes_planned) || 30;
-    const days = daysQ(req.query.days, 14, 62); const since = dayBounds(addDays(localToday(), -(days - 1))).start;
+    const wq = Number(req.query.weeks);
+    const days = req.query.weeks !== undefined && Number.isInteger(wq) && wq >= 1 && wq <= 8 ? wq * 7 : daysQ(req.query.days, 14, 62);
+    const from = addDays(localToday(), -(days - 1)); const since = dayBounds(from).start;
+    const ws0 = Number(s.payroll_week_start); const wsDow = Number.isInteger(ws0) && ws0 >= 0 && ws0 <= 6 ? ws0 : 1;
+    const weekOf = (d) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() - wsDow + 7) % 7));
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const clockOf = (ts) => hm.format(new Date(`${String(ts).replace(' ', 'T')}Z`));
     const rows = db.prepare('SELECT s.id, s.user_id, s.clock_in, s.clock_out, s.break_minutes, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NOT NULL AND s.clock_in >= ? ORDER BY s.clock_in DESC, s.id DESC').all(since);
     const long = rows.map((r) => ({ ...r, hours: minutesBetween(r.clock_in, r.clock_out) / 60 })).filter((r) => r.hours > after);
-    const missed = long.filter((r) => r.break_minutes < minM).map((r) => ({ shiftId: r.id, userId: r.user_id, name: r.name, date: localDateOf(r.clock_in), hours: r1(r.hours), breakMinutes: r.break_minutes, problem: r.break_minutes === 0 ? 'none' : 'short' }));
-    const by = new Map();
-    for (const r of long) { const x = by.get(r.user_id) || { userId: r.user_id, name: r.name, shifts: 0, missed: 0 }; x.shifts += 1; if (r.break_minutes < minM) x.missed += 1; by.set(r.user_id, x); }
-    res.json({ days, afterHours: after, minMinutes: minM, longShifts: long.length, missed: missed.slice(0, 200),
-      byPerson: [...by.values()].filter((x) => x.missed > 0).sort((a, b) => b.missed - a.missed || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || a.userId - b.userId) });
+    const missed = long.filter((r) => r.break_minutes < minM).map((r) => {
+      const date = localDateOf(r.clock_in);
+      return { shiftId: r.id, userId: r.user_id, name: r.name, date, start: clockOf(r.clock_in), end: clockOf(r.clock_out), endDate: localDateOf(r.clock_out), weekStart: weekOf(date),
+        hours: r1(r.hours), breakMinutes: r.break_minutes, problem: r.break_minutes === 0 ? 'none' : 'short' };
+    });
+    const byName = (a, b) => b.missed - a.missed || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || a.userId - b.userId;
+    const by = new Map(); const weeks = new Map();
+    for (const r of long) {
+      const miss = r.break_minutes < minM ? 1 : 0;
+      const x = by.get(r.user_id) || { userId: r.user_id, name: r.name, shifts: 0, missed: 0 }; x.shifts += 1; x.missed += miss; by.set(r.user_id, x);
+      const wk = weekOf(localDateOf(r.clock_in));
+      const w = weeks.get(wk) || { weekStart: wk, weekEnd: addDays(wk, 6), longShifts: 0, missed: 0, people: new Map() }; weeks.set(wk, w);
+      w.longShifts += 1; w.missed += miss;
+      const p = w.people.get(r.user_id) || { userId: r.user_id, name: r.name, shifts: 0, missed: 0 }; p.shifts += 1; p.missed += miss; w.people.set(r.user_id, p);
+    }
+    const byWeek = [...weeks.values()].sort((a, b) => (a.weekStart < b.weekStart ? 1 : -1))
+      .map((w) => ({ ...w, people: [...w.people.values()].filter((x) => x.missed > 0).sort(byName) }));
+    res.json({ days, weeks: days % 7 === 0 ? days / 7 : null, from, to: localToday(), afterHours: after, minMinutes: minM, longShifts: long.length, missed: missed.slice(0, 200),
+      byPerson: [...by.values()].filter((x) => x.missed > 0).sort(byName), byWeek });
   });
 
   /* ================= staff tastings ================= */
