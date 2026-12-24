@@ -592,6 +592,19 @@ func (c *C) plusLeaderboard(ct store.Row) ([]M, error) {
 
 /* ---------- price watch ---------- */
 
+// plusKeepMarginPrice: the menu price that brings a dish's margin back to what it was before the cost went up
+// (price x cost now / cost before, the same as cost now / (1 - margin before)), rounded UP to the next 25 cents so the
+// margin is never less than it was. ok is false when the cost did not go up, the dish had no margin to keep, or today's
+// price already covers it.
+func plusKeepMarginPrice(price, before, now int64) (int64, bool) {
+	if price <= 0 || before <= 0 || now <= before || before >= price {
+		return 0, false
+	}
+	d := before * 25
+	k := (now*price + d - 1) / d * 25
+	return k, k > price
+}
+
 func (c *C) plusDishesFor(ingID any, oldC, newC float64) ([]M, error) {
 	rows, err := c.All(`SELECT m.id, m.name, m.price_cents, r.qty FROM item_recipes r JOIN menu_items m ON m.id = r.item_id WHERE r.ingredient_id = ? AND m.active = 1 ORDER BY m.id`, ingID)
 	if err != nil {
@@ -610,7 +623,12 @@ func (c *C) plusDishesFor(ingID any, oldC, newC float64) ([]M, error) {
 		if price != 0 {
 			mb, mn = roundJS((1-before/price)*100), roundJS((1-cost/price)*100)
 		}
-		out = append(out, M{"id": d["id"], "name": d["name"], "priceCents": d["price_cents"], "costBefore": roundJS(before), "costNow": roundJS(cost), "lostCents": roundJS(cost - before), "marginPctBefore": mb, "marginPctNow": mn})
+		var keep, up any
+		if k, ok := plusKeepMarginPrice(i64(d["price_cents"]), roundJS(before), roundJS(cost)); ok {
+			keep, up = k, k-i64(d["price_cents"])
+		}
+		out = append(out, M{"id": d["id"], "name": d["name"], "priceCents": d["price_cents"], "costBefore": roundJS(before), "costNow": roundJS(cost), "lostCents": roundJS(cost - before), "marginPctBefore": mb, "marginPctNow": mn,
+			"suggestCents": keep, "suggestUpCents": up})
 	}
 	return out, nil
 }
@@ -708,6 +726,13 @@ func (c *C) plusScanCosts() error {
 					more = fmt.Sprintf(" and %d more", len(dishes)-3)
 				}
 				affects = "Affects: " + strings.Join(names, ", ") + more + "."
+			}
+			// "To keep Wings at a 68% margin: $14.25, up $0.50."
+			for _, d := range dishes {
+				if d["suggestCents"] != nil {
+					affects += fmt.Sprintf(" To keep %s at a %d%% margin: %s, up %s.", str(d["name"]), i64(d["marginPctBefore"]), plusUSD(float64(i64(d["suggestCents"]))), plusUSD(float64(i64(d["suggestUpCents"]))))
+					break
+				}
 			}
 			c.plusTellManagers(fmt.Sprintf("%s: %s went up %d%%", s["business_name"], str(g["name"]), roundJS(up)),
 				fmt.Sprintf("%s → %s per %s. %s See Price watch in Purchasing.", plusUSD(lc), plusUSD(cost), str(g["unit"]), affects), "/purchasing", "cost-"+str(g["id"]))
