@@ -61,8 +61,8 @@ type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
-  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['catering', 'Catering']] },
+  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['mix', 'Menu mix']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['watch', 'Voids and refunds'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -612,7 +612,7 @@ function WhenYouSell({ isOwner, busy, act }: any) {
     return () => { live = false; };
   }, [weeks]);
   const [gr, setGr] = useState<any>(null);
-  const [sw, setSw] = useState(8); const [sp, setSp] = useState(5); const [sug, setSug] = useState<any>(null);
+  const [sw, setSw] = useState(8); const [sp, setSp] = useState(5); const [sug, setSug] = useState<any>(null); const [sf, setSf] = useState('recent');
   useEffect(() => { api('/staff/command/goals/results?days=7').then(setGr).catch(() => setGr(null)); }, [goals]);
   useEffect(() => { api('/staff/command/goals').then((r: any) => { setGoals(r.goals); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); }).catch(() => setGoals([])); }, []);
   const cells = new Map<string, any>((hm?.cells || []).map((c: any) => [`${c.wd}-${c.h}`, c]));
@@ -688,17 +688,18 @@ function WhenYouSell({ isOwner, busy, act }: any) {
             ))}</div>
             {isOwner && (
               <div className="suggest-bar">
-                <span className="row-m">Suggest from the last</span>
+                <span className="row-m">Suggest from</span>
+                <select value={sf} onChange={(e) => setSf(e.target.value)} aria-label="Which weeks"><option value="recent">the last</option><option value="lastyear">last year, the same</option></select>
                 <select value={sw} onChange={(e) => setSw(Number(e.target.value))} aria-label="Weeks to average">{[4, 8, 13, 26].map((n) => <option key={n} value={n}>{n} weeks</option>)}</select>
                 <span className="row-m">plus</span>
                 <select value={sp} onChange={(e) => setSp(Number(e.target.value))} aria-label="Percent to add">{[0, 3, 5, 10, 15, 20].map((n) => <option key={n} value={n}>{n}%</option>)}</select>
                 <button className="ghost sm" disabled={busy === 'suggest'} onClick={async () => {
-                  try { const r: any = await api(`/staff/command/goals/suggest?weeks=${sw}&pct=${sp}`); setSug(r); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); } catch (e: any) { setSug({ err: e?.message || 'Could not suggest goals' }); }
+                  try { const r: any = await api(`/staff/command/goals/suggest?weeks=${sw}&pct=${sp}&from=${sf}`); setSug(r); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); } catch (e: any) { setSug({ err: e?.message || 'Could not suggest goals' }); }
                 }}>Suggest</button>
               </div>
             )}
             {sug?.err && <p className="err" role="alert">{sug.err}</p>}
-            {sug && !sug.err && <p className="row-m">Filled in from each day's average over the last {sug.weeks} weeks plus {sug.pct}%, rounded to whole dollars. Check them, then save.</p>}
+            {sug && !sug.err && <p className="row-m">Filled in from each day's average {sug.from === 'lastyear' ? `over the same ${sug.weeks} weeks last year (${longDay(sug.firstDay)} to ${longDay(sug.lastDay)}, days with sales only)` : `over the last ${sug.weeks} weeks`} plus {sug.pct}%, rounded to whole dollars.{sug.from === 'lastyear' && sug.goals.every((g: any) => !g.days) ? ' There were no sales then, so nothing was filled in.' : ''} Check them, then save.</p>}
             {isOwner ? <div className="w-bar" style={{ marginTop: 10 }}><p className="row-m">Leave a day empty for no goal. The goal is spread over the hours the way a normal day sells.</p><button disabled={busy === 'goals'} onClick={save}>Save goals</button></div>
               : <p className="row-m">Only the owner can change the goals.</p>}
           </>
@@ -871,6 +872,70 @@ function PromoCodes() {
     </section>
   );
 }
+function Overtime() {
+  const { d, msg } = useLoad('/staff/overtime-heads-up', 'overtime');
+  return (
+    <section className="card"><h2>Overtime coming up <small>{d ? `overtime starts at ${d.overtimeAt} hours a week` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.people.length ? <p className="empty">Nobody on the clock is close to overtime.</p> : (
+        <ul className="plain-list">{d.people.map((p: any) => (
+          <li key={p.userId} className="row"><div><b>{p.name}</b> <span className="row-m">· {p.weekHours} hours this week</span>
+            <div className="row-m">{p.text}</div></div>
+            {p.covered ? <b className="ok-t">Approved ahead</b> : p.already ? <b className="warn-t">In overtime</b> : <b className="warn-t">At {p.crossLabel}</b>}
+          </li>
+        ))}</ul>
+      ))}
+      {d && !d.alertsOn && <p className="row-m">Overtime alerts are switched off in the staff app's settings, so nobody gets a push about this.</p>}
+    </section>
+  );
+}
+function MenuMix() {
+  const [period, setPeriod] = useState('month');
+  const { d, msg } = useLoad(`/staff/menu-mix?period=${period}`, 'the menu mix');
+  const list = (xs: any[]) => <ul className="plain-list">{xs.map((x: any) => <li key={x.name} className="row"><span>{x.text}</span></li>)}</ul>;
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>What people order more and less of <small>{d ? `${d.current.label} against ${d.previous.label.toLowerCase()}` : ''}</small></h2>
+        <select value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Compare"><option value="month">This month vs last month</option><option value="4w">Last 4 weeks vs the 4 before</option></select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.totals.cents && !d.totals.prevCents ? <p className="empty">No sales in either period yet.</p> : (
+        <div className="cols">
+          <div><h3>Growing</h3>{d.gainers.length ? list(d.gainers) : <p className="empty">Nothing grew its share.</p>}</div>
+          <div><h3>Slipping</h3>{d.losers.length ? list(d.losers) : <p className="empty">Nothing lost share.</p>}</div>
+        </div>
+      ))}
+      {d && d.newDishes.length > 0 && <p className="row-m">New: {d.newDishes.map((x: any) => x.name).join(', ')}.</p>}
+      {d && d.notSold.length > 0 && <p className="row-m">Did not sell this period: {d.notSold.slice(0, 8).map((x: any) => x.name).join(', ')}{d.notSold.length > 8 ? ` and ${d.notSold.length - 8} more` : ''}.</p>}
+      <p className="row-m">Full table by dish and category: Menu engineering in the staff app.</p>
+    </section>
+  );
+}
+function VoidsWatch() {
+  const { d, msg } = useLoad('/staff/watch-reports/weeks?weeks=4', 'voids and refunds');
+  const flagged = d ? d.period.people.filter((p: any) => p.flags > 0) : [];
+  const words: Record<string, string> = { void: 'voids', refund: 'refunds', comp: 'comps' };
+  const line = (p: any) => ['void', 'refund', 'comp'].filter((k) => p[k]?.count).map((k) => `${p[k].count} ${words[k]} (${money(p[k].cents)}, ${p[k].pct}% of their sales)${p[k].flag ? ' ⚑' : ''}`).join(' · ');
+  return (
+    <section className="card"><h2>Voids, refunds and comps <small>last 4 weeks</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.period.people.length ? <p className="empty">No voids, refunds or comps in the last 4 weeks.</p> : (
+        <>
+          <p className="row-m">{flagged.length ? `${flagged.length} ${flagged.length === 1 ? 'person stands' : 'people stand'} out: more than twice the team's rate, at least ${d.minEvents} times.` : 'Nobody stands out against the team.'}</p>
+          <ul className="plain-list">{(flagged.length ? flagged : d.period.people.slice(0, 5)).map((p: any) => (
+            <li key={p.userId} className="row"><div><b>{p.name}</b>{p.flaggedWeeks > 0 && <span className="warn-t"> · stood out {p.flaggedWeeks} of {d.weeks} weeks</span>}
+              <div className="row-m">{line(p) || 'None'}</div></div>
+            </li>
+          ))}</ul>
+        </>
+      ))}
+      <p className="row-m">Week by week with reasons: Staff and guest watch in the staff app.</p>
+    </section>
+  );
+}
 function TipsPerHour() {
   const [now, setNow] = useState<any>(null); const [base, setBase] = useState<any>(null); const [msg, setMsg] = useState('');
   useEffect(() => {
@@ -1006,6 +1071,7 @@ function PriceChanges() {
 function Menu({ d, section, busy, act }: any) {
   if (section === 'changes') return <PriceChanges />;
   if (section === 'costs') return <CostChanges />;
+  if (section === 'mix') return <MenuMix />;
   const ov = d.ov;
   if (!ov) return <p className="empty">The menu isn't available right now.</p>;
   if (section === 'online') {
@@ -1072,6 +1138,8 @@ function Store({ d, section }: any) {
   const ov = d.ov;
   if (section === 'tips') return <TipsPerHour />;
   if (section === 'catering') return <Catering />;
+  if (section === 'overtime') return <Overtime />;
+  if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {
     if (!ov) return <p className="empty">The last close isn't available right now.</p>;
     const cl = ov.close; const dr = cl.drawer;

@@ -756,7 +756,7 @@ func (a *App) registerOps(rt *router) {
 		if err != nil {
 			return err
 		}
-		gone, err := c.One(`SELECT sc.start_local, sc.end_local, u.name FROM schedule sc LEFT JOIN users u ON u.id = sc.user_id WHERE sc.id=?`, id)
+		gone, err := c.One(`SELECT sc.id, sc.user_id, sc.start_local, sc.end_local, u.name FROM schedule sc LEFT JOIN users u ON u.id = sc.user_id WHERE sc.id=?`, id)
 		if err != nil {
 			return err
 		}
@@ -774,8 +774,15 @@ func (a *App) registerOps(rt *router) {
 				return err
 			}
 		}
+		// On a posted week the removal is logged at once (with any predictability pay) and the person gets an alert.
+		out := M{"ok": true, "posted": false, "premiumCents": int64(0), "notice": nil}
+		if gone != nil {
+			if err := c.schededitRemoved(gone, out); err != nil {
+				return err
+			}
+		}
 		c.Notify("shifts")
-		return c.OK()
+		return c.JSON(out)
 	})
 	opsWageSchema := valid.Ordered("hourlyCents", valid.Int().Min(0).Max(100_000), "reason", valid.String().Trim().Max(120).Optional())
 	rt.staff("PUT /users/{id}/wage", "owner", func(c *C) error {

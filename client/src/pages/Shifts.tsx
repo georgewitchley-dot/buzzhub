@@ -136,7 +136,7 @@ export default function Shifts() {
                     {items.length === 0 ? <span className="dim" style={{ fontSize: 13 }}>Nobody scheduled</span> : items.map((s) => (
                       <span key={s.id} className={`chip ${s.user_id === user.id ? 'amber' : ''}`}>{s.name} {fmtSlot(s.start_local).time}–{fmtSlot(s.end_local).time}{s.role_note ? `, ${s.role_note}` : ''}
                         {mgr && <button className="btn ghost sm" style={{ height: 20, padding: '0 4px' }} aria-label={`Change ${s.name}'s shift`} title="Change this shift" onClick={() => setChanging(s)}>✎</button>}
-                        {mgr && <button className="btn ghost sm" style={{ height: 20, padding: '0 4px' }} aria-label="Remove" onClick={() => api(`/staff/schedule/${s.id}`, { method: 'DELETE' })}>×</button>}
+                        {mgr && <button className="btn ghost sm" style={{ height: 20, padding: '0 4px' }} aria-label="Remove" onClick={async () => { try { const r = await api(`/staff/schedule/${s.id}`, { method: 'DELETE' }); if (r?.notice) toast(r.notice, 'ok'); } catch (e) { toast(e.message, 'err'); } }}>×</button>}
                       </span>
                     ))}
                   </div>

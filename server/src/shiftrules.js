@@ -181,6 +181,24 @@ export function registerShiftRules({ staff, h }) {
     notifyStaff('shifts');
     res.json({ ok: true, warnings, posted, premiumCents, notice });
   });
+  /* Round 49: a shift taken off a posted week (DELETE /schedule/:id in ops.js) is handled like an edit: the removal is
+   * logged right away with any predictability pay it owes, and the person gets an alert if the shift is today or later. */
+  h.scheduleRemoved = (gone) => {
+    const day = gone.start_local.slice(0, 10);
+    if (!tracked(weekStartOf(day))) return { posted: false, premiumCents: 0, notice: null };
+    const last = db.prepare('SELECT COALESCE(MAX(id), 0) m FROM schedule_changes').get().m;
+    detectScheduleChanges();
+    const premiumCents = db.prepare('SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?').get(last, gone.id).c;
+    const d = shiftDayText(day); const range = shiftRangeText(gone.start_local.slice(11, 16), gone.end_local.slice(11, 16));
+    let tell = '';
+    if (day >= localToday() && gone.name) {
+      pushToUsers(['staff', 'manager', 'owner'], { title: 'Your schedule changed', body: `Your ${d.wd} ${range} shift (${d.md}) was taken off the schedule.`, tag: 'schedule', url: '/my-shifts' }, gone.user_id).catch(() => {});
+      tell = String(gone.name).split(' ')[0];
+    }
+    const notice = `This week was already posted, so removing the shift is logged${tell ? ` and ${tell} gets an alert` : ''}.`
+      + (premiumCents > 0 ? ` It is inside the notice window, so ${money(premiumCents)} predictability pay is owed unless you waive it on the Fair schedule page.` : '');
+    return { posted: true, premiumCents, notice };
+  };
   staff.post('/schedule-changes/:id/waive', mgr, (req, res) => {
     const c = db.prepare('SELECT * FROM schedule_changes WHERE id = ?').get(idParam(req)); if (!c) throw err('Not found', 404);
     if (c.waived_by) throw err('Already waived', 409);

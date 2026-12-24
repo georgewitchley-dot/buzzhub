@@ -274,7 +274,11 @@ func (c *C) backbarMinorOn(uid any, day string) (bool, error) {
 }
 
 func backbarSpanH(s, e string) float64 {
-	return math.Max(0, float64(backbarHmMin(e)-backbarHmMin(s))) / 60
+	d := backbarHmMin(e) - backbarHmMin(s)
+	if e <= s {
+		d += 1440 // an end not after the start is the next morning
+	}
+	return float64(d) / 60
 }
 
 func (c *C) backbarShiftsOf(uid any, from, to string) ([]store.Row, error) {
@@ -319,7 +323,7 @@ func (c *C) backbarMinorIssues(uid any, date, start, end string, extra bool) ([]
 		return nil, err
 	}
 	week := sum(weekRows)
-	if end > r.latestEnd {
+	if end > r.latestEnd || end <= start {
 		out = append(out, "under 18: ends after "+r.latestEnd)
 	}
 	if day > r.dayHours {

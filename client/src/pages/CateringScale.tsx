@@ -157,6 +157,14 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const cur = settings.currency;
   const [showDone, setShowDone] = useState(false);
   const [moneyFor, setMoneyFor] = useState<any>(null);
+  const [again, setAgain] = useState<any>(null);
+  const bookAgain = async () => {
+    try {
+      const r = await api(`/staff/catering-holds/${again.h.id}/copy`, { method: 'POST', body: { eventDate: again.date, name: again.name.trim() } });
+      toast(`${r.name} is booked for ${dayName(r.eventDate)} with the same ingredients${r.priceCents !== null ? ' and price' : ''}.${r.leftOut.length ? ` Left out (no longer on your ingredient list): ${r.leftOut.join(', ')}.` : ''}`, 'ok');
+      setAgain(null); reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
   const act = async (h: any, what: 'release' | 'used') => {
     const ask = what === 'used' ? `Take what was set aside for ${h.name} off your stock?` : `Release what was set aside for ${h.name}? It counts as available again.`;
     if (!window.confirm(ask)) return;
@@ -183,6 +191,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   };
   const Row = ({ h, done }: { h: any; done?: boolean }) => (
     <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
+      {h.timesBooked > 1 && <span className="chip" style={{ fontSize: 11.5 }} title="Counts this event and the times it was booked again">Booked {h.timesBooked} times</span>}
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
         <div style={{ fontSize: 12.5, marginTop: 4 }}>{h.owedCents > 0 && h.eventDate < d.today && <span className="chip amber">Balance owed</span>}
@@ -191,7 +200,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       <td>{state(h)}</td>
       <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
         {h.canUse && <button className="btn sm" onClick={() => act(h, 'used')}>Used</button>}
-        <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button></>}</td></tr>
+        <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button></>}
+        <button className="btn sm ghost" title="A new event on another day with the same ingredients and price" onClick={() => setAgain({ h, date: '', name: h.name.endsWith(' (again)') ? h.name : `${h.name} (again)` })}>Book again</button></td></tr>
   );
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
@@ -206,6 +216,14 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
+      {again && (
+        <Modal title={`Book ${again.h.name} again`} onClose={() => setAgain(null)} width={440}>
+          <p className="muted" style={{ marginTop: 0 }}>A new event with the same ingredients set aside{again.h.priceCents !== null ? `, the same price (${money(again.h.priceCents, cur)}, no payments yet)` : ''} and the same prep day.</p>
+          <label className="field"><span>Event name</span><input className="input" value={again.name} maxLength={80} onChange={(e) => setAgain({ ...again, name: e.target.value })} /></label>
+          <label className="field"><span>Event date</span><input className="input" type="date" min={d.today} value={again.date} onChange={(e) => setAgain({ ...again, date: e.target.value })} /></label>
+          <button className="btn primary lg block" disabled={!again.date} onClick={bookAgain}>Book it</button>
+        </Modal>
+      )}
       {moneyFor !== null && [...d.holds, ...d.done].some((h: any) => h.id === moneyFor) && (
         <EventMoney h={[...d.holds, ...d.done].find((h: any) => h.id === moneyFor)} cur={cur} onClose={() => setMoneyFor(null)} onSaved={() => reload()} />)}
     </section>

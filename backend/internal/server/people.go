@@ -59,7 +59,7 @@ func (c *C) peopleShiftConflicts(userID any, date, start, end string) ([]string,
 		day := peopleDays[i64(av["dow"])%7]
 		if !truthy(av["available"]) {
 			out = append(out, "not available on "+day+"s")
-		} else if st, en := str(av["start_time"]), str(av["end_time"]); st != "" && en != "" && (start < st || end > en) {
+		} else if st, en := str(av["start_time"]), str(av["end_time"]); st != "" && en != "" && (start < st || end > en || end <= start) {
 			out = append(out, fmt.Sprintf("available %s–%s on %ss", st, en, day))
 		}
 	}

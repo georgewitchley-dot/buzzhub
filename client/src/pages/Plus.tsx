@@ -325,10 +325,18 @@ export function Training() {
 
 /* ================= Price watch (tab in Purchasing) ================= */
 export function PriceWatch() {
-  const { settings } = useCC(); const cur = settings.currency;
+  const { settings, user } = useCC(); const cur = settings.currency; const toast = useToast();
   const [d] = useLive(['menu'], () => api('/staff/price-watch'));
   const [upOnly, setUpOnly] = useState(false);
+  const [plan, setPlan] = useState<any>(null);
+  const owner = user?.role === 'owner';
   if (!d) return null;
+  const schedule = async () => {
+    try {
+      const r = await api('/staff/price-schedule', { method: 'POST', body: { itemId: plan.dish.id, newCents: plan.dish.suggestCents, date: plan.date, time: plan.time } });
+      toast(`${plan.dish.name} goes to ${money(plan.dish.suggestCents, cur)} on ${r.startLocal}. You can see or cancel it in the Price Desk.`, 'ok'); setPlan(null);
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
   const c2 = (c) => money(Math.round(c), cur);
   const changes = upOnly ? d.changes.filter((x) => x.newCents > x.oldCents) : d.changes;
   return (
@@ -338,11 +346,23 @@ export function PriceWatch() {
       {changes.length === 0 ? <div className="panel empty"><b>No cost changes yet</b><span>When you update a cost or receive a supplier order at a new price, it shows here with the dishes it affects.</span></div> : (
         <div className="stack">{changes.map((x) => (
           <section key={x.id} className="panel"><div className="panel-h"><h3 className="grow">{x.name}{x.supplier && <span className="dim" style={{ fontSize: 12.5, fontWeight: 400 }}> from {x.supplier}</span>}</h3>{x.alerted && x.newCents > x.oldCents && <span className="chip amber" title="Owners and managers were sent an alert">Alert sent</span>}<span className="muted num">{c2(x.oldCents)} → {c2(x.newCents)} per {x.unit}</span>{x.pct !== null && <span className={`chip ${x.pct > 0 ? 'rose' : 'teal'}`}>{x.pct > 0 ? '+' : ''}{x.pct}%</span>}<span className="dim" style={{ fontSize: 12 }}>{new Date(`${x.at.replace(' ', 'T')}Z`).toLocaleDateString()}</span></div>
-            {x.dishes.length > 0 && <table className="list"><thead><tr><th>Dish</th><th>Price</th><th>Cost before</th><th>Cost now</th><th>Profit lost each</th><th>Margin</th></tr></thead><tbody>{x.dishes.map((d2) => (
-              <tr key={d2.id}><td>{d2.name}</td><td className="num">{money(d2.priceCents, cur)}</td><td className="num muted">{c2(d2.costBefore)}</td><td className="num">{c2(d2.costNow)}</td><td className="num">{c2(d2.lostCents)}</td><td className="num">{d2.marginPctBefore}% → <b style={{ color: d2.marginPctNow < 65 ? 'var(--dirty)' : undefined }}>{d2.marginPctNow}%</b></td></tr>
+            {x.dishes.length > 0 && <table className="list"><thead><tr><th>Dish</th><th>Price</th><th>Cost before</th><th>Cost now</th><th>Profit lost each</th><th>Margin</th><th title="The menu price that gets the margin back to what it was, rounded up to the next 25 cents">Price to keep the margin</th></tr></thead><tbody>{x.dishes.map((d2) => (
+              <tr key={d2.id}><td>{d2.name}</td><td className="num">{money(d2.priceCents, cur)}</td><td className="num muted">{c2(d2.costBefore)}</td><td className="num">{c2(d2.costNow)}</td><td className="num">{c2(d2.lostCents)}</td><td className="num">{d2.marginPctBefore}% → <b style={{ color: d2.marginPctNow < 65 ? 'var(--dirty)' : undefined }}>{d2.marginPctNow}%</b></td>
+                <td className="num" style={{ whiteSpace: 'nowrap' }}>{d2.suggestCents === null || d2.suggestCents === undefined ? <span className="dim">—</span> : <>
+                  <b>{money(d2.suggestCents, cur)}</b> <span className="dim">up {money(d2.suggestUpCents, cur)}</span>
+                  {owner && <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => { const t = new Date(); t.setDate(t.getDate() + 1); setPlan({ dish: d2, date: t.toLocaleDateString('en-CA'), time: '06:00' }); }}>Schedule this price</button>}</>}</td></tr>
             ))}</tbody></table>}
           </section>
         ))}</div>
+      )}
+      {changes.some((x) => x.dishes.some((d2) => d2.suggestCents !== null && d2.suggestCents !== undefined)) && <p className="dim" style={{ fontSize: 12.5 }}>"Price to keep the margin" is the menu price that gets each dish back to the margin it had before the cost went up, rounded up to the next 25 cents.{owner ? ' Schedule it to change the price on a day you choose; it shows in the Price Desk where you can cancel it.' : ' The owner can schedule the new price from here.'}</p>}
+      {plan && (
+        <Modal title={`New price for ${plan.dish.name}`} onClose={() => setPlan(null)} width={420}>
+          <p style={{ marginTop: 0 }}>From {money(plan.dish.priceCents, cur)} to <b>{money(plan.dish.suggestCents, cur)}</b> (up {money(plan.dish.suggestUpCents, cur)}). That keeps a {plan.dish.marginPctBefore}% margin.</p>
+          <div className="row"><label className="field grow"><span>Starting</span><input className="input" type="date" value={plan.date} onChange={(e) => setPlan({ ...plan, date: e.target.value })} /></label>
+            <label className="field grow"><span>At</span><input className="input" type="time" value={plan.time} onChange={(e) => setPlan({ ...plan, time: e.target.value })} /></label></div>
+          <button className="btn primary lg block" disabled={!plan.date || !plan.time} onClick={schedule}>Schedule this price</button>
+        </Modal>
       )}
     </>
   );

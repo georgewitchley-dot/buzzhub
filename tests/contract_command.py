@@ -142,6 +142,10 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append([st, ly['lastYear'], sum(x['lastYear'] for x in ly['hours'])])
     st, gl = C('GET', '/command/goals/results')
     r.append([st, [x['lastYearCents'] for x in gl['days']]])
+    # Round 50: suggest goals from the same weeks last year
+    for q in ('?from=lastyear&weeks=2&pct=0', '?from=lastyear&weeks=1&pct=10', '?from=other&weeks=2'):
+        st, sl = C('GET', f'/command/goals/suggest{q}')
+        r.append(['sug-ly', st, sl['from'], sl['firstDay'], sl['lastDay'], [(g['days'], g['avgCents'], g['cents']) for g in sl['goals']]])
     # Round 49: the morning push names the same weekday a year ago (a goal on every weekday so yesterday has one)
     C('PUT', '/command/goals', {'goals': [{'wd': w, 'cents': 40000 + w * 1000} for w in range(7)]})
     both("DELETE FROM command_goal_results")
@@ -227,5 +231,7 @@ wk = [x[1] for x in res['node'] if isinstance(x, tuple) and isinstance(x[1], dic
 check('week vs last year', len(wk) == 5 and [w['ago'] for w in wk] == [0, 1, 52, 0, 52] and wk[0]['totals']['lastYearCents'] >= 5200 and len(wk[0]['days']) == 7, [w.get('ago') for w in wk])
 lyp = [x for x in res['node'] if isinstance(x, list) and x and x[0] == 'lastyear-push']
 check('morning push says last year', len(lyp) == 1 and lyp[0][2] == 1 and 'Last year: $41.00' in (lyp[0][3] or ''), lyp)
+sly = [x for x in res['node'] if isinstance(x, list) and x and x[0] == 'sug-ly']
+check('suggest from last year', len(sly) == 3 and [x[2] for x in sly] == ['lastyear', 'lastyear', 'recent'] and sly[0][3] < sly[2][3] and sum(g[0] for g in sly[0][5]) >= 1 and any(g[1] > 0 and g[2] % 100 == 0 for g in sly[0][5]), sly)
 check('same number of steps', len(res['node']) == len(res['go']))
 done()
