@@ -343,8 +343,66 @@ export function MenuEngineeringPage() {
     <>
       <PageHead title="Menu engineering" sub="Which dishes earn their spot. Popularity against profit, from your real sales and recipe costs." />
       <PriceWhatIf />
+      <MenuMix />
       <MenuEngineering />
     </>
+  );
+}
+
+/* ================= Menu mix shift: share of sales now vs the period before ================= */
+const pts = (n: number) => (n === 0 ? 'no change' : `${n > 0 ? '+' : ''}${n} pt${Math.abs(n) === 1 ? '' : 's'}`);
+function MenuMix() {
+  const [period, setPeriod] = useState<'month' | '4w'>('month');
+  const [by, setBy] = useState<'money' | 'qty'>('money');
+  const [showAll, setShowAll] = useState(false);
+  const [d] = useLive(['menu', 'orders'], () => api(`/staff/menu-mix?period=${period}`), [period]);
+  if (!d) return null;
+  const share = (x: any) => (by === 'money' ? [x.prevMoneyShare, x.moneyShare, x.moneyPoints] : [x.prevQtyShare, x.qtyShare, x.qtyPoints]);
+  const line = (x: any) => (by === 'money' ? x.text : x.qtyText);
+  const sold = d.dishes.filter((x: any) => x.qty > 0 || x.prevQty > 0);
+  const dishes = showAll ? sold : sold.slice(0, 12);
+  const tone = (n: number) => (n > 0 ? 'var(--teal, #0f9d8a)' : n < 0 ? 'var(--rose, #d14b6a)' : undefined);
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h"><h3>What people are ordering more and less of</h3></div>
+      <div className="panel-b stack">
+        <div className="row wrap">
+          <div className="seg">{([['month', 'This month vs last month'], ['4w', 'Last 4 weeks vs the 4 before']] as const).map(([k, l]) => <button key={k} aria-pressed={period === k} onClick={() => setPeriod(k)}>{l}</button>)}</div>
+          <div className="seg">{([['money', 'By sales ($)'], ['qty', 'By number sold']] as const).map(([k, l]) => <button key={k} aria-pressed={by === k} onClick={() => setBy(k)}>{l}</button>)}</div>
+        </div>
+        <p className="dim" style={{ fontSize: 12.5, margin: 0 }}>
+          {d.current.label} ({nice(d.current.from)} to {nice(d.current.to)}) against {d.previous.label.toLowerCase()} ({nice(d.previous.from)} to {nice(d.previous.to)}).
+          Each dish's share of {by === 'money' ? 'sales' : 'dishes sold'}, so a busier or quieter month does not hide what changed. Paid orders only.
+        </p>
+        <div className="tc-stats">
+          <div><b>{by === 'money' ? money(d.totals.cents) : d.totals.qty}</b><span>{by === 'money' ? 'dish sales' : 'dishes sold'} now</span></div>
+          <div><b>{by === 'money' ? money(d.totals.prevCents) : d.totals.prevQty}</b><span>in the period before</span></div>
+        </div>
+        {!d.totals.qty && !d.totals.prevQty ? <p className="dim" style={{ margin: 0 }}>No paid orders in either period yet.</p> : (
+          <>
+            <div className="row wrap" style={{ alignItems: 'flex-start', gap: 16 }}>
+              <div className="grow" style={{ minWidth: 240 }}>
+                <b>Gaining</b>
+                {d.gainers.length ? <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{d.gainers.map((x: any) => <li key={x.key}>{x.text}</li>)}</ul> : <p className="dim" style={{ margin: '6px 0 0' }}>No dish grew its share.</p>}
+              </div>
+              <div className="grow" style={{ minWidth: 240 }}>
+                <b>Slipping</b>
+                {d.losers.length ? <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{d.losers.map((x: any) => <li key={x.key}>{x.text}</li>)}</ul> : <p className="dim" style={{ margin: '6px 0 0' }}>No dish lost share.</p>}
+              </div>
+            </div>
+            {d.newDishes.length > 0 && <p style={{ margin: 0 }}><b>New on the menu: </b>{d.newDishes.map((x: any) => x.text).join('. ')}.</p>}
+            {d.notSold.length > 0 && <p style={{ margin: 0 }}><b>Did not sell at all: </b>{d.notSold.map((x: any) => x.prevQty > 0 ? `${x.name} (was ${by === 'money' ? x.prevMoneyShare : x.prevQtyShare}%)` : x.name).join(', ')}.</p>}
+            <table className="list"><thead><tr><th>Category</th><th>Before</th><th>Now</th><th>Change</th></tr></thead><tbody>
+              {d.categories.map((c: any) => { const [a, b, n] = share(c); return <tr key={c.category}><td>{c.category}</td><td>{a}%</td><td>{b}%</td><td style={{ color: tone(n) }}>{pts(n)}</td></tr>; })}
+            </tbody></table>
+            <table className="list"><thead><tr><th>Dish</th><th>Before</th><th>Now</th><th>Change</th></tr></thead><tbody>
+              {dishes.map((x: any) => { const [a, b, n] = share(x); return <tr key={x.key} title={line(x)}><td>{x.name}{x.isNew && <span className="dim"> (new)</span>}<div className="dim" style={{ fontSize: 12 }}>{x.category}</div></td><td>{a}%</td><td>{b}%</td><td style={{ color: tone(n) }}>{pts(n)}</td></tr>; })}
+            </tbody></table>
+            {sold.length > 12 && <button className="btn ghost" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show fewer' : `Show all ${sold.length} dishes`}</button>}
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
