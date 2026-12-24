@@ -92,6 +92,46 @@ function PhoneAlerts({ me, reload }: { me?: any; reload?: any; }) {
   );
 }
 
+/** Notifications: which kinds of phone alerts this person gets. Safety and security alerts are always on. */
+function Notifications({ owner }: { owner: boolean }) {
+  const toast = useToast();
+  const [data, reload] = useLive([], () => api('/staff/me/push-choices'));
+  const [busy, setBusy] = useState('');
+  const [who, setWho] = useState<{ label: string; on: string[]; off: string[] } | null>(null);
+  if (!data) return null;
+  const off = data.kinds.filter((k) => !k.on).length;
+  const flip = async (k, on) => {
+    setBusy(k.key);
+    const next = data.kinds.filter((x) => !x.always && (x.key === k.key ? !on : !x.on)).map((x) => x.key);
+    try { await api('/staff/me/push-choices', { method: 'PUT', body: { off: next } }); reload(); toast(on ? `${k.label}: on` : `${k.label}: off for you`, 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    setBusy('');
+  };
+  const show = async (k) => { try { setWho(await api(`/staff/push-choices/preview?kind=${k.key}`)); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <section className="panel"><div className="panel-h"><h3 className="grow">Notifications</h3><span className="dim" style={{ fontSize: 13 }}>{off ? `${off} turned off` : 'All on'}</span></div><div className="panel-b stack" style={{ fontSize: 14 }}>
+      <p className="muted" style={{ margin: 0 }}>Pick which alerts come to your phone. This only changes your own alerts, on every phone you use. Changes save straight away.</p>
+      {!data.phones && <p className="dim" style={{ margin: 0, fontSize: 13 }}>No phone gets your alerts yet. Use "Send alerts to this phone" above first.</p>}
+      {data.kinds.map((k) => (
+        <label key={k.key} className="row" style={{ alignItems: 'flex-start', gap: 10 }}>
+          <input type="checkbox" role="switch" checked={k.on} disabled={k.always || busy === k.key} onChange={(e) => flip(k, e.target.checked)} aria-label={`${k.label} ${k.on ? 'on' : 'off'}`} style={{ marginTop: 3 }} />
+          <span className="grow"><span>{k.label}</span>{k.always && <span className="chip teal" style={{ marginLeft: 8 }}>Always on</span>}<br /><span className="muted" style={{ fontSize: 13 }}>{k.help}</span></span>
+          {owner && <button type="button" className="btn sm ghost" onClick={(e) => { e.preventDefault(); show(k); }}>Who gets it</button>}
+        </label>
+      ))}
+      {who && (
+        <Modal title={`Who gets "${who.label}"`} onClose={() => setWho(null)}>
+          <div className="stack" style={{ fontSize: 14 }}>
+            <div><b>Gets it:</b> {who.on.length ? who.on.join(', ') : 'Nobody'}</div>
+            {who.off.length > 0 && <div><b>Turned it off:</b> {who.off.join(', ')}</div>}
+            <p className="dim" style={{ margin: 0, fontSize: 13 }}>Managers and owners only, and only on phones where they turned alerts on.</p>
+          </div>
+        </Modal>
+      )}
+    </div></section>
+  );
+}
+
 /** Command Center sign-in: email and password for signing in from outside the store at /command. */
 function CommandLogin({ owner }: { owner: boolean }) {
   const toast = useToast();
@@ -140,6 +180,7 @@ export default function Security() {
         <div className="settings-grid" style={{ marginBottom: 18 }}>
           <TwoStep me={me} reload={reload} />
           <PhoneAlerts me={me} reload={reload} />
+          {user.role !== 'staff' && <div style={{ gridColumn: '1 / -1' }}><Notifications owner={user.role === 'owner'} /></div>}
           <div style={{ gridColumn: '1 / -1' }}><CommandLogin owner={user.role === 'owner'} /></div>
           <div style={{ gridColumn: '1 / -1' }}><Devices owner={user.role === 'owner'} /></div>
         </div>
