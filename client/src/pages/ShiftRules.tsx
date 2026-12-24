@@ -27,9 +27,14 @@ export function FairSchedule() {
   const [ws, setWs] = useState(() => shiftDay(today(), 7));
   const [d] = useLive(['shifts'], () => api(`/staff/fair-schedule${ws ? `?weekStart=${ws}` : ''}`), [ws]);
   const [waive, setWaive] = useState<any>(null);
+  const [warn, setWarn] = useState<string[] | null>(null);
   if (!d) return null;
   const started = d.weekStart < today();
-  const post = () => confirm(`Post the week of ${nice(d.weekStart)}? Everyone is told, and changes after this are logged.`) && run(toast, api('/staff/schedule-posts', { method: 'POST', body: { weekStart: d.weekStart } }), 'Schedule posted');
+  // A week the schedule check flags (hours with too few people, labor over target) comes back with a list to look over first.
+  const send = (yes: boolean) => api('/staff/schedule-posts', { method: 'POST', body: yes ? { weekStart: d.weekStart, confirm: true } : { weekStart: d.weekStart } })
+    .then(() => { setWarn(null); toast(yes ? 'Schedule posted with warnings' : 'Schedule posted', 'ok'); })
+    .catch((e: any) => { if (e.status === 409 && e.data?.needsConfirm) setWarn(e.data.warnings || []); else toast(e.message, 'err'); });
+  const post = () => confirm(`Post the week of ${nice(d.weekStart)}? Everyone is told, and changes after this are logged.`) && send(false);
   return (
     <>
       <PageHead title="Fair schedule" sub={d.noticeDays ? `Post each week at least ${d.noticeDays} days ahead. Changes to a posted week inside that window owe ${money(d.premiumCents)} predictability pay, unless the worker asked for it.` : 'Post the week so staff know it is final. Set the notice and the predictability pay in Settings (Team) if your city has a fair workweek law.'}>
@@ -50,6 +55,16 @@ export function FairSchedule() {
           {!d.post && !started && <button className="btn primary" disabled={!d.shiftsNow} onClick={post}>Post this week</button>}
         </div>
       </section>
+      {warn && (
+        <Modal title={`Before you post the week of ${nice(d.weekStart)}`} onClose={() => setWarn(null)} width={480}>
+          <div className="stack">
+            <p className="muted" style={{ margin: 0 }}>The schedule check found a few things in this week:</p>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>{warn.map((w) => <li key={w}>{w}</li>)}</ul>
+            <p className="muted" style={{ margin: 0 }}>You can go back and change the shifts, or post it as it is. Posting anyway is noted in the activity log.</p>
+            <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setWarn(null)}>Go back</button><button className="btn primary" onClick={() => send(true)}>Post anyway</button></div>
+          </div>
+        </Modal>
+      )}
       <Stats items={[[d.totals.changes, 'changes since posting'], [d.totals.late, 'inside the notice window'], [money(d.totals.owedCents), 'predictability pay owed']]} />
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <section className="panel"><div className="panel-h"><h3>Changes</h3><span className="dim" style={{ fontSize: 13 }}>Found within 10 minutes of the edit</span></div>

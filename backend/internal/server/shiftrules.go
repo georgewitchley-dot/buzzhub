@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
@@ -432,7 +433,7 @@ func (a *App) registerShiftRules(rt *router) {
 			"post": post, "changes": changes, "people": people, "totals": M{"changes": len(changes), "late": late, "owedCents": owed}, "recent": recent})
 	})
 	rt.staff("POST /schedule-posts", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered("weekStart", safetyDayField("Pick the week")))
+		b, err := c.Body(valid.Ordered("weekStart", safetyDayField("Pick the week"), "confirm", valid.Opt(valid.Bool())))
 		if err != nil {
 			return err
 		}
@@ -455,18 +456,30 @@ func (a *App) registerShiftRules(rt *router) {
 		if len(rows) == 0 {
 			return bad("There are no shifts in that week yet")
 		}
+		// round 47: a week the schedule check flags needs a yes first
+		warnings, err := c.schedcheckWarnings(ws)
+		if err != nil {
+			return err
+		}
+		if len(warnings) > 0 && b["confirm"] != true {
+			return failX(409, "This week has some warnings. Look them over, then post it anyway if it is right.", M{"needsConfirm": true, "warnings": warnings})
+		}
 		snap := crewpathJSON(rows)
 		r, err := c.Run(`INSERT INTO schedule_posts (week_start, posted_on, snapshot, baseline, posted_by, at) VALUES (?,?,?,?,?,?)`, ws, today, snap, snap, c.U.ID, store.Now())
 		if err != nil {
 			return err
 		}
-		if err := c.Audit("schedule.post", fmt.Sprintf("week of %s (%d shifts)", ws, len(rows))); err != nil {
+		detail := fmt.Sprintf("week of %s (%d shifts)", ws, len(rows))
+		if len(warnings) > 0 {
+			detail += ", posted with warnings: " + strings.Join(warnings, "; ")
+		}
+		if err := c.Audit("schedule.post", detail); err != nil {
 			return err
 		}
 		c.a.pushToUsers(c.Ctx, c.Tx, []string{"staff", "manager", "owner"}, M{"title": "The schedule is up", "body": fmt.Sprintf("Your shifts for the week of %s are posted.", ws),
 			"tag": "schedule", "url": "/my-shifts"}, 0)
 		c.Notify("shifts")
-		return c.JSON(M{"id": r.LastID, "weekStart": ws, "shifts": len(rows)})
+		return c.JSON(M{"id": r.LastID, "weekStart": ws, "shifts": len(rows), "warnings": warnings})
 	})
 	rt.staff("POST /schedule-changes/{id}/waive", "manager", func(c *C) error {
 		id, err := c.ID()

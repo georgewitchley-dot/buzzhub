@@ -87,7 +87,82 @@ export function scheduleCheck(weekStart) {
     }
     days.push({ date, wd, name: WD[wd], people: new Set(shifts.filter((s) => String(s.start_local).startsWith(date)).map((s) => s.user_id)).size, hours, flags });
   }
-  return { weekStart: ws, weekEnd: addDays(ws, 6), thisWeek: weekStartOf(today), weeks: WEEKS, from, to, shifts: count, personHours, typicalCents: typical, busiestCents: busiest, few, many, days };
+  return { weekStart: ws, weekEnd: addDays(ws, 6), thisWeek: weekStartOf(today), weeks: WEEKS, from, to, shifts: count, personHours, typicalCents: typical, busiestCents: busiest, few, many, days,
+    labor: laborForecast(ws, avg) };
+}
+
+const r2 = (x) => Math.round(x * 100) / 100;
+const pctOf = (cents, sales) => (sales > 0 ? Math.round((cents / sales) * 1000) / 10 : null);
+
+/** Labor forecast for the week: scheduled hours x each person's pay rate, priced the way payroll pays it (hours past the
+ *  weekly overtime line at time and a half, premium days on top), against the usual sales for each day. People with no
+ *  pay rate count in the hours but not the cost, and are listed so the owner knows the cost is short. */
+function laborForecast(ws, avg) {
+  const s = getSettings();
+  const target = Number(s.labor_target_pct) || 25; const otAt = Number(s.ot_weekly_hours) || 40;
+  const prem = new Map(db.prepare('SELECT * FROM premium_days WHERE day >= ? AND day <= ?').all(ws, addDays(ws, 6)).map((p) => [p.day, p]));
+  const rows = db.prepare('SELECT s.id, s.user_id, s.start_local, s.end_local, u.name, u.hourly_cents FROM schedule s JOIN users u ON u.id = s.user_id WHERE s.start_local >= ? AND s.start_local < ? ORDER BY s.start_local, s.id')
+    .all(`${ws} 00:00`, `${addDays(ws, 7)} 00:00`);
+  const days = Array.from({ length: 7 }, () => ({ minutes: 0, cents: 0 }));
+  const weekMin = new Map(); const noRate = new Map(); const bonusSeen = new Set();
+  let otMinutes = 0; let premiumCents = 0;
+  for (const r of rows) {
+    const a = minuteOf(ws, r.start_local); let b = minuteOf(ws, r.end_local);
+    if (a === null || b === null) continue;
+    if (b <= a) b += 1440; // ends after midnight
+    const m = b - a; const i = Math.floor(a / 1440); const day = addDays(ws, i);
+    if (i < 0 || i > 6) continue;
+    const rate = Number(r.hourly_cents) || 0;
+    const before = weekMin.get(r.user_id) || 0; weekMin.set(r.user_id, before + m);
+    const ot = Math.max(0, before + m - otAt * 60) - Math.max(0, before - otAt * 60);
+    otMinutes += ot;
+    let cents = 0;
+    if (rate > 0) {
+      cents = Math.round(((m - ot) * rate * 2 + ot * rate * 3) / 120);
+      const pd = prem.get(day);
+      if (pd && pd.kind === 'bonus') { const k = `${r.user_id}|${day}`; if (!bonusSeen.has(k)) { bonusSeen.add(k); cents += Number(pd.bonus_cents) || 0; premiumCents += Number(pd.bonus_cents) || 0; } }
+      else if (pd) { const p = Math.round((m * rate * (Number(pd.multiplier) - 1)) / 60); cents += p; premiumCents += p; }
+    } else {
+      const x = noRate.get(r.user_id) || { userId: r.user_id, name: r.name, minutes: 0 }; x.minutes += m; noRate.set(r.user_id, x);
+    }
+    days[i].minutes += m; days[i].cents += cents;
+  }
+  let minutes = 0; let cents = 0; let sales = 0;
+  const out = days.map((d, i) => {
+    const date = addDays(ws, i); const wd = dowOf(date);
+    const salesCents = avg[wd].reduce((x, c) => x + c, 0);
+    minutes += d.minutes; cents += d.cents; sales += salesCents;
+    const pct = pctOf(d.cents, salesCents);
+    return { date, wd, name: WD[wd], hours: r2(d.minutes / 60), laborCents: d.cents, salesCents, pct, over: pct !== null && pct > target };
+  });
+  const pct = pctOf(cents, sales);
+  return { targetPct: target, overtimeAfter: otAt, days: out,
+    week: { hours: r2(minutes / 60), laborCents: cents, salesCents: sales, pct, over: pct !== null && pct > target, overtimeHours: r2(otMinutes / 60), premiumCents },
+    noRate: [...noRate.values()].map((x) => ({ userId: x.userId, name: x.name, hours: r2(x.minutes / 60) })) };
+}
+
+/** "6–8 pm", "11 am–1 pm": the hours from h1 up to h2 (h2 may be 24). */
+const hourRange = (h1, h2) => {
+  const p = (h) => ({ n: h % 12 === 0 ? 12 : h % 12, ap: h % 24 < 12 ? 'am' : 'pm' });
+  const a = p(h1); const b = p(h2);
+  return a.ap === b.ap ? `${a.n}–${b.n} ${b.ap}` : `${a.n} ${a.ap}–${b.n} ${b.ap}`;
+};
+
+/** What to warn about before posting a week: runs of hours with too few people, and a labor forecast over target. */
+export function scheduleWarnings(weekStart) {
+  const c = scheduleCheck(weekStart); const out = [];
+  for (const d of c.days) {
+    let start = null; let prev = null;
+    for (const f of d.flags.filter((x) => x.flag === 'few')) {
+      if (start !== null && f.h === prev + 1) { prev = f.h; continue; }
+      if (start !== null) out.push(`${d.name} ${hourRange(start, prev + 1)}: too few people`);
+      start = f.h; prev = f.h;
+    }
+    if (start !== null) out.push(`${d.name} ${hourRange(start, prev + 1)}: too few people`);
+  }
+  const w = c.labor.week;
+  if (w.over) out.push(`Labor forecast ${w.pct}% vs target ${c.labor.targetPct}%`);
+  return out;
 }
 
 export function registerScheduleCheck({ staff, h }) {
