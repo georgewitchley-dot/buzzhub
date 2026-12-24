@@ -155,8 +155,27 @@ func teamdeskOpenView(o store.Row) M {
 }
 
 func (c *C) teamdeskClash(uid any, o store.Row) (bool, error) {
-	r, err := c.One(`SELECT 1 x FROM schedule WHERE user_id = ? AND start_local COLLATE "C" < ? AND end_local COLLATE "C" > ?`, uid, str(o["day"])+" "+str(o["end_time"]), str(o["day"])+" "+str(o["start"]))
-	return r != nil, err
+	// A shift whose end is not after its start ends the next morning, so look at the days either side too.
+	span := func(d, st, en string) (string, string) {
+		if en <= st {
+			return d + " " + st, addDays(d, 1) + " " + en
+		}
+		return d + " " + st, d + " " + en
+	}
+	day := str(o["day"])
+	a0, a1 := span(day, str(o["start"]), str(o["end_time"]))
+	rows, err := c.All(`SELECT start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?`, uid, addDays(day, -1), addDays(day, 1))
+	if err != nil {
+		return false, err
+	}
+	for _, r := range rows {
+		sl, el := str(r["start_local"]), str(r["end_local"])
+		b0, b1 := span(teamSlice(sl, 0, 10), teamSlice(sl, 11, 16), teamSlice(el, 11, 16))
+		if b0 < a1 && b1 > a0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // teamdeskOpenShiftsFor is h.openShiftsFor: the open shifts in the next four weeks, with whether each clashes.

@@ -252,7 +252,11 @@ func (c *C) peopleActOfferSwap(u *auth.User, b valid.M, ip string) error {
 	if _, err := c.Run(`INSERT INTO shift_swaps (schedule_id, from_user, to_user, note) VALUES (?,?,?,?)`, sh["id"], u.ID, orNil(b["toUser"]), orNil(b["note"])); err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("%s wants someone to take %s–%s.", u.Name, peopleNice(sl), teamSlice(str(sh["end_local"]), 11, 99))
+	nextDay := ""
+	if teamSlice(str(sh["end_local"]), 11, 16) <= teamSlice(sl, 11, 16) { // ends the next morning
+		nextDay = " (next day)"
+	}
+	msg := fmt.Sprintf("%s wants someone to take %s–%s%s.", u.Name, peopleNice(sl), teamSlice(str(sh["end_local"]), 11, 99), nextDay)
 	if truthy(b["toUser"]) {
 		c.peopleTellUser(i64(b["toUser"]), "Can you take a shift?", msg)
 	} else {

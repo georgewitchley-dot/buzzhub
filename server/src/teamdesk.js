@@ -95,7 +95,13 @@ export function registerTeamDesk({ staff, h }) {
     return db.prepare("SELECT * FROM open_shifts WHERE status = 'open' AND day >= ? AND day <= ? ORDER BY day, start, id").all(today, addDays(today, 27))
       .map((o) => ({ ...openView(o), clash: !!clashFor(uid, o) }));
   };
-  const clashFor = (uid, o) => db.prepare('SELECT 1 FROM schedule WHERE user_id = ? AND start_local < ? AND end_local > ?').get(uid, `${o.day} ${o.end_time}`, `${o.day} ${o.start}`);
+  // A shift whose end is not after its start ends the next morning, so look at the days either side too.
+  const spanOf = (d, st, en) => [`${d} ${st}`, `${en <= st ? addDays(d, 1) : d} ${en}`];
+  const clashFor = (uid, o) => {
+    const [a0, a1] = spanOf(o.day, o.start, o.end_time);
+    return db.prepare('SELECT start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?').all(uid, addDays(o.day, -1), addDays(o.day, 1))
+      .some((r) => { const [b0, b1] = spanOf(r.start_local.slice(0, 10), r.start_local.slice(11, 16), r.end_local.slice(11, 16)); return b0 < a1 && b1 > a0; });
+  };
   h.openShiftClaim = (user, id) => {
     const o = db.prepare('SELECT * FROM open_shifts WHERE id = ?').get(id);
     if (!o || o.status === 'cancelled') throw err('Not found', 404);

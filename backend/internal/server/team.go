@@ -908,7 +908,8 @@ func (a *App) registerTeam(rt *router) {
 		}
 		perStaff := math.Max(1000, teamOr(s["staff_sales_per_hour_cents"], 15000))
 		minStaff := math.Max(0, teamOr(s["staff_min"], 1))
-		sched, err := c.All(`SELECT start_local, end_local FROM schedule WHERE substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?`, today, addDays(today, 6))
+		// From the day before: a shift that ends after midnight also covers the early hours of the next day.
+		sched, err := c.All(`SELECT start_local, end_local FROM schedule WHERE substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?`, addDays(today, -1), addDays(today, 6))
 		if err != nil {
 			return err
 		}
@@ -948,7 +949,9 @@ func (a *App) registerTeam(rt *router) {
 				var onSched int64
 				for _, x := range sched {
 					sl, el := str(x["start_local"]), str(x["end_local"])
-					if strings.HasPrefix(sl, date) && teamSlice(sl, 11, 13) <= hh && teamSlice(el, 11, 16) > hh+":00" {
+					night := teamSlice(el, 11, 16) <= teamSlice(sl, 11, 16)
+					if (strings.HasPrefix(sl, date) && teamSlice(sl, 11, 13) <= hh && (night || teamSlice(el, 11, 16) > hh+":00")) ||
+						(strings.HasPrefix(sl, addDays(date, -1)) && night && teamSlice(el, 11, 16) > hh+":00") {
 						onSched++
 					}
 				}
