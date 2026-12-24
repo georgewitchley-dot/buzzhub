@@ -7,6 +7,8 @@ package server
 // floorUsualIn) and a suggestion: "Make about N more", N = what it sells in an average open hour x the hours it was gone
 // before close (without opening hours: how long it stayed sold out), rounded up; "Raise par from X to Y" when the dish
 // has a prep par. Monday mornings managers get the top 3 (autopilot job "sold out early"), only when there are any.
+// Managers can raise the par in one tap: POST /eighty-six/too-early/{itemId}/raise-par {par} (flowSetPrepPar, the par
+// editor's update; 404 when the dish is gone, 409 when the new par isn't higher).
 
 import (
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
 )
 
 func init() { modules = append(modules, (*App).registerSoldEarly) }
@@ -294,6 +297,38 @@ func (a *App) registerSoldEarly(rt *router) {
 			}
 		}
 		return c.JSON(M{"sent": len(top), "names": names})
+	})
+	rt.staff("POST /eighty-six/too-early/{itemId}/raise-par", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("par", valid.Int().Min(1).Max(999)))
+		if err != nil {
+			return err
+		}
+		par := i64(b["par"])
+		var m M
+		if id, e := strconv.Atoi(c.Param("itemId")); e == nil && id > 0 {
+			if m, err = c.One(`SELECT id, name, prep_par FROM menu_items WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		if m == nil {
+			return notFound("That dish is gone")
+		}
+		from := int64(0)
+		if i64(m["prep_par"]) > 0 {
+			from = i64(m["prep_par"])
+		}
+		name := str(m["name"])
+		if par <= from {
+			return conflict(fmt.Sprintf("The par for %s is already %d. Pick a higher number.", name, from))
+		}
+		if err := c.flowSetPrepPar(m["id"], par); err != nil {
+			return err
+		}
+		if err := c.Audit("prep.par_raised", fmt.Sprintf("Raised par for %s from %d to %d (sold out too early)", name, from, par)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		return c.JSON(M{"ok": true, "itemId": m["id"], "name": name, "from": from, "par": par})
 	})
 	// Monday from 8am, once a day per location.
 	a.every("sold out early", time.Hour, func(c *C) error {

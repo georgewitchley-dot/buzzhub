@@ -322,7 +322,7 @@ func (a *App) registerFlow(rt *router) {
 			return err
 		}
 		par := orNil(b["par"])
-		if _, err := c.Run(`UPDATE menu_items SET prep_par = ? WHERE id = ?`, par, tableNumParam(c.Param("id"))); err != nil {
+		if err := c.flowSetPrepPar(tableNumParam(c.Param("id")), par); err != nil {
 			return err
 		}
 		shown := "none"
@@ -393,4 +393,11 @@ func (a *App) registerFlow(rt *router) {
 		}
 		return nil
 	})
+}
+
+// flowSetPrepPar sets a dish's prep par (nil or 0 clears it); h.setPrepPar in flow.js. Shared with "Raise par" on
+// Sold out too early (soldearly.go).
+func (c *C) flowSetPrepPar(itemID, par any) error {
+	_, err := c.Run(`UPDATE menu_items SET prep_par = ? WHERE id = ?`, orNil(par), itemID)
+	return err
 }
