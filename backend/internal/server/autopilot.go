@@ -450,6 +450,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		}
 		add(fmt.Sprintf("overtime-%d", i64(x["userId"])), "soon", title, str(x["text"]), now, "store")
 	}
+	waste, err := c.wasteWatch()
+	if err != nil {
+		return nil, nil, err
+	}
+	if waste["over"].(bool) {
+		add("waste", "soon", fmt.Sprintf("Waste is at %s%% of sales", wasteNumText(f64(waste["pct"]))),
+			fmt.Sprintf("%s Your line is %s%%. See the Waste log.", str(waste["text"]), wasteNumText(f64(waste["alertPct"]))), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

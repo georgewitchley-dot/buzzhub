@@ -2,8 +2,8 @@ package server
 
 // Port of server/src/otweeks.js: overtime by person, week by week (GET /api/staff/overtime/weeks, managers and
 // owners), and the extra sections of the weekly owner report (overtime, the void/refund/comp watch, menu mix and labor
-// by location). See the Node file for the rules; payroll_week_start is read the way payroll reads it (0 counts as
-// Monday, backNum).
+// by location). See the Node file for the rules; payroll_week_start is read the way payroll reads it
+// (payWeekStartDow: 0 = Sunday).
 
 import (
 	"math"
@@ -79,7 +79,7 @@ func (c *C) otweeksRange(from, to string) (M, error) {
 
 func (c *C) otweeksWeeks(n int) (M, error) {
 	t := opsToday(c)
-	startDow := int(backNum(c.S()["payroll_week_start"], 1))
+	startDow := payWeekStartDow(c.S())
 	cur := addDays(t, -(((dow(t)-startDow)%7 + 7) % 7))
 	weeks := []M{}
 	for i := n - 1; i >= 0; i-- {

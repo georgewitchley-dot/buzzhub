@@ -62,7 +62,7 @@ const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['watch', 'Voids and refunds'], ['catering', 'Catering']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['watch', 'Voids and refunds'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -1014,6 +1014,63 @@ function Waste() {
     </section>
   );
 }
+function SchedWorked() {
+  const [week, setWeek] = useState('');
+  const { d, msg } = useLoad(`/staff/schedule-vs-worked${week ? `?week=${week}` : ''}`, 'scheduled vs worked');
+  const signed = (c: number) => `${c > 0 ? '+' : c < 0 ? '−' : ''}${money(Math.abs(c))}`;
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>Scheduled vs worked <small>{d ? `week of ${longDay(d.weekStart)}` : ''}</small></h2>
+        <span>
+          <button className="ghost sm" disabled={!d} onClick={() => setWeek(d.prevWeek)}>‹ Week before</button>{' '}
+          <button className="ghost sm" disabled={!d || !d.nextWeek} onClick={() => setWeek(d.nextWeek)}>Week after ›</button>
+        </span>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.people.length ? <p className="empty">Nothing was scheduled or worked that week.</p> : (
+        <>
+          <p className="row-m">{d.totals.line} {d.totals.missed ? `${d.totals.missed} missed shift${d.totals.missed === 1 ? '' : 's'}. ` : ''}{d.totals.late ? `${d.totals.late} late clock-in${d.totals.late === 1 ? '' : 's'}.` : ''}</p>
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>Who</th><th>Scheduled</th><th>Worked</th><th>Cost difference</th><th>Missed</th><th>Late</th><th>Off schedule</th></tr></thead>
+            <tbody>{d.people.map((p: any) => (
+              <tr key={p.userId}><td>{p.name}</td><td>{p.scheduledHours} h</td><td>{p.workedHours} h</td>
+                <td><b className={p.diffCents > 0 ? 'warn-t' : p.diffCents < 0 ? 'ok-t' : ''}>{signed(p.diffCents)}</b></td>
+                <td>{p.missed || '–'}</td><td>{p.late || '–'}</td><td>{p.unscheduled || '–'}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </>
+      ))}
+      <p className="row-m">Late means more than {d ? d.lateAfterMinutes : 5} minutes after the shift started. Details: Shifts in the staff app.</p>
+    </section>
+  );
+}
+function OvertimeWeeks() {
+  const [weeks, setWeeks] = useState(4);
+  const { d, msg } = useLoad(`/staff/overtime/weeks?weeks=${weeks}`, 'overtime by week');
+  const cov: Record<string, string> = { fully: 'approved ahead', partly: 'partly approved', not: 'not approved' };
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>Overtime worked <small>{d ? `after ${d.overtimeAfter} hours a week` : ''}</small></h2>
+        <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Weeks">{[1, 4, 8, 12].map((n) => <option key={n} value={n}>Last {n} week{n === 1 ? '' : 's'}</option>)}</select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.period.people.length ? <p className="empty">Nobody worked overtime in this period.</p> : (
+        <>
+          <p className="row-m"><b>{d.period.team.overtime} overtime hours</b>, {money(d.period.team.overtimeCostCents)} at time and a half{d.period.team.overtimePct !== null ? ` (${d.period.team.overtimePct}% of labor cost)` : ''}{d.period.team.not ? `. ${d.period.team.not} ${d.period.team.not === 1 ? 'person was' : 'people were'} not approved ahead.` : '.'}</p>
+          <ul className="plain-list">{d.period.people.map((p: any) => (
+            <li key={p.userId} className="row"><div><b>{p.name}</b> <span className="row-m">· {p.overtime} h, {money(p.overtimeCostCents)}</span>
+              <div className="row-m">{p.byWeek.filter((w: any) => w.overtime > 0).map((w: any) => `${longDay(w.start)}: ${w.overtime} h`).join(' · ')}</div></div>
+              <b className={p.covered === 'fully' ? 'ok-t' : 'warn-t'}>{cov[p.covered] || ''}</b>
+            </li>
+          ))}</ul>
+        </>
+      ))}
+      <p className="row-m">Approvals come from Overtime requests in the staff app.</p>
+    </section>
+  );
+}
 function TipsPerHour() {
   const [now, setNow] = useState<any>(null); const [base, setBase] = useState<any>(null); const [msg, setMsg] = useState('');
   useEffect(() => {
@@ -1220,6 +1277,8 @@ function Store({ d, section }: any) {
   if (section === 'tips') return <TipsPerHour />;
   if (section === 'catering') return <Catering />;
   if (section === 'overtime') return <Overtime />;
+  if (section === 'otweeks') return <OvertimeWeeks />;
+  if (section === 'vsworked') return <SchedWorked />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {
     if (!ov) return <p className="empty">The last close isn't available right now.</p>;

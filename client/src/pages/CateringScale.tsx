@@ -7,6 +7,7 @@ import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringInvoice, ClientForm } from './CateringInvoice';
+import { CateringFeed, CateringPrepSection } from './CateringPrep';
 
 type Row = { itemId: string; portions: string };
 const num = (v: number) => (v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -403,6 +404,8 @@ export function CateringScale() {
         </div>
       </section>
       {holds && (holds.holds.length > 0 || holds.done.length > 0 || holds.repeats?.length > 0) && <Holds d={holds} reload={reloadHolds} />}
+      {holds && holds.holds.length > 0 && <CateringPrepSection today={holds.today} />}
+      {holds && <CateringFeed />}
       {sheet && (
         <>
           <div className="grid-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 16 }}>

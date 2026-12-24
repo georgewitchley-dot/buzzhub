@@ -159,10 +159,7 @@ func (c *C) watchWeeks(n int) (M, error) {
 		return nil, err
 	}
 	t := str(v)
-	startDow := 1
-	if s, ok := c.S()["payroll_week_start"]; ok {
-		startDow = int(teamJSNumber(s))
-	}
+	startDow := payWeekStartDow(c.S())
 	cur := addDays(t, -(((dow(t)-startDow)%7 + 7) % 7))
 	weeks := []M{}
 	weekPeople := [][]M{}

@@ -15,7 +15,7 @@
 //    orders only; there is no separate record of single items taken off, so voids are counted per order.
 //  - Refunds: the refunds table (amount and who refunded it), credited to refunds.user_id.
 import { z } from 'zod';
-import { db, getSettings, registerSchema, currentTz, forEachLocation, audit } from './db.js';
+import { db, getSettings, payWeekStartDow, registerSchema, currentTz, forEachLocation, audit } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 import { shortName } from './binder.js';
@@ -98,7 +98,7 @@ export function staffWatch(from, to) {
 export const WEEK_METRICS = ['void', 'refund', 'comp'];
 export function staffWeeks(n) {
   const t = db.prepare('SELECT localtoday() d').get().d;
-  const startDow = Number(getSettings().payroll_week_start ?? 1);
+  const startDow = payWeekStartDow();
   const dow = new Date(`${t}T12:00:00Z`).getUTCDay();
   const cur = addDays(t, -((dow - startDow + 7) % 7));
   const reasonsOf = (from, to) => {

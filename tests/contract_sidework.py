@@ -31,8 +31,12 @@ def strip(v):
     if isinstance(v, str) and TS.match(v): return 'TS'
     return v
 def S(r): return (r[0], strip(r[1]))
+# One fixed "now" for both servers. The two runs are seconds apart, and the break report shows clock-in and clock-out
+# times to the minute: with a fresh now per run, a minute ticking over between the Node run and the Go run made steps
+# 79-80 differ (start/end) although both servers were right.
+BASE = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 def ts(delta_min):
-    return (datetime.datetime.utcnow() + datetime.timedelta(minutes=delta_min)).strftime('%Y-%m-%d %H:%M:%S')
+    return (BASE + datetime.timedelta(minutes=delta_min)).strftime('%Y-%m-%d %H:%M:%S')
 
 PNG = 'data:image/png;base64,iVBORw0KGgo='
 PDF = 'data:application/pdf;base64,JVBERi0xLjQK'

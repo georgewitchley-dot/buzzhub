@@ -2,7 +2,7 @@
 1. GET /api/staff/overtime/weeks?weeks=1..12 (managers and owners): overtime per person week by week (payroll's rules:
    hours past ot_weekly_hours in a payroll week at time and a half), the extra half, whether approved overtime requests
    covered it (fully / partly / not), team totals and overtime's share of labor cost. payroll_week_start is read the way
-   payroll reads it (0 counts as Monday).
+   payroll reads it (0 = Sunday since round 52; it used to count as Monday).
 2. GET /api/staff/weekly-report: overtime, voids/refunds/comps that stood out, menu mix against the week before and
    labor by location (2+ locations), each only when there is something to say, plus the same lines in the text.
 Checked against a small model of the rules."""
@@ -123,7 +123,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(C('PUT', '/settings', {'labor_target_pct': 5}, j=sj)[0])  # 19
     r.append(C('GET', f'/weekly-report?week={LWS}'))           # 20: Uptown over its target
 
-    r.append(C('PUT', '/settings', {'payroll_week_start': 0})[0])     # 21: Sunday: payroll counts it as Monday
+    r.append(C('PUT', '/settings', {'payroll_week_start': 0})[0])     # 21: Sunday (payroll counts it as Sunday too)
     r.append(C('GET', '/overtime/weeks?weeks=2'))                     # 22
     r.append(C('PUT', '/settings', {'payroll_week_start': 3})[0])     # 23: Wednesday
     r.append(C('GET', '/overtime/weeks?weeks=3'))                     # 24
@@ -200,7 +200,7 @@ check('from Uptown: Uptown first', up and [l['name'] for l in up] == ['Uptown', 
 check('target change shows', R[20][1]['locations'][1]['targetPct'] == 5 and R[20][1]['locations'][1]['overBy'] == 75, R[20][1]['locations'])
 
 s0 = R[22][1]
-check('payroll week start 0: counted from Monday like payroll', s0['weekStartsOn'] == 1 and s0['byWeek'][0]['start'] == WS, (s0['weekStartsOn'], s0['byWeek'][0]['start']))
+check('payroll week start 0: counted from Sunday like payroll', s0['weekStartsOn'] == 0 and s0['byWeek'][0]['start'] == add_days(TODAY, -((datetime.date.fromisoformat(TODAY).weekday() + 1) % 7)), (s0['weekStartsOn'], s0['byWeek'][0]['start']))
 s3 = R[24][1]
 d0 = datetime.date.fromisoformat(TODAY)
 wed = add_days(TODAY, -((d0.isoweekday() % 7 - 3) % 7))

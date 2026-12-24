@@ -322,7 +322,7 @@ const DEFAULTS = {
   show_calories: '0', loyalty_tiers: '[]', tipout_rules: '[]', table_calls: '1', weekly_report: '1', weekly_report_hour: '8', report_email: '', languages: '["en","es"]', auto_reorder: '0',
   labor_target_pct: '25', labor_alerts: '1', online_schedule: '1', online_schedule_days: '7', booking_duration_minutes: '90', kitchen_stations: '["Kitchen","Bar"]', station_map: '{}', label_shelf_days: '3',
   sales_goals: '[]', table_long_minutes: '90', permit_alert_days: '30', lost_keep_days: '30', hours_week: '[]',
-  survey_enabled: '1', rest_min_hours: '10', min_wage_cents: '0', void_reason_required: '0', budget_food_pct: '0', budget_drinks_pct: '0', budget_supplies_pct: '0', pto_hours_per_30: '0', pto_cap_hours: '40', pto_start: '', checkback_minutes: '2', comp_limit_cents: '0', driver_float_cents: '0', employee_discount_pct: '0', employee_discount_cap_cents: '0', corkage_cents: '0', corkage_free_bottles: '0', cake_fee_cents: '0', bag_fee_cents: '0', cash_drop_limit_cents: '0', blind_count: '0', tip_adjust_hours: '24', pay_advance_max_cents: '0', staff_referral_bonus_cents: '0', staff_referral_days: '90', line_clean_days: '14', fair_notice_days: '0', fair_premium_cents: '0', pay_review_months: '12', noshow_flag_count: '2', catering_deposit_days: '3', catering_repeat_days: '30', noshow_block: '0', donation_budget_cents: '0', google_place_id: '', staff_watch_monthly: '1', review_alert_instant: '1', pace_alert: '0', pace_alert_pct: '70', pace_alert_hour: '13', sendhome_per_person_cents: '0', sendhome_hours: '2', bigticket_order_cents: '0', bigticket_refund_cents: '0', bigticket_drawer_cents: '0', command_login: '1', timesheet_signoff: '1', high_chairs: '0', boosters: '0',
+  survey_enabled: '1', rest_min_hours: '10', min_wage_cents: '0', void_reason_required: '0', budget_food_pct: '0', budget_drinks_pct: '0', budget_supplies_pct: '0', pto_hours_per_30: '0', pto_cap_hours: '40', pto_start: '', checkback_minutes: '2', comp_limit_cents: '0', driver_float_cents: '0', employee_discount_pct: '0', employee_discount_cap_cents: '0', corkage_cents: '0', corkage_free_bottles: '0', cake_fee_cents: '0', bag_fee_cents: '0', cash_drop_limit_cents: '0', blind_count: '0', tip_adjust_hours: '24', pay_advance_max_cents: '0', staff_referral_bonus_cents: '0', staff_referral_days: '90', line_clean_days: '14', fair_notice_days: '0', fair_premium_cents: '0', pay_review_months: '12', noshow_flag_count: '2', catering_deposit_days: '3', catering_repeat_days: '30', waste_alert_pct: '3', noshow_block: '0', donation_budget_cents: '0', google_place_id: '', staff_watch_monthly: '1', review_alert_instant: '1', pace_alert: '0', pace_alert_pct: '70', pace_alert_hour: '13', sendhome_per_person_cents: '0', sendhome_hours: '2', bigticket_order_cents: '0', bigticket_refund_cents: '0', bigticket_drawer_cents: '0', command_login: '1', timesheet_signoff: '1', high_chairs: '0', boosters: '0',
   auto_grat_party: '0', auto_grat_pct: '18', card_surcharge_pct: '0', age_min: '21', roundup_enabled: '0', roundup_cause: '', receipt_footer: '', staff_meal_allowance_cents: '0', staff_meal_discount_pct: '50', mileage_rate_cents: '70', mileage_round_trip: '1', celebrate_lineup: '1', temp_check_hours: '0', oil_tpm_max: '24', minor_day_hours: '8', minor_week_hours: '40', minor_latest_end: '22:00', mod_split: '15:00', kitchen_slow_minutes: '20', price_watch_pct: '5', display_version: '1',
   screen_message: '', screen_version: '1', upsell_enabled: '1', prep_buffer_pct: '10',
   referral_enabled: '0', referral_reward_cents: '500', referral_min_cents: '1500',
@@ -340,6 +340,20 @@ const DEFAULTS = {
 export const currentTz = () => tzOf.get(current())?.tz || 'America/New_York';
 export const localDateOf = (ts) => (ts ? tzOf.get(current()).fmt.format(new Date(`${String(ts).replace(' ', 'T')}Z`)) : null);
 export const localToday = () => tzOf.get(current()).fmt.format(new Date());
+
+/**
+ * The day the pay week starts (payroll_week_start): 0 = Sunday … 6 = Saturday, Monday (1) when it is missing or not a
+ * whole number from 0 to 6. Every part of the app that splits time into pay weeks (payroll and its exports, overtime by
+ * week, scheduled vs worked, labor by location, the weekly owner report, the time card, overtime heads-up, timesheet
+ * sign-off, the tip-credit check, under-18 week limits, schedule checks) reads the setting through this, so they all agree.
+ * Before round 52 payroll read 0 as Monday, so a business on Sunday weeks saw payroll overtime split Monday–Sunday while
+ * the time card split Sunday–Saturday; payroll for those businesses now splits overtime Sunday–Saturday, including any
+ * past pay period exported again.
+ */
+export function payWeekStartDow(s = getSettings()) {
+  const raw = String(s.payroll_week_start ?? '').trim(); if (raw === '') return 1;
+  const n = Number(raw); return Number.isInteger(n) && n >= 0 && n <= 6 ? n : 1;
+}
 
 export function getSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();

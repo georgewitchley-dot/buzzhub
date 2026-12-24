@@ -261,6 +261,15 @@
   "scope": "account"
  },
  {
+  "run": "waste watch",
+  "key": "waste-watch",
+  "name": "Waste watch",
+  "desc": "Tells owners and managers once a week when food thrown out in the last 7 days goes over your share of sales, with what was wasted most.",
+  "every": "1h",
+  "group": "Kitchen and floor",
+  "scope": "account"
+ },
+ {
   "run": "area staffing alerts",
   "key": "area-staffing",
   "name": "Area staffing alerts",

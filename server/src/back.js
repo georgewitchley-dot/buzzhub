@@ -1,6 +1,6 @@
 // Round 5, batch G: recipes and food cost, suppliers and purchase orders, payroll export with overtime and break alerts.
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
 import { orderHooks } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
@@ -90,7 +90,7 @@ const nowTs = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const hoursOf = (s) => Math.max(0, (Date.parse(`${(s.clock_out || nowTs()).replace(' ', 'T')}Z`) - Date.parse(`${s.clock_in.replace(' ', 'T')}Z`)) / 3600000 - (s.break_minutes || 0) / 60);
 
 export function payroll(from, to) {
-  const s = getSettings(); const otAt = Number(s.ot_weekly_hours) || 40; const startDow = Number(s.payroll_week_start) || 1;
+  const s = getSettings(); const otAt = Number(s.ot_weekly_hours) || 40; const startDow = payWeekStartDow(s); // 0 = Sunday (it used to count as Monday here; see payWeekStartDow)
   // load whole weeks so overtime is counted correctly at the edges of the pay period
   const wkFrom = weekStartOf(from, startDow);
   const rows = db.prepare('SELECT s.*, u.name, u.role, u.hourly_cents FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_in >= ? AND s.clock_in < ? ORDER BY s.clock_in').all(dayBounds(wkFrom).start, dayBounds(to).end);

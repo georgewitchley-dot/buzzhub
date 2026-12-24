@@ -8,7 +8,7 @@
 // On the prep day (the event day, or the day before when "Prep the day before" is ticked) the hold shows on that day's
 // prep list as its own group "For <event>" (cateringPrep below), and the kitchen ticks its lines off like other prep
 // (prep_log kind 'catering'). Released and expired holds drop off the list.
-// Money for the event (record-keeping only, no card is charged): the price quoted (price_cents) and the payments taken
+// Money for the event (recorded by hand, or paid online with the pay link below): the price quoted (price_cents) and the payments taken
 // (catering_hold_payments: amount, date, how it was paid). The first payment is the deposit. Balance owed = price less
 // all payments. A payment can't go over the balance, and the price can't go under what is already paid. Events whose
 // day has passed with a balance still owed show in Needs you as "Balance owed for <event>" (h.cateringOwed).
@@ -27,8 +27,21 @@
 // Book again reminder: catering_repeat_days (setting, default 30, 0 = off) days before the one-year anniversary of a
 // past event (used or held, not released) that nobody booked again, owners and managers get one phone alert per event
 // (autopilot job "catering repeats", repeat_warned_at remembers it). The list shows those anniversaries (repeats).
+// Calendar feed: the owner can turn on a secret link (catering_feed, one row; GET/POST/DELETE /catering-holds/feed, owners
+// only, audited) that a phone calendar subscribes to: GET /cal/catering/<token>.ics lists held and used events from 30 days
+// ago on, as all-day events (events have no time) with the money left to collect in the title and the client and prep
+// day in the notes. Making a new link stops the old one. The output only changes when the events change (DTSTAMP is the
+// event's created time), so both servers give the same file.
+// Pay online: when online payments are set up (payments.js h.onlinePayEnabled), the quote or invoice carries a link
+// /cpay/<pay_token> (made the first time it is needed). Opening it makes a payment (kind 'catering') for the deposit while
+// nothing is paid, else the balance, and goes on to the shared pay page. When it is paid, h.payHooks.catering records it as
+// a catering payment (method 'card', or the app the client used), once per payment row (payment_id), audited.
+// Catering on the prep list: cateringNeeds(date) adds up what the events prepped that day need per ingredient, against
+// stock on hand less what other events set aside (shortfalls flagged); it rides along with the kitchen prep list
+// (GET /prep in house.js) and the Prep list part of the Scale for catering page.
+import crypto from 'node:crypto';
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { every } from './autopilot.js';
 
@@ -51,9 +64,13 @@ registerSchema((d) => {
   // The client (all optional), whether sales tax is added on top of the price, and when the "book again" reminder went out.
   const cols = new Set(d.prepare('PRAGMA table_info(catering_holds)').all().map((c) => c.name));
   for (const [c, def] of [['client_name', "TEXT NOT NULL DEFAULT ''"], ['client_email', "TEXT NOT NULL DEFAULT ''"], ['client_phone', "TEXT NOT NULL DEFAULT ''"],
-    ['client_note', "TEXT NOT NULL DEFAULT ''"], ['add_tax', 'INTEGER NOT NULL DEFAULT 0'], ['repeat_warned_at', 'TEXT']]) {
+    ['client_note', "TEXT NOT NULL DEFAULT ''"], ['add_tax', 'INTEGER NOT NULL DEFAULT 0'], ['repeat_warned_at', 'TEXT'], ['pay_token', 'TEXT']]) {
     if (!cols.has(c)) d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
   }
+  // The online payment (payments.id) a catering payment came from, so one online payment is recorded once.
+  if (!d.prepare('PRAGMA table_info(catering_hold_payments)').all().some((c) => c.name === 'payment_id')) d.exec('ALTER TABLE catering_hold_payments ADD COLUMN payment_id INTEGER');
+  // The secret calendar feed link (one row).
+  d.exec("CREATE TABLE IF NOT EXISTS catering_feed (id INTEGER PRIMARY KEY, token TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
 });
 
 /** Holds still not marked used or released this many days after the event let go on their own. */
@@ -225,8 +242,29 @@ function depositPct() {
   const n = Number(v);
   return v === '' || !Number.isFinite(n) ? 50 : Math.min(100, Math.max(0, n));
 }
-/** Everything for a printable quote or invoice for one event. */
-function invoiceView(h) {
+/** What the online pay link asks for: the deposit while nothing is paid (when a deposit is asked for), else the balance. */
+function payDue(h) {
+  const m = holdMoney(h);
+  const total = m.totalCents ?? 0;
+  const balance = total - m.paidCents;
+  if (!['held', 'used'].includes(h.status) || m.priceCents === null || balance <= 0) return { part: null, cents: 0 };
+  const dep = !m.payments.length ? Math.round((total * depositPct()) / 100) : 0;
+  return dep > 0 && dep < balance ? { part: 'deposit', cents: dep } : { part: 'balance', cents: balance };
+}
+const locQ = () => (currentSlug() === 'main' ? '' : `?l=${currentSlug()}`);
+/** The event's online pay link (made the first time), or null when online payments aren't set up or nothing is owed. */
+function payLink(h, hh, base) {
+  if (!base || !hh.onlinePayEnabled?.() || !payDue(h).cents) return null;
+  let t = h.pay_token;
+  if (!t) {
+    t = crypto.randomBytes(18).toString('base64url');
+    db.prepare('UPDATE catering_holds SET pay_token = ? WHERE id = ?').run(t, h.id);
+  }
+  return `${base}/cpay/${t}${locQ()}`;
+}
+
+/** Everything for a printable quote or invoice for one event. With hh and base, also the online pay link. */
+function invoiceView(h, hh = null, base = '') {
   const s = getSettings(); const today = localToday();
   const m = holdMoney(h); const n = depositDays();
   const total = m.totalCents ?? 0;
@@ -244,7 +282,105 @@ function invoiceView(h) {
     payments: m.payments.map((p) => ({ amountCents: p.amountCents, paidOn: p.paidOn, method: p.method, deposit: p.deposit })),
     paidCents: m.paidCents,
     deposit: { pct, dueCents: !m.payments.length && total > 0 ? Math.round((total * pct) / 100) : 0, dueOn, paidCents: m.depositCents },
-    balanceCents: balance, emailEnabled: emailEnabled() };
+    balanceCents: balance, emailEnabled: emailEnabled(), ...(() => {
+      const link = hh ? payLink(h, hh, base) : null; const due = payDue(h);
+      return { payLink: link, payPart: link ? due.part : null, payCents: link ? due.cents : 0 };
+    })() };
+}
+
+/* ---------------- calendar feed ---------------- */
+/** Text for an .ics property (RFC 5545 3.3.11): backslash, semicolon, comma and new lines escaped. */
+export const icsText = (v) => String(v).replace(/\r\n?/g, '\n').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+/** Folds one content line at 75 octets (RFC 5545 3.1), never inside a character. */
+export function icsFold(line) {
+  if (Buffer.byteLength(line) <= 75) return line;
+  const out = []; let cur = ''; let n = 0; let limit = 75;
+  for (const ch of line) {
+    const k = Buffer.byteLength(ch);
+    if (n + k > limit) { out.push(cur); cur = ''; n = 0; limit = 74; }
+    cur += ch; n += k;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
+/** "2026-12-24 10:30:00" -> "20261224T103000Z" */
+const icsStamp = (t) => { const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(String(t || '')); return m ? `${m[1]}${m[2]}${m[3]}T${m[4]}${m[5]}${m[6]}Z` : '19700101T000000Z'; };
+const icsDay = (d) => d.replace(/-/g, '');
+/** "Catering: Smith wedding ($300.00 owed)" / "(paid)" / no money part when there is no price. */
+export function feedSummary(h, m) {
+  if (m.priceCents === null) return `Catering: ${h.name}`;
+  return `Catering: ${h.name} (${m.owedCents > 0 ? `${usd(m.owedCents)} owed` : 'paid'})`;
+}
+const fmtQty = (q) => String(r2(q));
+/** The notes on one calendar event. */
+function feedNotes(h, m) {
+  const out = [];
+  if (h.client_name) out.push(`Client: ${h.client_name}`);
+  if (h.client_phone) out.push(`Phone: ${h.client_phone}`);
+  if (h.client_email) out.push(`Email: ${h.client_email}`);
+  out.push(h.prep_day_before === 1 ? `Prep the day before (${dayLabel(addDays(h.event_date, -1))}).` : 'Prep on the day.');
+  if (m.priceCents !== null) out.push(`Total ${usd(m.totalCents)}, paid ${usd(m.paidCents)}, ${m.owedCents > 0 ? `${usd(m.owedCents)} still owed` : 'paid in full'}.`);
+  if (h.status === 'used') out.push('Marked used.');
+  const lines = db.prepare('SELECT name, unit, qty FROM catering_hold_lines WHERE hold_id = ? ORDER BY id').all(h.id);
+  if (lines.length) out.push(`Set aside: ${lines.map((l) => `${fmtQty(l.qty)} ${l.unit} ${l.name}`).join(', ')}`);
+  if (h.client_note) out.push(`Note: ${h.client_note}`);
+  return out.join('\n');
+}
+/** The whole .ics file: held and used events from 30 days ago on. */
+export function cateringIcs(today = localToday()) {
+  const s = getSettings(); const slug = currentSlug();
+  const rows = db.prepare("SELECT * FROM catering_holds WHERE status IN ('held','used') AND event_date >= ? ORDER BY event_date, id").all(addDays(today, -30));
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//BuzzHub//Catering calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    `X-WR-CALNAME:${icsText(`${s.business_name || 'BuzzHub'} catering`)}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H'];
+  for (const h of rows) {
+    const m = holdMoney(h);
+    L.push('BEGIN:VEVENT', `UID:catering-${h.id}-${slug}@buzzhub`, `DTSTAMP:${icsStamp(h.created_at)}`, `DTSTART;VALUE=DATE:${icsDay(h.event_date)}`,
+      `DTEND;VALUE=DATE:${icsDay(addDays(h.event_date, 1))}`, `SUMMARY:${icsText(feedSummary(h, m))}`, `DESCRIPTION:${icsText(feedNotes(h, m))}`,
+      'STATUS:CONFIRMED', 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  }
+  L.push('END:VCALENDAR');
+  return `${L.map(icsFold).join('\r\n')}\r\n`;
+}
+
+/* ---------------- catering on the prep list ---------------- */
+const andList = (a) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+/** What the catering events prepped on one day need, per ingredient, against stock on hand less what other events set aside. */
+export function cateringNeeds(date) {
+  const holds = db.prepare(`SELECT * FROM catering_holds WHERE status = 'held' AND ((prep_day_before = 0 AND event_date = ?) OR (prep_day_before = 1 AND event_date = ?))
+    ORDER BY event_date, id`).all(date, addDays(date, 1));
+  const ids = new Set(holds.map((x) => x.id));
+  const other = new Map();
+  for (const r of db.prepare(`SELECT l.ingredient_id, l.qty, h.id hold_id FROM catering_hold_lines l JOIN catering_holds h ON h.id = l.hold_id
+    WHERE h.status = 'held' AND h.event_date >= ? ORDER BY h.event_date, h.id, l.id`).all(localToday())) {
+    if (!ids.has(r.hold_id)) other.set(r.ingredient_id, (other.get(r.ingredient_id) || 0) + r.qty);
+  }
+  const by = new Map();
+  for (const x of holds) {
+    for (const l of db.prepare('SELECT * FROM catering_hold_lines WHERE hold_id = ? AND qty > 0 ORDER BY id').all(x.id)) {
+      const e = by.get(l.ingredient_id) || { id: l.ingredient_id, name: l.name, unit: l.unit, qty: 0, events: [] };
+      e.qty += l.qty; if (!e.events.includes(x.name)) e.events.push(x.name);
+      by.set(l.ingredient_id, e);
+    }
+  }
+  const ingredients = [...by.values()].map((e) => {
+    const g = db.prepare('SELECT name, stock, active FROM ingredients WHERE id = ?').get(e.id);
+    const tracked = Boolean(g) && g.stock !== null && g.active === 1;
+    const name = g?.name || e.name; const need = r2(e.qty);
+    const head = `${name}: ${fmtQty(need)} ${e.unit} for ${andList(e.events)}.`;
+    if (!tracked) return { ingredientId: e.id, name, unit: e.unit, qty: need, events: e.events, tracked: false, onHand: null, setAside: 0, available: null, shortBy: 0, short: false,
+      sentence: `${head} Stock isn't counted for this one, so check it by hand.` };
+    const o = other.get(e.id) || 0; const avail = g.stock - o; const short = e.qty - avail > 1e-9;
+    const shortBy = short ? r2(e.qty - avail) : 0;
+    return { ingredientId: e.id, name, unit: e.unit, qty: need, events: e.events, tracked: true, onHand: r2(g.stock), setAside: r2(o), available: r2(avail), shortBy, short,
+      sentence: `${head} ${fmtQty(r2(g.stock))} ${e.unit} on hand${o > 0 ? `, ${fmtQty(r2(o))} ${e.unit} of it set aside for other events` : ''}. ${short ? `Short by ${fmtQty(shortBy)} ${e.unit}.` : 'Enough.'}` };
+  });
+  const shortN = ingredients.filter((g) => g.short).length;
+  const unknown = ingredients.some((g) => !g.tracked);
+  const events = holds.map((x) => ({ holdId: x.id, name: x.name, eventDate: x.event_date, dayBefore: x.event_date !== date, clientName: x.client_name || '' }));
+  const sentence = !holds.length ? `No catering to prep on ${dayLabel(date)}.`
+    : `${holds.length} catering event${holds.length === 1 ? '' : 's'} to prep on ${dayLabel(date)}: ${andList(holds.map((x) => (x.event_date !== date ? `${x.name} (the next day)` : x.name)))}. `
+      + (shortN ? `${shortN} ingredient${shortN === 1 ? ' is' : 's are'} short.` : unknown ? 'Everything counted in stock is there. Check the others by hand.' : 'Everything is in stock.');
+  return { date, day: dayLabel(date), events, ingredients, shortCount: shortN, sentence };
 }
 
 /** Lets go of holds still waiting HOLD_RELEASE_DAYS after their event, and tells managers. Returns how many. */
@@ -264,9 +400,10 @@ export function holdReleaseSweep() {
   return due.length;
 }
 
-export function registerCaterHold({ staff, h }) {
-  const { parse, idParam, clientIp, requireAuth, notifyStaff, wrap } = h;
+export function registerCaterHold({ app, staff, h }) {
+  const { parse, idParam, clientIp, requireAuth, notifyStaff, wrap, publicLimiter } = h;
   const mgr = requireAuth('manager');
+  const owner = requireAuth('owner');
   const lowCheck = (ids) => { for (const id of ids) h.lowCheck?.(id); };
   h.cateringOwed = cateringOwed;
   h.cateringNoDeposit = cateringNoDeposit;
@@ -369,10 +506,10 @@ export function registerCaterHold({ staff, h }) {
     audit(req.user, 'catering.client', `${x.name} (${x.event_date}): ${what.join(', ')}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
-  staff.get('/catering-holds/:id/invoice', mgr, (req, res) => res.json(invoiceView(hold(req))));
+  staff.get('/catering-holds/:id/invoice', mgr, (req, res) => res.json(invoiceView(hold(req), h, h.publicBase(req))));
   staff.post('/catering-holds/:id/invoice/email', mgr, wrap(async (req, res) => {
     const x = hold(req);
-    const v = invoiceView(x);
+    const v = invoiceView(x, h, h.publicBase(req));
     if (!v.hasPrice) throw err('Set the price for this event first');
     if (!v.client.email) throw err("Add the client's email address first");
     if (!emailEnabled()) throw err("Email isn't set up, so this can't be sent. Print it or save it as a PDF and send it yourself.");
@@ -383,10 +520,11 @@ export function registerCaterHold({ staff, h }) {
     if (v.paidCents) lines.push(`Paid so far: ${usd(v.paidCents)}`);
     if (v.deposit.dueCents) lines.push(`Deposit to confirm, by ${dayLabel(v.deposit.dueOn)}: ${usd(v.deposit.dueCents)}`);
     lines.push(v.balanceCents > 0 ? `Balance due: ${usd(v.balanceCents)}` : 'Paid in full. Thank you!');
+    if (v.payLink) lines.push('', `Pay the ${v.payPart} of ${usd(v.payCents)} online with the button below.`);
     const message = `Hi ${v.client.name || 'there'},\n\nHere is your ${word} ${v.number} for ${x.name} on ${dayLabel(x.event_date)}.\n\n${lines.join('\n')}\n\n`
       + `Questions? Just reply${v.business.phone ? ` or call us at ${v.business.phone}` : ''}.`;
     const r = await emailGuest(v.client.email, { businessName: s.business_name, subject: `${word[0].toUpperCase()}${word.slice(1)} ${v.number}: ${x.name}`, message,
-      link: h.publicBase(req), accent: s.accent, button: 'Visit us' }).catch(() => ({ ok: false }));
+      link: v.payLink || h.publicBase(req), accent: s.accent, button: v.payLink ? `Pay the ${v.payPart}` : 'Visit us' }).catch(() => ({ ok: false }));
     if (!r?.ok) throw err("The email couldn't be sent. Try again in a minute.", 502);
     audit(req.user, 'catering.invoice_email', `${x.name} (${x.event_date}): ${word} ${v.number} emailed to the client`, clientIp(req));
     res.json({ ok: true, emailed: true, kind: v.kind, number: v.number });
@@ -429,7 +567,7 @@ export function registerCaterHold({ staff, h }) {
     audit(req.user, 'catering.hold_used', `${x.name} (${x.event_date}): ${taken.length} taken off stock`, clientIp(req)); notifyStaff('menu');
     res.json({ ...holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)), taken, untracked });
   });
-  // Money: price quoted, payments taken, balance owed. Record-keeping only.
+  // Money: price quoted, payments taken, balance owed.
   staff.put('/catering-holds/:id/price', mgr, (req, res) => {
     const { priceCents } = parse(z.object({ priceCents: z.number().int().min(0).max(100000000).nullable() }), req.body);
     const x = hold(req);
@@ -466,6 +604,68 @@ export function registerCaterHold({ staff, h }) {
     audit(req.user, 'catering.payment_delete', `${x.name} (${x.event_date}): ${usd(p.amount_cents)} from ${p.paid_on}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
+  /* ----- calendar feed: owners only ----- */
+  const feedView = (req) => {
+    const f = db.prepare('SELECT token FROM catering_feed WHERE id = 1').get();
+    if (!f) return { on: false, url: null, webcal: null };
+    const url = `${h.publicBase(req)}/cal/catering/${f.token}.ics${locQ()}`;
+    return { on: true, url, webcal: url.replace(/^https?:\/\//, 'webcal://') };
+  };
+  staff.get('/catering-holds/feed', owner, (req, res) => res.json(feedView(req)));
+  staff.post('/catering-holds/feed', owner, (req, res) => {
+    const had = Boolean(db.prepare('SELECT 1 FROM catering_feed WHERE id = 1').get());
+    const t = crypto.randomBytes(24).toString('base64url');
+    db.prepare("INSERT INTO catering_feed (id, token, created_at) VALUES (1, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at").run(t);
+    audit(req.user, 'catering.feed', had ? 'calendar link reset, the old link stopped working' : 'calendar link turned on', clientIp(req));
+    res.json(feedView(req));
+  });
+  staff.delete('/catering-holds/feed', owner, (req, res) => {
+    const r = db.prepare('DELETE FROM catering_feed WHERE id = 1').run();
+    if (r.changes) audit(req.user, 'catering.feed', 'calendar link turned off', clientIp(req));
+    res.json(feedView(req));
+  });
+  app.get('/cal/catering/:file', publicLimiter, (req, res) => {
+    const m = /^([A-Za-z0-9_-]{20,64})\.ics$/.exec(req.params.file || '');
+    const f = m ? db.prepare('SELECT token FROM catering_feed WHERE id = 1').get() : null;
+    if (!f || f.token !== m[1]) return res.status(404).type('text/plain').send('This calendar link is not valid. Ask the owner for the new one.');
+    res.set('Cache-Control', 'no-cache'); res.set('X-Robots-Tag', 'noindex');
+    res.set('Content-Disposition', 'inline; filename="catering.ics"');
+    res.status(200).type('text/calendar; charset=utf-8').send(cateringIcs());
+  });
+
+  /* ----- pay online: the link on the quote or invoice goes on to the shared pay page ----- */
+  app.get('/cpay/:token', publicLimiter, (req, res) => {
+    const plain = (code, msg) => res.status(code).type('text/plain').send(msg);
+    const t = String(req.params.token || '');
+    const x = /^[A-Za-z0-9_-]{20,40}$/.test(t) ? db.prepare('SELECT * FROM catering_holds WHERE pay_token = ?').get(t) : null;
+    if (!x) return plain(404, 'This payment link is not valid.');
+    if (!h.onlinePayEnabled?.()) return plain(400, 'Online payment is not set up. Contact us to pay.');
+    const due = payDue(x);
+    if (!['held', 'used'].includes(x.status)) return plain(400, 'This event is no longer booked. Contact us.');
+    if (!due.cents) return plain(400, 'Nothing is owed for this event. Thank you!');
+    const meta = JSON.stringify({ holdId: x.id, part: due.part });
+    const prev = db.prepare("SELECT pay_token FROM payments WHERE kind = 'catering' AND status <> 'paid' AND amount_cents = ? AND meta = ? AND pay_token IS NOT NULL ORDER BY id DESC LIMIT 1").get(due.cents, meta);
+    const base = h.publicBase(req);
+    if (prev) return res.redirect(302, `${base}/pay/${prev.pay_token}${locQ()}`);
+    const pid = db.prepare("INSERT INTO payments (kind, amount_cents, method, label, meta) VALUES ('catering', ?, 'card', ?, ?)").run(due.cents, `${x.name} ${due.part}`, meta).lastInsertRowid;
+    const back = `${base}/go${locQ()}`;
+    const url = h.startPay(pid, { base, lines: [{ name: `Catering for ${x.name}, ${dayLabel(x.event_date)} (${due.part})`, cents: due.cents }], successUrl: back, cancelUrl: back,
+      email: x.client_email || null, descr: `${x.name} ${due.part}` });
+    audit(null, 'catering.pay_link', `${x.name} (${x.event_date}): ${due.part} ${usd(due.cents)} opened`, clientIp(req));
+    res.redirect(302, url);
+  });
+  const PAID_BY = { card: 'card', paypal: 'PayPal', venmo: 'Venmo', cashapp: 'Cash App', paypalme: 'PayPal', zelle: 'Zelle' };
+  h.payHooks = h.payHooks || {};
+  h.payHooks.catering = (p) => {
+    let meta = {}; try { meta = JSON.parse(p.meta || '{}'); } catch { meta = {}; }
+    const x = db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(meta.holdId);
+    if (!x || db.prepare('SELECT 1 FROM catering_hold_payments WHERE payment_id = ?').get(p.id)) return;
+    const first = !holdMoney(x).payments.length;
+    const method = PAID_BY[p.method] || 'card';
+    db.prepare('INSERT INTO catering_hold_payments (hold_id, amount_cents, paid_on, method, user_id, payment_id) VALUES (?,?,?,?,?,?)').run(x.id, p.amount_cents, localToday(), method, null, p.id);
+    audit(null, 'catering.payment', `${x.name} (${x.event_date}): ${first ? 'deposit' : 'payment'} ${usd(p.amount_cents)} paid online by ${method}`, null); notifyStaff('menu');
+    h.alertOwners?.(`${getSettings().business_name}: catering payment`, `${x.client_name || 'The client'} paid ${usd(p.amount_cents)} online for ${x.name} on ${dayLabel(x.event_date)}.`, `cat-paid-${x.id}`);
+  };
   every('catering deposits', 60 * 60_000, () => forEachLocation(() => { if (depositSweep()) notifyStaff('menu'); }).catch(() => {}));
   every('catering repeats', 60 * 60_000, () => forEachLocation(() => { if (repeatSweep()) notifyStaff('menu'); }).catch(() => {}));
   every('catering holds', 60 * 60_000, () => forEachLocation(() => { if (holdReleaseSweep()) notifyStaff('menu'); }).catch(() => {}));

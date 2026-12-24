@@ -2,7 +2,7 @@
 // what the store usually sells then (average for that weekday and hour over the last 8 weeks), and sales per
 // scheduled person compared with the typical sales per person across the whole week. Hours with far more sales per
 // person than usual are "Too few people"; hours with far less (and at least 2 people) are "More people than sales".
-import { db, getSettings, localToday, currentTz } from './db.js';
+import { db, getSettings, payWeekStartDow, localToday, currentTz } from './db.js';
 
 const WEEKS = 8;
 const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -12,7 +12,7 @@ const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 const dowOf = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
 /** The first day of the week holding d, by the payroll week start (Monday unless changed), like the posted schedule. */
-const weekStartOf = (d) => { const s = Number(getSettings().payroll_week_start); const start = Number.isInteger(s) && s >= 0 && s <= 6 ? s : 1; return addDays(d, -((dowOf(d) - start + 7) % 7)); };
+const weekStartOf = (d) => { const start = payWeekStartDow(); return addDays(d, -((dowOf(d) - start + 7) % 7)); };
 /** 'YYYY-MM-DD HH:MM' -> minutes after the week starts. */
 const minuteOf = (ws, stamp) => {
   const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})/.exec(String(stamp || ''));
