@@ -2,7 +2,7 @@
 1. PUT /staff/schedule/:id (shiftrules.js vs schededit.go): change a scheduled shift (times as 'HH:MM' or full stamps,
    day, person, note) with the same checks as adding one, the same warnings, an audit line in plain words, and on a
    posted week the change is logged at once (with predictability pay) and the answer says so.
-   DELETE /staff/schedule/:id now writes an audit line too (answer unchanged).
+   DELETE /staff/schedule/:id now writes an audit line too (round 49: the answer also says whether the week was posted).
 2. Applying the "Where to cut" suggestions through the PUT brings the day to the labor target.
 3. POST /schedule-posts: the 409 for a week over the labor target carries the suggested cuts."""
 import re, datetime, zoneinfo
@@ -169,7 +169,7 @@ check('edit audit lines', A[0] == "Changed Ann Sample's Wednesday shift from 11 
       and A[2].startswith("Changed the note on") and A[3].startswith("Gave Ann Sample's Wednesday 4–8:30 pm shift to Pat Example (")
       and A[4].startswith("Changed Pat Example's Wednesday shift from 4–8:30 pm to Thursday 9:30 am–1 pm and gave it to Ann Sample (") and ' to ' in A[4].split('(')[1]
       and A[5].startswith("Changed Ann Sample's Thursday shift from 9:30 am–1 pm to 8 pm–1:30 am") and len(A) == 8, A)
-check('delete answers ok and is in the audit', v[22] == (200, {'ok': True}) and v[23] == (200, {'ok': True}) and len(v[24]) == 1 and v[24][0].startswith("Removed Ann Sample's Thursday 8–11:30 pm shift ("), v[22:25])
+check('delete answers ok and is in the audit', v[22] == (200, {'ok': True, 'posted': False, 'premiumCents': 0, 'notice': None}) and v[23] == (200, {'ok': True, 'posted': False, 'premiumCents': 0, 'notice': None}) and len(v[24]) == 1 and v[24][0].startswith("Removed Ann Sample's Thursday 8–11:30 pm shift ("), v[22:25])
 Pv = v[25:]
 check('week posted', Pv[0] == 200, Pv[0])
 check('posted week: logged with predictability pay', Pv[1][0] == 200 and Pv[1][1]['posted'] is True and Pv[1][1]['premiumCents'] == 1500
