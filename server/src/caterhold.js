@@ -18,9 +18,18 @@
 // Book again: POST /catering-holds/:id/copy makes a new held event on another date with the same ingredients, price
 // (no payments) and prep day, named "<name> (again)" unless a name is given. The list says how many times each event
 // was booked (timesBooked), counting "<name> (again)" with "<name>".
+// Client and paperwork: an event can carry the client's name, email, phone and a note (all optional; set on create,
+// carried over by Book again, changed with PUT /catering-holds/:id/client), and whether sales tax (the tax_rate setting,
+// worked out like orders: Math.round(price * rate / 100)) is added on top of the price (add_tax, off unless ticked, so
+// events made before this keep their balances). GET /catering-holds/:id/invoice gives everything for a printable quote
+// or invoice (number "C-<id>"; kind "quote" until a payment is in, "invoice" once one is, "paid" when nothing is owed),
+// and POST /catering-holds/:id/invoice/email sends it to the client through the guest email helper.
+// Book again reminder: catering_repeat_days (setting, default 30, 0 = off) days before the one-year anniversary of a
+// past event (used or held, not released) that nobody booked again, owners and managers get one phone alert per event
+// (autopilot job "catering repeats", repeat_warned_at remembers it). The list shows those anniversaries (repeats).
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
-import { pushToUsers } from './notify.js';
+import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { every } from './autopilot.js';
 
 registerSchema((d) => {
@@ -39,6 +48,12 @@ registerSchema((d) => {
   CREATE INDEX IF NOT EXISTS idx_catering_hold_payments ON catering_hold_payments (hold_id);`);
   // When owners and managers were told the event has a price but no deposit yet (once per event).
   if (!d.prepare('PRAGMA table_info(catering_holds)').all().some((c) => c.name === 'deposit_warned_at')) d.exec('ALTER TABLE catering_holds ADD COLUMN deposit_warned_at TEXT');
+  // The client (all optional), whether sales tax is added on top of the price, and when the "book again" reminder went out.
+  const cols = new Set(d.prepare('PRAGMA table_info(catering_holds)').all().map((c) => c.name));
+  for (const [c, def] of [['client_name', "TEXT NOT NULL DEFAULT ''"], ['client_email', "TEXT NOT NULL DEFAULT ''"], ['client_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['client_note', "TEXT NOT NULL DEFAULT ''"], ['add_tax', 'INTEGER NOT NULL DEFAULT 0'], ['repeat_warned_at', 'TEXT']]) {
+    if (!cols.has(c)) d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
+  }
 });
 
 /** Holds still not marked used or released this many days after the event let go on their own. */
@@ -80,12 +95,21 @@ export function cateringPrep(date) {
 /** How much of one ingredient active holds set aside. */
 export const heldQty = (ingredientId) => heldMap().get(ingredientId)?.qty || 0;
 
-/** The price, payments (first one is the deposit) and balance owed of one hold. */
+/** The sales tax rate used for orders (percent), 0 when it isn't a number. */
+function taxRate() {
+  const n = Number(getSettings().tax_rate);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+/** Sales tax on a price, worked out like orders do. */
+const taxOn = (h, price) => (h.add_tax === 1 && price ? Math.round((price * taxRate()) / 100) : 0);
+/** The price, sales tax (when added), payments (first one is the deposit) and balance owed of one hold. */
 function holdMoney(h) {
   const pays = db.prepare('SELECT * FROM catering_hold_payments WHERE hold_id = ? ORDER BY paid_on, id').all(h.id);
   const paid = pays.reduce((a, p) => a + p.amount_cents, 0);
   const price = h.price_cents === null || h.price_cents === undefined ? null : h.price_cents;
-  return { priceCents: price, depositCents: pays.length ? pays[0].amount_cents : 0, paidCents: paid, owedCents: price === null ? null : price - paid,
+  const tax = taxOn(h, price);
+  return { priceCents: price, addTax: h.add_tax === 1, taxCents: tax, totalCents: price === null ? null : price + tax,
+    depositCents: pays.length ? pays[0].amount_cents : 0, paidCents: paid, owedCents: price === null ? null : price + tax - paid,
     payments: pays.map((p, i) => ({ id: p.id, amountCents: p.amount_cents, paidOn: p.paid_on, method: p.method, deposit: i === 0, by: nameOf(p.user_id) })) };
 }
 /** Events whose day has passed with a balance still owed, oldest first. */
@@ -134,7 +158,93 @@ function holdView(h, today = localToday()) {
     lines: lines.map((l) => ({ ingredientId: l.ingredient_id, name: l.name, unit: l.unit, qty: r2(l.qty), tracked: l.stock !== null && l.stock !== undefined && l.active === 1,
       stock: l.stock === null || l.stock === undefined ? null : r2(l.stock) })), ...money,
     noDeposit: held && n > 0 && h.event_date >= today && h.event_date <= addDays(today, n) && money.priceCents !== null && money.priceCents > 0 && money.payments.length === 0,
-    depositWarnedAt: h.deposit_warned_at || null };
+    depositWarnedAt: h.deposit_warned_at || null,
+    clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null };
+}
+
+/** The client fields sent with a create, a copy or PUT /client, checked and trimmed. Missing fields are left out. */
+const clientShape = { clientName: z.string().max(500).optional(), clientEmail: z.string().max(500).optional(), clientPhone: z.string().max(500).optional(), clientNote: z.string().max(2000).optional() };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function clientFields(b) {
+  const out = {};
+  const take = (k, col, max, what) => {
+    if (b[k] === undefined) return;
+    const v = b[k].trim();
+    if (v.length > max) throw err(`Keep the client's ${what} under ${max} characters`);
+    out[col] = v;
+  };
+  take('clientName', 'client_name', 80, 'name');
+  take('clientEmail', 'client_email', 120, 'email');
+  take('clientPhone', 'client_phone', 30, 'phone number');
+  take('clientNote', 'client_note', 500, 'note');
+  if (out.client_email && !EMAIL_RE.test(out.client_email)) throw err("That email address doesn't look right");
+  if (out.client_phone && !/^[0-9+()\-.\s]*$/.test(out.client_phone)) throw err('Use only numbers, spaces and + ( ) - . in the phone number');
+  return out;
+}
+
+/** "2025-01-20" -> "2026-01-20" (Feb 29 -> Feb 28). */
+const nextYear = (d) => { const y = `${Number(d.slice(0, 4)) + 1}${d.slice(4)}`; return y.endsWith('-02-29') ? `${y.slice(0, 8)}28` : y; };
+/** How many days before the one-year mark to suggest booking again (0 = off). */
+export function repeatDays() {
+  const n = Number(getSettings().catering_repeat_days ?? 30);
+  return Number.isInteger(n) && n >= 0 ? n : 30;
+}
+/** Past events (used or still held, not released) whose one-year mark is today or within repeatDays() days, that
+ * nobody booked again (no other event with the same name, "(again)" ignored, on or after 30 days ago), soonest first. */
+export function cateringRepeats(today = localToday()) {
+  const n = repeatDays();
+  if (!n) return [];
+  const later = new Set(db.prepare("SELECT name FROM catering_holds WHERE status <> 'released' AND event_date >= ?").all(addDays(today, -30)).map((r) => baseName(r.name)));
+  return db.prepare("SELECT * FROM catering_holds WHERE status IN ('used','held') AND event_date < ? AND event_date >= ? ORDER BY event_date, id").all(today, addDays(today, -370))
+    .map((h) => ({ h, on: nextYear(h.event_date) }))
+    .filter((x) => x.on >= today && x.on <= addDays(today, n) && !later.has(baseName(x.h.name)))
+    .sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : a.h.id - b.h.id))
+    .map(({ h, on }) => ({ id: h.id, name: h.name, eventDate: h.event_date, yearOn: on, clientName: h.client_name || '', clientEmail: h.client_email || '',
+      clientPhone: h.client_phone || '', priceCents: h.price_cents ?? null, remindedAt: h.repeat_warned_at || null }));
+}
+/** "Smith wedding was on Jan 20 last year. Ask Ann Sample if they want to book again: ann@example.com" */
+export function repeatText(x) {
+  const contact = x.clientEmail || x.clientPhone;
+  return `${x.name} was on ${MON[Number(x.eventDate.slice(5, 7)) - 1]} ${Number(x.eventDate.slice(8, 10))} last year. Ask ${x.clientName || 'the client'} if they want to book again${contact ? `: ${contact}` : '.'}`;
+}
+/** Tells owners and managers, once per event, that a past event's one-year mark is coming up. Returns how many. */
+export function repeatSweep() {
+  const due = cateringRepeats().filter((x) => !x.remindedAt);
+  const biz = getSettings().business_name;
+  for (const x of due) {
+    db.prepare("UPDATE catering_holds SET repeat_warned_at = datetime('now') WHERE id = ?").run(x.id);
+    audit(null, 'catering.repeat_reminder', `${x.name} (${x.eventDate}): a year on ${x.yearOn}`, null);
+    pushToUsers(['manager', 'owner'], { title: `${biz}: book again?`, body: repeatText(x), tag: `catering-repeat-${x.id}`, url: '/catering-scale' }).catch(() => {});
+  }
+  return due.length;
+}
+
+/** How much deposit to ask for (percent of the total), from the catering deposit setting. */
+function depositPct() {
+  const v = String(getSettings().catering_deposit_pct ?? '').trim();
+  const n = Number(v);
+  return v === '' || !Number.isFinite(n) ? 50 : Math.min(100, Math.max(0, n));
+}
+/** Everything for a printable quote or invoice for one event. */
+function invoiceView(h) {
+  const s = getSettings(); const today = localToday();
+  const m = holdMoney(h); const n = depositDays();
+  const total = m.totalCents ?? 0;
+  const balance = total - m.paidCents;
+  const kind = !m.payments.length ? 'quote' : balance <= 0 ? 'paid' : 'invoice';
+  const pct = depositPct();
+  const dueOn = n > 0 ? addDays(h.event_date, -n) : h.event_date;
+  return { kind, number: `C-${h.id}`, issuedOn: today,
+    business: { name: s.business_name || '', address: s.business_address || '', phone: s.business_phone || '' },
+    event: { id: h.id, name: h.name, eventDate: h.event_date, day: dayLabel(h.event_date), status: h.status },
+    client: { name: h.client_name || '', email: h.client_email || '', phone: h.client_phone || '', note: h.client_note || '' },
+    hasPrice: m.priceCents !== null,
+    lines: m.priceCents === null ? [] : [{ label: `Catering for ${h.name}, ${dayLabel(h.event_date)}`, amountCents: m.priceCents }],
+    subtotalCents: m.priceCents ?? 0, addTax: m.addTax, taxRate: m.addTax ? taxRate() : 0, taxCents: m.taxCents, totalCents: total,
+    payments: m.payments.map((p) => ({ amountCents: p.amountCents, paidOn: p.paidOn, method: p.method, deposit: p.deposit })),
+    paidCents: m.paidCents,
+    deposit: { pct, dueCents: !m.payments.length && total > 0 ? Math.round((total * pct) / 100) : 0, dueOn, paidCents: m.depositCents },
+    balanceCents: balance, emailEnabled: emailEnabled() };
 }
 
 /** Lets go of holds still waiting HOLD_RELEASE_DAYS after their event, and tells managers. Returns how many. */
@@ -155,7 +265,7 @@ export function holdReleaseSweep() {
 }
 
 export function registerCaterHold({ staff, h }) {
-  const { parse, idParam, clientIp, requireAuth, notifyStaff } = h;
+  const { parse, idParam, clientIp, requireAuth, notifyStaff, wrap } = h;
   const mgr = requireAuth('manager');
   const lowCheck = (ids) => { for (const id of ids) h.lowCheck?.(id); };
   h.cateringOwed = cateringOwed;
@@ -168,14 +278,15 @@ export function registerCaterHold({ staff, h }) {
     const view = (x) => ({ ...holdView(x, today), timesBooked: times.get(baseName(x.name)) || 1 });
     const open = db.prepare("SELECT * FROM catering_holds WHERE status = 'held' ORDER BY event_date, id").all().map(view);
     const done = db.prepare("SELECT * FROM catering_holds WHERE status <> 'held' ORDER BY id DESC LIMIT 20").all().map(view);
-    return { today, releaseDays: HOLD_RELEASE_DAYS, depositDays: depositDays(), holds: open, done };
+    return { today, releaseDays: HOLD_RELEASE_DAYS, depositDays: depositDays(), repeatDays: repeatDays(), repeats: cateringRepeats(today), emailEnabled: emailEnabled(), holds: open, done };
   };
   const hold = (req) => { const x = db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(idParam(req)); if (!x) throw err('Not found', 404); return x; };
 
   staff.get('/catering-holds', mgr, (req, res) => res.json(list()));
   staff.post('/catering-holds', mgr, (req, res) => {
     const b = parse(z.object({ name: z.string().max(200).default(''), eventDate: z.string().max(20).default(''),
-      lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().min(0).max(1e6) })).max(100).default([]), prepDayBefore: z.boolean().default(false) }), req.body);
+      lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().min(0).max(1e6) })).max(100).default([]), prepDayBefore: z.boolean().default(false),
+      ...clientShape, addTax: z.boolean().default(false) }), req.body);
     const name = b.name.trim();
     if (!name) throw err('Give the event a name');
     if (name.length > 80) throw err('Keep the event name under 80 characters');
@@ -186,13 +297,15 @@ export function registerCaterHold({ staff, h }) {
     const lines = b.lines.filter((l) => l.qty > 0);
     if (!lines.length) throw err('Set aside at least one ingredient');
     if (new Set(lines.map((l) => l.ingredientId)).size !== lines.length) throw err('Each ingredient once');
+    const cf = clientFields(b);
     const ings = lines.map((l) => {
       const g = db.prepare('SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1').get(l.ingredientId);
       if (!g) throw err('That ingredient is not on the list', 404);
       return { g, qty: l.qty };
     });
     const id = db.transaction(() => {
-      const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before) VALUES (?,?,?,?)').run(name, b.eventDate, req.user.id, b.prepDayBefore ? 1 : 0).lastInsertRowid);
+      const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(name, b.eventDate, req.user.id, b.prepDayBefore ? 1 : 0, cf.client_name || '', cf.client_email || '', cf.client_phone || '', cf.client_note || '', b.addTax ? 1 : 0).lastInsertRowid);
       for (const x of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, x.g.id, x.g.name, x.g.unit, x.qty);
       return hid;
     })();
@@ -217,8 +330,9 @@ export function registerCaterHold({ staff, h }) {
     }
     if (!ings.length) throw err('None of the ingredients for this event are on the list any more, so there is nothing to set aside');
     const id = db.transaction(() => {
-      const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents) VALUES (?,?,?,?,?)')
-        .run(name, b.eventDate, req.user.id, x.prep_day_before === 1 ? 1 : 0, x.price_cents ?? null).lastInsertRowid);
+      const hid = Number(db.prepare(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(name, b.eventDate, req.user.id, x.prep_day_before === 1 ? 1 : 0, x.price_cents ?? null,
+        x.client_name || '', x.client_email || '', x.client_phone || '', x.client_note || '', x.add_tax === 1 ? 1 : 0).lastInsertRowid);
       for (const y of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, y.g.id, y.g.name, y.g.unit, y.qty);
       return hid;
     })();
@@ -231,6 +345,52 @@ export function registerCaterHold({ staff, h }) {
     if (released) notifyStaff('menu');
     res.json({ released, ...list() });
   });
+  staff.post('/catering-holds/repeat-check', mgr, (req, res) => {
+    const reminded = repeatSweep();
+    if (reminded) notifyStaff('menu');
+    res.json({ reminded, ...list() });
+  });
+  // The client for the event and whether sales tax goes on top of the price. Only the fields sent change.
+  staff.put('/catering-holds/:id/client', mgr, (req, res) => {
+    const b = parse(z.object({ ...clientShape, addTax: z.boolean().optional() }), req.body);
+    const x = hold(req);
+    const cf = clientFields(b);
+    if (b.addTax !== undefined) {
+      cf.add_tax = b.addTax ? 1 : 0;
+      const paid = holdMoney(x).paidCents;
+      if (!b.addTax && x.price_cents !== null && x.price_cents < paid) throw err(`${usd(paid)} is already paid for this event, which is more than the price without tax.`, 409);
+    }
+    const keys = Object.keys(cf);
+    if (!keys.length) throw err('Nothing to change');
+    db.prepare(`UPDATE catering_holds SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => cf[k]), x.id);
+    const what = [];
+    if (keys.some((k) => k.startsWith('client_'))) what.push('client details');
+    if (cf.add_tax !== undefined) what.push(cf.add_tax ? 'sales tax added' : 'no sales tax');
+    audit(req.user, 'catering.client', `${x.name} (${x.event_date}): ${what.join(', ')}`, clientIp(req)); notifyStaff('menu');
+    res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
+  });
+  staff.get('/catering-holds/:id/invoice', mgr, (req, res) => res.json(invoiceView(hold(req))));
+  staff.post('/catering-holds/:id/invoice/email', mgr, wrap(async (req, res) => {
+    const x = hold(req);
+    const v = invoiceView(x);
+    if (!v.hasPrice) throw err('Set the price for this event first');
+    if (!v.client.email) throw err("Add the client's email address first");
+    if (!emailEnabled()) throw err("Email isn't set up, so this can't be sent. Print it or save it as a PDF and send it yourself.");
+    const s = getSettings();
+    const word = v.kind === 'quote' ? 'quote' : v.kind === 'paid' ? 'paid invoice' : 'invoice';
+    const lines = [`Price: ${usd(v.subtotalCents)}`];
+    if (v.taxCents) lines.push(`Sales tax (${v.taxRate}%): ${usd(v.taxCents)}`, `Total: ${usd(v.totalCents)}`);
+    if (v.paidCents) lines.push(`Paid so far: ${usd(v.paidCents)}`);
+    if (v.deposit.dueCents) lines.push(`Deposit to confirm, by ${dayLabel(v.deposit.dueOn)}: ${usd(v.deposit.dueCents)}`);
+    lines.push(v.balanceCents > 0 ? `Balance due: ${usd(v.balanceCents)}` : 'Paid in full. Thank you!');
+    const message = `Hi ${v.client.name || 'there'},\n\nHere is your ${word} ${v.number} for ${x.name} on ${dayLabel(x.event_date)}.\n\n${lines.join('\n')}\n\n`
+      + `Questions? Just reply${v.business.phone ? ` or call us at ${v.business.phone}` : ''}.`;
+    const r = await emailGuest(v.client.email, { businessName: s.business_name, subject: `${word[0].toUpperCase()}${word.slice(1)} ${v.number}: ${x.name}`, message,
+      link: h.publicBase(req), accent: s.accent, button: 'Visit us' }).catch(() => ({ ok: false }));
+    if (!r?.ok) throw err("The email couldn't be sent. Try again in a minute.", 502);
+    audit(req.user, 'catering.invoice_email', `${x.name} (${x.event_date}): ${word} ${v.number} emailed to the client`, clientIp(req));
+    res.json({ ok: true, emailed: true, kind: v.kind, number: v.number });
+  }));
   staff.post('/catering-holds/deposit-check', mgr, (req, res) => {
     const warned = depositSweep();
     if (warned) notifyStaff('menu');
@@ -276,7 +436,7 @@ export function registerCaterHold({ staff, h }) {
     const price = priceCents || null;
     const paid = holdMoney(x).paidCents;
     if (price === null && paid > 0) throw err('Payments are recorded for this event. Remove them before clearing the price.', 409);
-    if (price !== null && price < paid) throw err(`${usd(paid)} is already paid for this event, so the price can't be less than that.`, 409);
+    if (price !== null && price + taxOn(x, price) < paid) throw err(`${usd(paid)} is already paid for this event, so the price can't be less than that.`, 409);
     db.prepare('UPDATE catering_holds SET price_cents = ? WHERE id = ?').run(price, x.id);
     audit(req.user, 'catering.price', `${x.name} (${x.event_date}): ${price === null ? 'price cleared' : `price ${usd(price)}`}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
@@ -307,5 +467,6 @@ export function registerCaterHold({ staff, h }) {
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
   every('catering deposits', 60 * 60_000, () => forEachLocation(() => { if (depositSweep()) notifyStaff('menu'); }).catch(() => {}));
+  every('catering repeats', 60 * 60_000, () => forEachLocation(() => { if (repeatSweep()) notifyStaff('menu'); }).catch(() => {}));
   every('catering holds', 60 * 60_000, () => forEachLocation(() => { if (holdReleaseSweep()) notifyStaff('menu'); }).catch(() => {}));
 }

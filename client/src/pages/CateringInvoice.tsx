@@ -1,0 +1,104 @@
+// Quote or invoice for one catering event (Scale for catering page): a clean page the owner prints or saves as a PDF
+// from the browser, or emails to the client. Also the small "Client" form (name, email, phone, note, sales tax).
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { api, money } from '../lib';
+import { Modal, useToast } from '../ui';
+
+const longDay = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }) : '');
+const TITLE: Record<string, string> = { quote: 'Quote', invoice: 'Invoice', paid: 'Invoice: paid' };
+
+/** The client for an event and whether sales tax goes on top of the price. */
+export function ClientForm({ h, taxRate, onClose, onSaved }: { h: any; taxRate: number; onClose: () => void; onSaved: (v: any) => void }) {
+  const toast = useToast();
+  const [f, setF] = useState({ clientName: h.clientName || '', clientEmail: h.clientEmail || '', clientPhone: h.clientPhone || '', clientNote: h.clientNote || '', addTax: !!h.addTax });
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { const v = await api(`/staff/catering-holds/${h.id}/client`, { method: 'PUT', body: f }); toast('Client details saved', 'ok'); onSaved(v); onClose(); } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  return (
+    <Modal title={`Client for ${h.name}`} onClose={onClose} width={460}>
+      <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>All of these are optional. They go on the quote and invoice, and on the reminder to ask about booking again next year.</p>
+      <div style={{ display: 'grid', gap: 10 }}>
+        <label className="field"><span>Client name</span><input className="input" maxLength={80} value={f.clientName} onChange={(e) => setF({ ...f, clientName: e.target.value })} placeholder="Ann Sample" /></label>
+        <div className="row" style={{ gap: 8 }}>
+          <label className="field grow"><span>Email</span><input className="input" type="email" maxLength={120} value={f.clientEmail} onChange={(e) => setF({ ...f, clientEmail: e.target.value })} /></label>
+          <label className="field" style={{ width: 160 }}><span>Phone</span><input className="input" type="tel" maxLength={30} value={f.clientPhone} onChange={(e) => setF({ ...f, clientPhone: e.target.value })} /></label>
+        </div>
+        <label className="field"><span>Note on the quote (optional)</span><textarea className="input" rows={3} maxLength={500} value={f.clientNote} onChange={(e) => setF({ ...f, clientNote: e.target.value })} placeholder="Buffet for 60, set up by 11:30" /></label>
+        {taxRate > 0 && <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={f.addTax} onChange={(e) => setF({ ...f, addTax: e.target.checked })} />Add sales tax ({taxRate}%) on top of the price</label>}
+        <button className="btn primary lg block" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** The printable quote or invoice, shown over the page. */
+export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number; cur: string; onClose: () => void; onEditClient: () => void }) {
+  const toast = useToast();
+  const [v, setV] = useState<any>(null);
+  const [sending, setSending] = useState(false);
+  useEffect(() => { api(`/staff/catering-holds/${id}/invoice`).then(setV).catch((e: any) => { toast(e.message, 'err'); onClose(); }); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { document.body.classList.add('invoice-open'); return () => document.body.classList.remove('invoice-open'); }, []);
+  if (!v) return null;
+  const m = (c: number) => money(c, cur);
+  const email = async () => {
+    if (!window.confirm(`Email this ${v.kind === 'quote' ? 'quote' : 'invoice'} to ${v.client.email}?`)) return;
+    setSending(true);
+    try { await api(`/staff/catering-holds/${id}/invoice/email`, { method: 'POST', body: {} }); toast(`Sent to ${v.client.email}.`, 'ok'); } catch (e: any) { toast(e.message, 'err'); }
+    setSending(false);
+  };
+  const c = v.client;
+  return createPortal(
+    <div className="invoice-page">
+      <div className="invoice-bar no-print">
+        <button className="btn primary" onClick={() => window.print()}>Print or save as PDF</button>
+        {v.emailEnabled && <button className="btn" disabled={sending || !c.email || !v.hasPrice} title={!c.email ? "Add the client's email first" : undefined} onClick={email}>{sending ? 'Sending…' : 'Email to client'}</button>}
+        <button className="btn ghost" onClick={onEditClient}>Client details</button>
+        <span className="grow" />
+        <button className="btn ghost" onClick={onClose}>Close</button>
+      </div>
+      {!v.hasPrice && <div className="claim no-print" style={{ marginBottom: 12 }}>No price is set for this event yet. Set it with the money line on the Scale for catering page.</div>}
+      {!c.name && !c.email && <div className="claim no-print" style={{ marginBottom: 12 }}>No client details yet. Press "Client details" to add who it's for.</div>}
+      <div className="invoice-doc">
+        <div className="invoice-head">
+          <div>
+            <h2 style={{ margin: 0 }}>{v.business.name}</h2>
+            {v.business.address && <div style={{ whiteSpace: 'pre-line' }}>{v.business.address}</div>}
+            {v.business.phone && <div>{v.business.phone}</div>}
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <h1 style={{ margin: 0 }}>{TITLE[v.kind]}</h1>
+            <div>No. {v.number}</div>
+            <div>Date: {longDay(v.issuedOn)}</div>
+          </div>
+        </div>
+        <div className="invoice-two">
+          <div><div className="invoice-label">For</div>
+            {c.name ? <b>{c.name}</b> : <span className="dim">Client</span>}
+            {c.email && <div>{c.email}</div>}{c.phone && <div>{c.phone}</div>}</div>
+          <div><div className="invoice-label">Event</div><b>{v.event.name}</b><div>{longDay(v.event.eventDate)}</div></div>
+        </div>
+        {c.note && <p style={{ whiteSpace: 'pre-wrap' }}>{c.note}</p>}
+        <table className="invoice-table">
+          <thead><tr><th>Description</th><th className="num">Amount</th></tr></thead>
+          <tbody>
+            {v.lines.map((l: any, i: number) => <tr key={i}><td>{l.label}</td><td className="num">{m(l.amountCents)}</td></tr>)}
+            {v.taxCents > 0 && <><tr><td className="num">Subtotal</td><td className="num">{m(v.subtotalCents)}</td></tr>
+              <tr><td className="num">Sales tax ({v.taxRate}%)</td><td className="num">{m(v.taxCents)}</td></tr></>}
+            <tr className="invoice-total"><td className="num">Total</td><td className="num">{m(v.totalCents)}</td></tr>
+            {v.payments.map((p: any, i: number) => <tr key={`p${i}`}><td className="num">{p.deposit ? 'Deposit' : 'Payment'} received {longDay(p.paidOn)}{p.method ? ` (${p.method})` : ''}</td><td className="num">-{m(p.amountCents)}</td></tr>)}
+            <tr className="invoice-total"><td className="num">{v.balanceCents > 0 ? 'Balance due' : 'Balance'}</td><td className="num">{m(Math.max(0, v.balanceCents))}</td></tr>
+          </tbody>
+        </table>
+        {v.deposit.dueCents > 0 && <p><b>Deposit to confirm the booking: {m(v.deposit.dueCents)}</b> ({v.deposit.pct}%), due by {longDay(v.deposit.dueOn)}.</p>}
+        {v.kind === 'paid' && <p><b>Paid in full. Thank you!</b></p>}
+        {v.kind === 'quote' && <p className="dim">This quote is for the event above. Pay the deposit to confirm the date.</p>}
+        <p className="dim" style={{ marginTop: 24 }}>Thank you for choosing {v.business.name}.{v.business.phone ? ` Questions? Call us at ${v.business.phone}.` : ''}</p>
+      </div>
+    </div>,
+    document.body,
+  );
+}
