@@ -282,24 +282,31 @@ export function OilPanel({ f, setF }: { f?: any; setF?: any }) {
 }
 
 /* ================= Meal-break compliance ================= */
+const hm12 = (t: string) => { const [h, m] = t.split(':').map(Number); return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
 export function BreakCompliance() {
-  const [days, setDays] = useState(14);
-  const [d] = useLive(['shifts'], () => api(`/staff/breaks/compliance?days=${days}`), [days]);
+  const [weeks, setWeeks] = useState(2);
+  const [d] = useLive(['shifts'], () => api(`/staff/breaks/compliance?weeks=${weeks}`), [weeks]);
   if (!d) return null;
   return (
     <>
-      <PageHead title="Break compliance" sub={`Shifts over ${d.afterHours} hours without a break of at least ${d.minMinutes} minutes. Change both in Settings, Team.`}>
-        <div className="seg">{[7, 14, 31, 62].map((n) => <button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>)}</div>
+      <PageHead title="Missed meal breaks" sub={`Finished shifts over ${d.afterHours} hours with no break or a break under ${d.minMinutes} minutes, ${nice(d.from)} to today. Change both in Settings, Team.`}>
+        <div className="seg">{[1, 2, 4, 8].map((n) => <button key={n} type="button" aria-pressed={weeks === n} onClick={() => setWeeks(n)}>{n} week{n === 1 ? '' : 's'}</button>)}</div>
       </PageHead>
-      <Stats items={[[d.longShifts, `shifts over ${d.afterHours} h`], [d.missed.length, 'missed or short breaks'], [d.longShifts ? `${Math.round(((d.longShifts - d.missed.length) * 100) / d.longShifts)}%` : '–', 'compliant']]} />
+      <Stats items={[[d.longShifts, `shifts over ${d.afterHours} h`], [d.missed.length, 'missed or short breaks'], [d.longShifts ? `${Math.round(((d.longShifts - d.missed.length) * 100) / d.longShifts)}%` : '–', 'got their break']]} />
       {d.missed.length === 0 ? <Empty title="No missed breaks">Everyone who worked a long shift got their break.</Empty> : (
-        <div className="grid-2">
-          <section className="panel"><div className="panel-h"><h3>Shifts</h3></div><table className="list"><thead><tr><th>Day</th><th>Who</th><th>Hours</th><th>Break</th></tr></thead><tbody>{d.missed.map((x: any) => (
-            <tr key={x.shiftId}><td>{nice(x.date)}</td><td>{x.name}</td><td className="num">{x.hours}</td><td>{x.problem === 'none' ? <span className="chip rose">No break</span> : <span className="chip amber">{x.breakMinutes} min</span>}</td></tr>
+        <>
+          <div className="grid-2">
+            <section className="panel"><div className="panel-h"><h3>By person</h3></div><table className="list"><tbody>{d.byPerson.map((x: any) => <tr key={x.userId}><td>{x.name}</td><td className="num">{x.missed} of {x.shifts} long shifts</td></tr>)}</tbody></table>
+              <div className="panel-b dim" style={{ fontSize: 12.5 }}>Rules differ by state. Some states owe a penalty hour of pay for each missed meal break, so check yours.</div></section>
+            <section className="panel"><div className="panel-h"><h3>By week</h3></div><table className="list"><tbody>{d.byWeek.map((w: any) => (
+              <tr key={w.weekStart}><td>Week of {nice(w.weekStart)}<div className="dim" style={{ fontSize: 12.5 }}>{w.people.length ? w.people.map((p: any) => `${p.name} (${p.missed})`).join(', ') : 'No missed breaks'}</div></td>
+                <td className="num">{w.missed} of {w.longShifts} long shifts</td></tr>
+            ))}</tbody></table></section>
+          </div>
+          <section className="panel"><div className="panel-h"><h3>Shifts</h3></div><table className="list"><thead><tr><th>Day</th><th>Who</th><th>Clocked</th><th className="num">Hours</th><th>Break</th></tr></thead><tbody>{d.missed.map((x: any) => (
+            <tr key={x.shiftId}><td>{nice(x.date)}</td><td>{x.name}</td><td>{hm12(x.start)}–{hm12(x.end)}</td><td className="num">{x.hours}</td><td>{x.problem === 'none' ? <span className="chip rose">No break</span> : <span className="chip amber">{x.breakMinutes} min</span>}</td></tr>
           ))}</tbody></table></section>
-          <section className="panel"><div className="panel-h"><h3>By person</h3></div><table className="list"><tbody>{d.byPerson.map((x: any) => <tr key={x.userId}><td>{x.name}</td><td className="num">{x.missed} of {x.shifts} long shifts</td></tr>)}</tbody></table>
-            <div className="panel-b dim" style={{ fontSize: 12.5 }}>Rules differ by state. Some states owe a penalty hour of pay for each missed meal break, so check yours.</div></section>
-        </div>
+        </>
       )}
     </>
   );

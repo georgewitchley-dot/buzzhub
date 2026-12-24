@@ -128,6 +128,39 @@ function LaborForecast({ l, cur }: { l: any; cur: string }) {
           </tbody>
         </table>
       </div>
+      <LaborCuts l={l} cur={cur} />
+    </div>
+  );
+}
+
+// Round 48: "Cut here" suggestions for the days over the labor target: which shifts to shorten (end earlier or start
+// later, 30 minutes at a time) without leaving an hour short-handed.
+const t12 = (stamp: string) => { const [h, m] = stamp.slice(11, 16).split(':').map(Number); return `${h % 12 === 0 ? 12 : h % 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'am' : 'pm'}`; };
+function cutText(c: any, day: string, cur: string) {
+  const first = String(c.name || '').split(' ')[0];
+  const what = c.newStart === c.start ? `Cut ${first}'s ${day} shift to end at ${t12(c.newEnd)} instead of ${t12(c.end)}`
+    : c.newEnd === c.end ? `Start ${first}'s ${day} shift at ${t12(c.newStart)} instead of ${t12(c.start)}`
+      : `Cut ${first}'s ${day} shift to ${t12(c.newStart)}–${t12(c.newEnd)} instead of ${t12(c.start)}–${t12(c.end)}`;
+  return `${what}: saves ${money(c.savesCents, cur)}, labor ${pctText(c.pct)}`;
+}
+function LaborCuts({ l, cur }: { l: any; cur: string }) {
+  const over = l.days.filter((x: any) => x.over);
+  if (!over.length) return null;
+  return (
+    <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+      <b>Where to cut</b>
+      <span className="muted" style={{ fontSize: 13 }}>
+        For each day over your {l.targetPct}% target: shifts to shorten in half-hour steps, starting with the hours that have more people than sales.
+        None of these leaves an hour with too few people, and no shift goes under 3 hours. Change the shifts in the schedule above.
+      </span>
+      {over.map((x: any) => (
+        <div key={x.date} className="stack" style={{ gap: 3 }}>
+          <span style={{ fontSize: 14 }}><b>{nice(x.date)}</b> <span className="chip rose">{pctText(x.pct)}</span>{x.cuts.length > 0 && <> → {x.afterPct !== null && x.afterPct <= l.targetPct ? <span className="chip teal">{pctText(x.afterPct)}</span> : <span className="chip amber">{pctText(x.afterPct)}</span>}</>}</span>
+          {x.cuts.map((c: any) => <div key={c.scheduleId} style={{ fontSize: 14 }}>• {cutText(c, x.name, cur)}</div>)}
+          {x.cuts.length === 0 && <div className="muted" style={{ fontSize: 13.5 }}>No shift can be cut without leaving an hour short-handed.</div>}
+          {x.stillOverCents > 0 && <div className="muted" style={{ fontSize: 13.5 }}>{x.cuts.length ? 'Even after these cuts, the' : 'The'} day is still over the target by {money(x.stillOverCents, cur)}.</div>}
+        </div>
+      ))}
     </div>
   );
 }

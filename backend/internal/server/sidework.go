@@ -981,13 +981,33 @@ func (a *App) registerSidework(rt *router) {
 	})
 
 	/* ================= meal-break compliance ================= */
+	// Closed shifts longer than the break line with no break or a short one: per shift (with clock-in and clock-out
+	// times), per person and per payroll week. ?weeks=1..8 (default 2); the older ?days=1..62 still works.
 	rt.staff("GET /breaks/compliance", "manager", func(c *C) error {
 		s := c.S()
 		after := sideworkNumOr(s["break_after_hours"], 6)
 		minM := sideworkNumOr(s["break_minutes_planned"], 30)
 		days := sideworkDaysQ(c.Q("days"), 14, 62)
+		if wq, ok := huddleJSNumber(c.Q("weeks")); ok && wq == math.Trunc(wq) && wq >= 1 && wq <= 8 {
+			days = int(wq) * 7
+		}
 		tz := opsTZ(c)
-		since, _ := opsDayBounds(addDays(officeToday(c), -(days-1)), tz)
+		loc := loadTZ(tz)
+		today := officeToday(c)
+		from := addDays(today, -(days - 1))
+		since, _ := opsDayBounds(from, tz)
+		wsDow := 1
+		if f, ok := huddleJSNumber(s["payroll_week_start"]); ok && f == math.Trunc(f) && f >= 0 && f <= 6 {
+			wsDow = int(f)
+		}
+		weekOf := func(d string) string { return addDays(d, -((dow(d) - wsDow + 7) % 7)) }
+		clockOf := func(ts any) string {
+			t, ok := upkeepParseTS(str(ts))
+			if !ok {
+				return ""
+			}
+			return t.In(loc).Format("15:04")
+		}
 		rows, err := c.All(`SELECT s.id, s.user_id, s.clock_in, s.clock_out, s.break_minutes, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NOT NULL AND s.clock_in >= ? ORDER BY s.clock_in DESC, s.id DESC`, since)
 		if err != nil {
 			return err
@@ -997,8 +1017,39 @@ func (a *App) registerSidework(rt *router) {
 			name         string
 			shifts, miss int
 		}
+		type week struct {
+			start      string
+			long, miss int
+			people     map[int64]*agg
+			order      []*agg
+		}
+		sortAgg := func(xs []*agg) []M {
+			people := []*agg{}
+			for _, x := range xs {
+				if x.miss > 0 {
+					people = append(people, x)
+				}
+			}
+			sort.SliceStable(people, func(i, j int) bool {
+				a, b := people[i], people[j]
+				if a.miss != b.miss {
+					return a.miss > b.miss
+				}
+				if x := upkeepCmp(a.name, b.name); x != 0 {
+					return x < 0
+				}
+				return a.id < b.id
+			})
+			out := []M{}
+			for _, x := range people {
+				out = append(out, M{"userId": x.id, "name": x.name, "shifts": x.shifts, "missed": x.miss})
+			}
+			return out
+		}
 		by := map[int64]*agg{}
 		order := []*agg{}
+		weeks := map[string]*week{}
+		weekKeys := []string{}
 		missed := []M{}
 		long := 0
 		for _, r := range rows {
@@ -1015,39 +1066,49 @@ func (a *App) registerSidework(rt *router) {
 				by[uid] = x
 				order = append(order, x)
 			}
+			date := str(sideworkLocalDateOf(r["clock_in"], tz))
+			wk := weekOf(date)
+			w := weeks[wk]
+			if w == nil {
+				w = &week{start: wk, people: map[int64]*agg{}}
+				weeks[wk] = w
+				weekKeys = append(weekKeys, wk)
+			}
+			p := w.people[uid]
+			if p == nil {
+				p = &agg{id: uid, name: str(r["name"])}
+				w.people[uid] = p
+				w.order = append(w.order, p)
+			}
 			x.shifts++
+			w.long++
+			p.shifts++
 			if float64(brk) < minM {
 				x.miss++
+				w.miss++
+				p.miss++
 				problem := "short"
 				if brk == 0 {
 					problem = "none"
 				}
 				if len(missed) < 200 {
-					missed = append(missed, M{"shiftId": r["id"], "userId": r["user_id"], "name": r["name"], "date": sideworkLocalDateOf(r["clock_in"], tz), "hours": sideworkR1(hours), "breakMinutes": brk, "problem": problem})
+					missed = append(missed, M{"shiftId": r["id"], "userId": r["user_id"], "name": r["name"], "date": date, "start": clockOf(r["clock_in"]), "end": clockOf(r["clock_out"]),
+						"endDate": sideworkLocalDateOf(r["clock_out"], tz), "weekStart": wk, "hours": sideworkR1(hours), "breakMinutes": brk, "problem": problem})
 				}
 			}
 		}
-		people := []*agg{}
-		for _, x := range order {
-			if x.miss > 0 {
-				people = append(people, x)
-			}
+		sort.Strings(weekKeys)
+		byWeek := []M{}
+		for i := len(weekKeys) - 1; i >= 0; i-- {
+			w := weeks[weekKeys[i]]
+			byWeek = append(byWeek, M{"weekStart": w.start, "weekEnd": addDays(w.start, 6), "longShifts": w.long, "missed": w.miss, "people": sortAgg(w.order)})
 		}
-		sort.SliceStable(people, func(i, j int) bool {
-			a, b := people[i], people[j]
-			if a.miss != b.miss {
-				return a.miss > b.miss
-			}
-			if x := upkeepCmp(a.name, b.name); x != 0 {
-				return x < 0
-			}
-			return a.id < b.id
-		})
-		byPerson := []M{}
-		for _, x := range people {
-			byPerson = append(byPerson, M{"userId": x.id, "name": x.name, "shifts": x.shifts, "missed": x.miss})
+		var weeksOut any
+		if days%7 == 0 {
+			weeksOut = days / 7
 		}
-		return c.JSON(M{"days": days, "afterHours": after, "minMinutes": minM, "longShifts": long, "missed": missed, "byPerson": byPerson})
+		return c.JSON(M{"days": days, "weeks": weeksOut, "from": from, "to": today, "afterHours": after, "minMinutes": minM, "longShifts": long, "missed": missed,
+			"byPerson": sortAgg(order), "byWeek": byWeek})
 	})
 
 	/* ================= staff tastings ================= */
