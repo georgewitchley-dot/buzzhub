@@ -424,6 +424,7 @@ var settingsFields = []field{
 	{"pay_review_months", valid.Coerce().Int().Min(0).Max(36)},
 	{"noshow_flag_count", valid.Coerce().Int().Min(0).Max(10)},
 	{"catering_deposit_days", valid.Coerce().Int().Min(0).Max(30)},
+	{"catering_repeat_days", valid.Coerce().Int().Min(0).Max(90)},
 	{"gear_checkin", valid.Enum("0", "1")},
 	{"google_place_id", valid.String().Trim().Max(300).Refine(func(v string) bool { return settingsPlaceIDRE.MatchString(v) }, "That place ID has unexpected characters")},
 	{"noshow_block", valid.Enum("0", "1")},

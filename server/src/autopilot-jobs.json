@@ -459,6 +459,15 @@
   "scope": "account"
  },
  {
+  "run": "catering repeats",
+  "key": "catering-repeats",
+  "name": "Catering repeat reminders",
+  "desc": "Tells owners and managers once when a past catering event is coming up on a year, so you can ask the client to book again.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "price sweep",
   "key": "price-changes",
   "name": "Price change log",
