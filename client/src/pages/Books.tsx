@@ -1,5 +1,6 @@
 // Round 32: recurring bills, the storage map, local events, and void/comp reasons.
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -239,6 +240,7 @@ export function VoidsComps() {
       </PageHead>
       <Stats items={[[`${d.voids.count} · ${money(d.voids.cents, cur)}`, 'voids'], [`${d.comps.count} · ${money(d.comps.cents, cur)}`, 'comps'], [d.noReason, 'voids with no reason']]} />
       {!d.required && d.noReason > 0 && <div className="dim" style={{ fontSize: 12.5, marginBottom: 12 }}>To make everyone pick a reason, turn on Settings, Payments, Void reasons.</div>}
+      <div className="dim" style={{ fontSize: 12.5, marginBottom: 12 }}>Voids, refunds and comps for each person week by week, with who stands out: <Link to="/watch-reports#weeks">Staff and guest watch</Link>.</div>
       {d.recent.length === 0 ? <Empty title="No voids or comps">Nothing voided or comped in this period.</Empty> : (
         <>
           <div className="grid-2" style={{ marginBottom: 16 }}>

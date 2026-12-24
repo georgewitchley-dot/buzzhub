@@ -252,6 +252,15 @@
   "scope": "account"
  },
  {
+  "run": "overtime heads-up",
+  "key": "overtime-heads-up",
+  "name": "Overtime heads-up",
+  "desc": "Tells managers once a week per person when someone on the clock will go into overtime if they work to the end of their shift, with what it costs.",
+  "every": "15m",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
   "run": "area staffing alerts",
   "key": "area-staffing",
   "name": "Area staffing alerts",

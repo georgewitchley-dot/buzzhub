@@ -11,6 +11,7 @@ import { HandoffNotes, PunchPhotos } from './Crew';
 import { BreakPlanner } from './Pace';
 import { PulsePanel } from './Line';
 import { ScheduleCheck } from './ScheduleCheck';
+import { OvertimeHeadsUp } from './OtHeads';
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const dayName = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -109,6 +110,7 @@ export default function Shifts() {
         </div>
       </PageHead>
       {mgr && <HoursWarnings weekStart={data.from} />}
+      {mgr && <OvertimeHeadsUp />}
       <WhosOn />
       <BreakPlanner />
       <PulsePanel />
