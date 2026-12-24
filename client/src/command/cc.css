@@ -311,3 +311,6 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
 .goal-day.hit { border-color: rgba(63,207,142,.35); }
 .warn-t { color: var(--warn); }
 @media (max-width: 640px) { .goal-days { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* Round 47: suggested goals */
+.suggest-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; }

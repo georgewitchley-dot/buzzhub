@@ -549,6 +549,7 @@ function HourCurve({ hc }: { hc: any }) {
         ))}
       </div>
       {(anyStaff || hc.goalDay > 0) && <p className="row-m hours-key">{hc.goalDay > 0 ? <><i className="key-goal" /> goal{hc.weeks > 0 ? <>, <i className="key-usual" /> normal day</> : ''}. </> : ''}{anyStaff ? 'Bottom row: people on the clock in each hour.' : ''}</p>}
+      {hc.lastYear && <p className="row-m">Same day last year ({new Date(`${hc.lastYear.day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}): {money(hc.lastYear.soFar)} by now and {money(hc.lastYear.cents)} for the day{hc.lastYear.soFar ? ` (this year ${hc.soFar.cents >= hc.lastYear.soFar ? '▲' : '▼'} ${Math.abs(Math.round(((hc.soFar.cents - hc.lastYear.soFar) * 100) / hc.lastYear.soFar))}% so far)` : ''}.</p>}
       {hc.goalDay > 0 && <p className="row-m">Today's goal is {money(hc.goalDay)}. By now the goal is {money(hc.soFar.goal)}: {goalPc === null ? '' : goalPc >= 0 ? `ahead by ${money(hc.soFar.cents - hc.soFar.goal)}` : `behind by ${money(hc.soFar.goal - hc.soFar.cents)} (▼ ${Math.abs(goalPc)}%)`}.</p>}
       <p className="row-m" style={{ marginTop: 10 }}>
         So far {money(hc.soFar.cents)}{hc.weeks > 0 ? `; a normal ${hc.weekday} has ${money(hc.soFar.usual)} by now${pc !== null ? ` (${pc >= 0 ? '▲' : '▼'} ${Math.abs(pc)}%)` : ''} and ${money(hc.usualDay)} for the day` : '. A normal day shows here once there are past weeks to compare'}{hc.peakHour !== null ? `. Busiest around ${hourLong(hc.peakHour)}.` : '.'}
@@ -611,6 +612,7 @@ function WhenYouSell({ isOwner, busy, act }: any) {
     return () => { live = false; };
   }, [weeks]);
   const [gr, setGr] = useState<any>(null);
+  const [sw, setSw] = useState(8); const [sp, setSp] = useState(5); const [sug, setSug] = useState<any>(null);
   useEffect(() => { api('/staff/command/goals/results?days=7').then(setGr).catch(() => setGr(null)); }, [goals]);
   useEffect(() => { api('/staff/command/goals').then((r: any) => { setGoals(r.goals); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); }).catch(() => setGoals([])); }, []);
   const cells = new Map<string, any>((hm?.cells || []).map((c: any) => [`${c.wd}-${c.h}`, c]));
@@ -666,6 +668,7 @@ function WhenYouSell({ isOwner, busy, act }: any) {
                 <span>{x.weekday.slice(0, 3)}{x.today ? ' (today)' : ''}</span>
                 <b>{money(x.salesCents)}</b>
                 <small>{x.goalCents ? `goal ${money(x.goalCents)}` : 'no goal'}</small>
+                {x.lastYearCents > 0 && <small>last year {money(x.lastYearCents)}</small>}
                 {x.goalCents > 0 && <i style={{ ['--w' as any]: `${pc}%` }} aria-label={`${pc}% of the goal`} />}
               </div>
             );
@@ -682,6 +685,19 @@ function WhenYouSell({ isOwner, busy, act }: any) {
                   : <b>{goals[wd]?.cents ? money(goals[wd].cents) : 'None'}</b>}
               </label>
             ))}</div>
+            {isOwner && (
+              <div className="suggest-bar">
+                <span className="row-m">Suggest from the last</span>
+                <select value={sw} onChange={(e) => setSw(Number(e.target.value))} aria-label="Weeks to average">{[4, 8, 13, 26].map((n) => <option key={n} value={n}>{n} weeks</option>)}</select>
+                <span className="row-m">plus</span>
+                <select value={sp} onChange={(e) => setSp(Number(e.target.value))} aria-label="Percent to add">{[0, 3, 5, 10, 15, 20].map((n) => <option key={n} value={n}>{n}%</option>)}</select>
+                <button className="ghost sm" disabled={busy === 'suggest'} onClick={async () => {
+                  try { const r: any = await api(`/staff/command/goals/suggest?weeks=${sw}&pct=${sp}`); setSug(r); setDraft(r.goals.map((g: any) => (g.cents ? String(g.cents / 100) : ''))); } catch (e: any) { setSug({ err: e?.message || 'Could not suggest goals' }); }
+                }}>Suggest</button>
+              </div>
+            )}
+            {sug?.err && <p className="err" role="alert">{sug.err}</p>}
+            {sug && !sug.err && <p className="row-m">Filled in from each day's average over the last {sug.weeks} weeks plus {sug.pct}%, rounded to whole dollars. Check them, then save.</p>}
             {isOwner ? <div className="w-bar" style={{ marginTop: 10 }}><p className="row-m">Leave a day empty for no goal. The goal is spread over the hours the way a normal day sells.</p><button disabled={busy === 'goals'} onClick={save}>Save goals</button></div>
               : <p className="row-m">Only the owner can change the goals.</p>}
           </>

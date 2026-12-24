@@ -566,6 +566,28 @@ func (a *App) registerCommandMore(rt *router) {
 				peak, peakUsual = h, usual
 			}
 		}
+		// The same weekday a year ago (52 weeks back), hour by hour.
+		lyDay := addDays(today, -364)
+		lyRows, err := c.All(`SELECT paid_at, total_cents FROM orders WHERE `+watchPaid+` AND localdate(paid_at) = ?`, lyDay)
+		if err != nil {
+			return err
+		}
+		ly := make([]int64, 24)
+		for _, r := range lyRows {
+			ly[hourOf(r["paid_at"])] += i64(r["total_cents"])
+		}
+		var lyTotal, lySoFar int64
+		for h := 0; h < 24; h++ {
+			hours[h]["lastYear"] = ly[h]
+			lyTotal += ly[h]
+			if h <= hourNow {
+				lySoFar += ly[h]
+			}
+		}
+		var lastYear any
+		if len(lyRows) > 0 {
+			lastYear = M{"day": lyDay, "cents": lyTotal, "soFar": lySoFar, "checks": len(lyRows)}
+		}
 		day, _ := time.Parse("2006-01-02", today)
 		// The owner's sales goal for this weekday, spread over the hours the way a normal day sells.
 		goalDay, err := c.commandGoal(int(day.Weekday()))
@@ -584,7 +606,7 @@ func (a *App) registerCommandMore(rt *router) {
 			}
 		}
 		return c.JSON(M{"today": today, "weekday": day.Weekday().String(), "hourNow": hourNow, "weeks": weeks, "hours": hours,
-			"soFar": M{"cents": soFar, "usual": soFarUsual, "goal": soFarGoal}, "usualDay": usualDay, "peakHour": peak, "goalDay": goalDay})
+			"soFar": M{"cents": soFar, "usual": soFarUsual, "goal": soFarGoal}, "usualDay": usualDay, "peakHour": peak, "goalDay": goalDay, "lastYear": lastYear})
 	})
 
 	// Sales goal per weekday (owner); Sunday is 0.
@@ -662,6 +684,49 @@ func (a *App) registerCommandMore(rt *router) {
 		}
 		return out, nil
 	}
+	// Suggested goals: each weekday's average sales over the last N weeks, plus a percentage, rounded to whole dollars.
+	rt.staff("GET /command/goals/suggest", "manager", func(c *C) error {
+		weeks, pct := 8, 5
+		if raw := c.Q("weeks"); commandHourRE.MatchString(raw) {
+			if v, _ := strconv.Atoi(raw); v >= 1 {
+				weeks = min(26, v)
+			}
+		}
+		if raw := c.Q("pct"); commandPctRE.MatchString(raw) {
+			v, _ := strconv.Atoi(raw)
+			pct = max(-50, min(50, v))
+		}
+		today := c.commandToday()
+		goals := []M{}
+		for wd, name := range commandWeekdays {
+			var sum, n int64
+			for k := 1; k <= weeks*7; k++ {
+				d := addDays(today, -k)
+				if commandWdOf(d) != wd {
+					continue
+				}
+				s, _, err := c.commandSalesOn(d)
+				if err != nil {
+					return err
+				}
+				sum += s
+				n++
+			}
+			var avg, cents int64
+			if n > 0 {
+				avg = int64(math.Floor(float64(sum)/float64(n) + 0.5))
+			}
+			if avg > 0 {
+				cents = int64(math.Floor(float64(avg*int64(100+pct))/10000+0.5)) * 100
+			}
+			now, err := c.commandGoal(wd)
+			if err != nil {
+				return err
+			}
+			goals = append(goals, M{"wd": wd, "name": name, "avgCents": avg, "cents": cents, "nowCents": now})
+		}
+		return c.JSON(M{"weeks": weeks, "pct": pct, "goals": goals})
+	})
 	rt.staff("GET /command/goals/results", "manager", func(c *C) error {
 		v, err := goalView(c)
 		if err != nil {
@@ -1031,6 +1096,8 @@ func (c *C) commandLayout() (M, error) {
 	return M{"sections": out, "custom": r != nil, "teamStandard": t != nil}, nil
 }
 
+var commandPctRE = regexp.MustCompile(`^-?\d{1,2}$`)
+
 var commandWeekdays = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 
 func (c *C) commandGoal(wd int) (int64, error) {
@@ -1144,7 +1211,11 @@ func (c *C) commandGoalResults(n int) (M, error) {
 				}
 			}
 		}
-		days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "goalCents": goal, "salesCents": sales, "checks": checks, "today": day == today, "hit": hit})
+		ly, _, err := c.commandSalesOn(addDays(day, -364))
+		if err != nil {
+			return nil, err
+		}
+		days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "goalCents": goal, "salesCents": sales, "checks": checks, "today": day == today, "hit": hit, "lastYearCents": ly})
 	}
 	streak, err := c.commandGoalStreak(today, kept)
 	if err != nil {
