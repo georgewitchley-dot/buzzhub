@@ -750,3 +750,12 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Labor by location:** `GET /locations/labor` (owner; loclabor.js / loclabor.go): today, this week, last week and the scheduled rest of the week per location against its own target, worst first; panel on All locations.
 - **Command Center (client):** Store → Overtime, Store → Voids and refunds, Menu → Menu mix. `GET /command/goals/suggest?from=lastyear` averages the same weeks a year ago (days with sales only) and adds `from`, `firstDay`, `lastDay`, `goals[].days`.
 - No migrations this round.
+
+### Round 51: shifts past midnight (the rest), scheduled vs worked, catering quote/invoice and book-again reminders, overtime by week, a fuller weekly owner report, three Command Center cards
+- **Shifts past midnight:** an end at or before the start means the next morning in the staffing forecast (team), manager on duty (backbar), auto-schedule hourly counts (smart), overtime heads-up (looks at today's and yesterday's shifts), the open-shift clash check (teamdesk) and the cash-flow labor estimate (desk). Time card shifts carry `nextDay`; `shiftRangeText` / `schedcheckRangeText` say "(next day)". Left: `whosOn().scheduledEnd` reads today's schedule only.
+- **Scheduled vs worked:** `GET /schedule-vs-worked?week=` (schedworked.js / .go), on the Shifts page.
+- **Catering:** migration 0057 adds client name/email/phone/note, `add_tax` (opt-in, uses `tax_rate`) and `repeat_warned_at`. `PUT /catering-holds/:id/client`, `GET /catering-holds/:id/invoice` (quote / invoice / paid), `POST .../invoice/email`. Setting `catering_repeat_days` (default 30) and job "catering repeats" (tag `catering-repeat-<id>`, in the Catering and events alert group); `POST /catering-holds/repeat-check`.
+- **Overtime by week:** `GET /overtime/weeks?weeks=` (otweeks.js / .go) on the Overtime requests page.
+- **Weekly owner report:** adds `overtime`, `watch`, `menuMix` (7 days vs the 7 before) and `locations` (2+ locations), each null when empty, plus up to four lines at the end of the text and email.
+- **Command Center (client):** Sales → Locations adds Labor by location (owners), Menu → Keep the margin (owners schedule the price for 6 am tomorrow), Menu → Waste.
+- **Known, not changed:** payroll reads `payroll_week_start` 0 (Sunday) as Monday while the time clock and overtime heads-up read it as Sunday; fixing it changes payroll figures, so it needs its own change.
