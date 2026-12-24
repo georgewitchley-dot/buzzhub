@@ -21,6 +21,7 @@ import { registerOps } from './ops.js';
 import { registerTeam } from './team.js';
 import { registerPro } from './pro.js';
 import { registerCrm } from './crm.js';
+import { registerCustImport, claimImported, importedNoLogin } from './custimport.js';
 import { registerBack } from './back.js';
 import { registerDelivery } from './delivery.js';
 import { registerPayments } from './payments.js';
@@ -1218,8 +1219,13 @@ app.post('/api/c/register', custLimiter, wrap(async (req, res) => {
     ref: z.string().trim().max(20).optional(),
   }), req.body);
   const problem = passwordProblem(b.password); if (problem) return res.status(400).json({ error: problem });
-  if (db.prepare('SELECT 1 FROM customers WHERE email = ?').get(b.email)) return res.status(409).json({ error: 'That email already has an account. Sign in instead.' });
-  const id = db.prepare('INSERT INTO customers (name, email, phone, pw_hash) VALUES (?, ?, ?, ?)').run(b.name, b.email, b.phone || null, await hashPassword(b.password)).lastInsertRowid;
+  const hash = await hashPassword(b.password);
+  let id = claimImported(b, hash); // on the business's own list already, but never had an account (custimport.js)
+  if (!id) {
+    if (importedNoLogin(b.email)) return res.status(409).json({ error: "That email is already on our customer list. Please ask our team for help signing up." });
+    if (db.prepare('SELECT 1 FROM customers WHERE email = ?').get(b.email)) return res.status(409).json({ error: 'That email already has an account. Sign in instead.' });
+    id = db.prepare('INSERT INTO customers (name, email, phone, pw_hash) VALUES (?, ?, ?, ?)').run(b.name, b.email, b.phone || null, hash).lastInsertRowid;
+  }
   if (b.marketingOptIn) db.prepare('UPDATE customers SET marketing_opt_in = 1 WHERE id = ?').run(id);
   if (b.ref) G.onCustomerJoined?.(id, b.ref);
   const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
@@ -1410,6 +1416,7 @@ registerGuard({ app, staff, io, h: Object.assign(G, { wrap, parse, idParam, now,
 registerGrowth({ app, staff, io, h: Object.assign(G, { parse, idParam, now, clientIp, requireAuth, notifyStaff, requireCustomer, publicLimiter }) });
 registerPro({ app, staff, io, h: Object.assign(G, { wrap, parse, idParam, clientIp, requireAuth, requireCustomer, publicBase, publicLimiter, notifyStaff }) });
 registerCrm({ app, staff, h: G });
+registerCustImport({ staff, h: G });
 registerBack({ app, staff, h: G });
 registerPayments({ app, staff, io, h: G });
 registerClub({ app, staff, h: G });
