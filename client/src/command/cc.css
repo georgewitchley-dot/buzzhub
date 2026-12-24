@@ -328,3 +328,10 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
 .ok-t { color: #1d7a3a; }
 
 .plain-list { list-style: none; margin: 0; padding: 0; }
+
+/* small data tables (labor by location) */
+.tbl-wrap { overflow-x: auto; margin: var(--s2) 0; }
+.tbl { width: 100%; border-collapse: collapse; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.tbl th, .tbl td { padding: var(--s1) var(--s2); text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.tbl th:first-child, .tbl td:first-child { text-align: left; }
+.tbl th { color: var(--slate); font-weight: 500; }

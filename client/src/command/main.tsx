@@ -61,7 +61,7 @@ type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
-  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['mix', 'Menu mix']] },
+  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
   { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['watch', 'Voids and refunds'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
@@ -936,6 +936,84 @@ function VoidsWatch() {
     </section>
   );
 }
+function LocLabor() {
+  const { d, msg } = useLoad('/staff/locations/labor', 'labor by location');
+  const cell = (p: any) => (p.pct === null ? <span className="row-m">–</span> : <b className={p.over ? 'warn-t' : 'ok-t'}>{p.pct}%</b>);
+  return (
+    <section className="card"><h2>Labor by location <small>against each location's own target</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (
+        <>
+          <p className="row-m">{d.summary}</p>
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>Location</th><th>Target</th><th>Today</th><th>This week</th><th>Last week</th><th>Rest of week</th></tr></thead>
+            <tbody>{d.locations.map((l: any) => (
+              <tr key={l.slug}><td>{l.name}</td><td>{l.targetPct}%</td><td>{cell(l.today)}</td><td>{cell(l.week)}</td><td>{cell(l.lastWeek)}</td><td>{l.rest && l.rest.pct !== null ? `${l.rest.pct}%` : '–'}</td></tr>
+            ))}</tbody>
+          </table></div>
+          <ul className="plain-list">{d.locations.map((l: any) => <li key={l.slug} className="row-m">{l.line}{l.forecast ? ` ${l.forecast}` : ''}</li>)}</ul>
+        </>
+      )}
+    </section>
+  );
+}
+function Reprice({ isOwner }: any) {
+  const { d, msg } = useLoad('/staff/price-watch?days=30', 'prices to keep the margin');
+  const [done, setDone] = useState<Record<number, string>>({});
+  const [busyId, setBusyId] = useState(0);
+  const fmt = (c: number) => `$${(c / 100).toFixed(2)}`;
+  const seen = new Set<number>();
+  const dishes: any[] = [];
+  if (d) for (const x of d.changes) if (x.newCents > x.oldCents) for (const m of x.dishes) if (m.suggestCents !== null && !seen.has(m.id)) { seen.add(m.id); dishes.push({ ...m, why: x.name }); }
+  const tomorrow = shiftDay(new Date().toISOString().slice(0, 10), 1);
+  const schedule = async (m: any) => {
+    setBusyId(m.id);
+    try {
+      await api('/staff/price-schedule', { method: 'POST', body: { itemId: m.id, newCents: m.suggestCents, date: tomorrow, time: '06:00' } });
+      setDone((s) => ({ ...s, [m.id]: `Scheduled: ${fmt(m.suggestCents)} from tomorrow 6 am` }));
+    } catch (e: any) { setDone((s) => ({ ...s, [m.id]: e?.message || 'Could not schedule it' })); }
+    setBusyId(0);
+  };
+  return (
+    <section className="card"><h2>Prices to keep your margin <small>dishes whose cost went up in the last 30 days</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!dishes.length ? <p className="empty">No dish needs a new price: no costs went up, or the prices already cover it.</p> : (
+        <ul className="plain-list">{dishes.map((m: any) => (
+          <li key={m.id} className="row"><div><b>{m.name}</b> <span className="row-m">· {m.why} went up · margin {m.marginPctBefore}% → {m.marginPctNow}%</span>
+            <div className="row-m">Now {fmt(m.priceCents)}. To keep a {m.marginPctBefore}% margin: <b>{fmt(m.suggestCents)}</b>, up {fmt(m.suggestUpCents)}.{done[m.id] ? ` ${done[m.id]}.` : ''}</div></div>
+            {isOwner && !done[m.id] && <button className="ghost sm" disabled={busyId === m.id} onClick={() => schedule(m)}>Schedule for tomorrow</button>}
+          </li>
+        ))}</ul>
+      ))}
+      <p className="row-m">{isOwner ? 'Scheduling sets the new price from 6 am tomorrow; you can cancel it under Price changes.' : 'Only the owner can schedule a price change.'} Prices are rounded up to the next 25 cents.</p>
+    </section>
+  );
+}
+function Waste() {
+  const [days, setDays] = useState(7);
+  const { d, msg } = useLoad(`/staff/waste?days=${days}`, 'waste');
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>Waste <small>{d && d.pctOfSales !== null ? `${d.pctOfSales}% of sales` : 'what was thrown away'}</small></h2>
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period">{[7, 30, 90].map((n) => <option key={n} value={n}>Last {n} days</option>)}</select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.totalCents ? <p className="empty">Nothing was logged as waste in this period.</p> : (
+        <>
+          <p className="row-m"><b>{money(d.totalCents)}</b> thrown away{d.pctOfSales !== null ? `, ${d.pctOfSales}% of sales` : ''}.</p>
+          <div className="cols">
+            <div><h3>Why</h3><ul className="plain-list">{d.byReason.map((r: any) => <li key={r.key} className="row"><span>{r.key}</span><span className="row-m">{money(r.cents)} · {r.n} time{r.n === 1 ? '' : 's'}</span></li>)}</ul></div>
+            <div><h3>Most wasted</h3><ul className="plain-list">{d.top.map((r: any) => <li key={r.key} className="row"><span>{r.key}</span><span className="row-m">{money(r.cents)}</span></li>)}</ul></div>
+          </div>
+        </>
+      ))}
+      <p className="row-m">Staff log waste in the staff app (Waste log).</p>
+    </section>
+  );
+}
 function TipsPerHour() {
   const [now, setNow] = useState<any>(null); const [base, setBase] = useState<any>(null); const [msg, setMsg] = useState('');
   useEffect(() => {
@@ -981,7 +1059,7 @@ function Sales({ d, section, busy, act, isOwner }: any) {
   if (section === 'year') return <VsLastYear />;
   if (section === 'promos') return <PromoCodes />;
   if (section === 'locations') {
-    return (
+    return (<>
       <section className="card"><h2>Your locations <small>today</small></h2>
         <div className="rows">{(d.locs?.locations || []).map((l: any) => (
           <div key={l.slug} className="row">
@@ -992,7 +1070,8 @@ function Sales({ d, section, busy, act, isOwner }: any) {
           </div>
         ))}</div>
       </section>
-    );
+      {isOwner && <LocLabor />}
+    </>);
   }
   const chanTotal = ov.channels.reduce((a: number, x: any) => a + x.cents, 0) || 1;
   return (
@@ -1068,9 +1147,11 @@ function PriceChanges() {
     </div>
   );
 }
-function Menu({ d, section, busy, act }: any) {
+function Menu({ d, section, busy, act, isOwner }: any) {
   if (section === 'changes') return <PriceChanges />;
   if (section === 'costs') return <CostChanges />;
+  if (section === 'reprice') return <Reprice isOwner={isOwner} />;
+  if (section === 'waste') return <Waste />;
   if (section === 'mix') return <MenuMix />;
   const ov = d.ov;
   if (!ov) return <p className="empty">The menu isn't available right now.</p>;
