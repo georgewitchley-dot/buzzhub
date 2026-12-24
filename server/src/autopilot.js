@@ -198,6 +198,9 @@ export function registerAutopilot({ app, staff, h }) {
     else if (pest?.nextDue && pest.daysToNext <= 7) {
       add('pest-visit', 'info', pest.daysToNext === 0 ? 'Pest control visit is due today' : `Pest control visit due in ${plural(pest.daysToNext, 'day', 'days')}`, `Due on ${pest.nextDue}. Check it is booked.`, now, 'store');
     }
+    for (const x of h.cateringOwed ? h.cateringOwed() : []) {
+      add(`catering-owed-${x.id}`, 'soon', `Balance owed for ${x.name}`, `${money(x.owedCents)} still to collect. The event was on ${x.eventDate}. Record payments on the Scale for catering page.`, now, 'store');
+    }
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

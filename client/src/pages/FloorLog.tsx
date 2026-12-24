@@ -229,7 +229,10 @@ function SoldOutEarly() {
   const toast = useToast();
   const [d] = useLive(['menu'], () => api('/staff/eighty-six/too-early'), []);
   const [open, setOpen] = useState<number | null>(null);
+  const [raise, setRaise] = useState<any>(null);
   if (!d) return null;
+  const doRaise = () => api(`/staff/eighty-six/too-early/${raise.itemId}/raise-par`, { method: 'POST', body: { par: Number(raise.to) } })
+    .then((r) => { toast(`Par for ${r.name} is now ${r.par}`, 'ok'); setRaise(null); }).catch((e) => toast(e.message, 'err'));
   const send = () => api('/staff/eighty-six/too-early/send', { method: 'POST', body: {} })
     .then((r) => toast(r.sent ? `Sent to managers: ${r.names.join(', ')}` : 'Nothing to send', 'ok')).catch((e) => toast(e.message, 'err'));
   const hrs = (x: number) => `${x} ${x === 1 ? 'hour' : 'hours'}`;
@@ -247,9 +250,15 @@ function SoldOutEarly() {
               <td><b>{x.name}</b></td><td className="num">{x.times}</td>
               <td className="num">{hrs(x.avgHoursBeforeBusy)} before the rush{x.avgHoursBeforeClose !== null && <div className="dim" style={{ fontSize: 12 }}>{hrs(x.avgHoursBeforeClose)} before closing</div>}</td>
               <td className="num">{money(x.lostCents)}</td>
-              <td><b>{x.suggestion}</b>{x.parSuggestion && <div>{x.parSuggestion}</div>}<div className="dim" style={{ fontSize: 12 }}>{x.explain}</div></td></tr>
+              <td><b>{x.suggestion}</b>{x.parSuggestion && <div>{x.parSuggestion}
+                {' '}<button className="btn sm" onClick={(e) => { e.stopPropagation(); setRaise({ itemId: x.itemId, name: x.name, from: x.par, to: String(x.parTo) }); }}>Raise par to {x.parTo}</button></div>}<div className="dim" style={{ fontSize: 12 }}>{x.explain}</div></td></tr>
             {open === x.itemId && <tr><td colSpan={5} className="dim" style={{ fontSize: 13 }}>Ran out: {x.runs.map((r: any) => `${nice(r.day)} ${clock(r.time)} (busiest at ${clock(r.busyHour)})${r.stillOut ? ', still out' : ''}`).join(' · ')}</td></tr>}
           </Fragment>))}</tbody></table>)}
+      {raise && <Modal title={`Raise par for ${raise.name}`} onClose={() => setRaise(null)}>
+        <p className="dim" style={{ marginTop: 0 }}>The par is {raise.from} now. The kitchen will prep to the new number from the next prep list.</p>
+        <F label="New par"><input type="number" min={raise.from + 1} max={999} value={raise.to} onChange={(e) => setRaise({ ...raise, to: e.target.value })} autoFocus /></F>
+        <div className="row" style={{ marginTop: 12, gap: 8 }}><button className="btn primary" disabled={!(Number(raise.to) > raise.from)} onClick={doRaise}>Raise par to {raise.to || '…'}</button><button className="btn" onClick={() => setRaise(null)}>Cancel</button></div>
+      </Modal>}
       {!d.hoursSet && d.items.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5 }}>Set your opening hours in Settings to see how long before closing each dish ran out.</div>}
     </section>
   );

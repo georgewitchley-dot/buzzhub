@@ -74,10 +74,12 @@ export function registerFlow({ app, staff, h }) {
     if (qty === null) db.prepare('DELETE FROM prep_counts WHERE date = ? AND item_id = ?').run(localToday(), itemId);
     else db.prepare('INSERT OR REPLACE INTO prep_counts (date, item_id, qty, by_label) VALUES (?, ?, ?, ?)').run(localToday(), itemId, qty, by || null);
   };
+  /** Sets a dish's prep par (null or 0 clears it). Shared with "Raise par" on Sold out too early (soldearly.js). */
+  h.setPrepPar = (itemId, par) => db.prepare('UPDATE menu_items SET prep_par = ? WHERE id = ?').run(par || null, itemId);
   staff.get('/prep-pars', (req, res) => res.json(db.prepare('SELECT id, name, category, prep_par FROM menu_items WHERE active = 1 ORDER BY category, name').all()));
   staff.put('/menu/:id/prep-par', mgr, (req, res) => {
     const { par } = parse(z.object({ par: z.number().int().min(0).max(999).nullable() }), req.body);
-    db.prepare('UPDATE menu_items SET prep_par = ? WHERE id = ?').run(par || null, Number(req.params.id));
+    h.setPrepPar(Number(req.params.id), par);
     audit(req.user, 'prep.par', `item ${req.params.id}: ${par || 'none'}`, clientIp(req)); res.json({ ok: true });
   });
 

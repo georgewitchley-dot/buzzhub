@@ -193,8 +193,39 @@ export function Tips() {
           </section>
         </div>
       </div>
+      <TipsPerHour cur={cur} />
       {user.role !== 'owner' && <p className="dim" style={{ marginTop: 12, fontSize: 13 }}>Payouts are saved in the audit log with your name.</p>}
     </>
+  );
+}
+
+/** Tips per hour worked, per person and by weekday, over the last 1 to 12 weeks. */
+function TipsPerHour({ cur }) {
+  const [weeks, setWeeks] = useState(4);
+  const [d] = useLive(['shifts', 'orders', 'cash'], () => api(`/staff/tips/per-hour?weeks=${weeks}`), [weeks]);
+  if (!d) return null;
+  const rate = (c) => (c === null ? '–' : `${money(c, cur)} an hour`);
+  const best = d.weekdays.filter((w) => w.perHourCents !== null).sort((a, b) => b.perHourCents - a.perHourCents)[0];
+  return (
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">Tips per hour worked</h3>
+        <select className="input" style={{ width: 150, height: 34 }} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="How many weeks">
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Last {n} week{n === 1 ? '' : 's'}</option>)}
+        </select></div>
+      <div className="panel-b dim" style={{ fontSize: 13 }}>
+        {dayLabel(d.from)} to {dayLabel(d.to)}. {d.pooled
+          ? `Your tip pool is on, so each person's tips are their share of the pool for these days, split by hours worked times their points, the same way a payout would split them.${d.includeManagers ? '' : ' Managers and owners are not in the pool.'}`
+          : 'Your tip pool is off, so each person gets the tips on the orders they took.'} Hours come from clock-ins, minus breaks.
+      </div>
+      {d.people.length === 0 ? <div className="panel-b muted">No hours or tips in these weeks yet.</div> : (
+        <table className="list"><thead><tr><th>Person</th><th className="num">Hours</th><th className="num">Tips</th><th className="num">Per hour</th></tr></thead>
+          <tbody>{d.people.map((p) => <tr key={p.userId}><td>{p.name} <span className="dim" style={{ textTransform: 'capitalize' }}>{p.role}</span></td><td className="num">{p.hours.toFixed(2)}</td><td className="num">{money(p.tipsCents, cur)}</td><td className="num"><b>{rate(p.perHourCents)}</b></td></tr>)}
+            <tr><td><b>Everyone</b></td><td className="num">{d.totals.hours.toFixed(2)}</td><td className="num">{money(d.totals.tipsCents, cur)}</td><td className="num"><b>{rate(d.totals.perHourCents)}</b></td></tr></tbody></table>)}
+      {d.unlinkedCents > 0 && <div className="panel-b dim" style={{ fontSize: 12.5 }}>{money(d.unlinkedCents, cur)} in tips came on orders nobody on the team took (online or self-order), so they are not counted for anyone.</div>}
+      <div className="panel-h"><h3 className="grow">By weekday, whole team</h3>{best && <span className="dim" style={{ fontSize: 12.5 }}>Best: {best.weekday}</span>}</div>
+      <table className="list"><thead><tr><th>Day</th><th className="num">Hours</th><th className="num">Tips</th><th className="num">Per hour</th></tr></thead>
+        <tbody>{d.weekdays.map((w) => <tr key={w.weekday}><td>{w.weekday} <span className="dim">({w.days} day{w.days === 1 ? '' : 's'})</span></td><td className="num">{w.hours.toFixed(2)}</td><td className="num">{money(w.tipsCents, cur)}</td><td className="num"><b>{rate(w.perHourCents)}</b></td></tr>)}</tbody></table>
+    </section>
   );
 }
 

@@ -182,6 +182,7 @@ export function registerTeam({ app, staff, h }) {
     });
     return { from, to, tipsCents: tips.c, tippedOrders: tips.n, people };
   }
+  h.tipPool = tipPool;
   staff.get('/tips', requireAuth('manager'), (req, res) => {
     const last = lastPayout();
     const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : (last ? addDays(last, 1) : addDays(localToday(), -13));

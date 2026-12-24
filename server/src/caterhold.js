@@ -8,6 +8,10 @@
 // On the prep day (the event day, or the day before when "Prep the day before" is ticked) the hold shows on that day's
 // prep list as its own group "For <event>" (cateringPrep below), and the kitchen ticks its lines off like other prep
 // (prep_log kind 'catering'). Released and expired holds drop off the list.
+// Money for the event (record-keeping only, no card is charged): the price quoted (price_cents) and the payments taken
+// (catering_hold_payments: amount, date, how it was paid). The first payment is the deposit. Balance owed = price less
+// all payments. A payment can't go over the balance, and the price can't go under what is already paid. Events whose
+// day has passed with a balance still owed show in Needs you as "Balance owed for <event>" (h.cateringOwed).
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
@@ -22,6 +26,11 @@ registerSchema((d) => {
   CREATE INDEX IF NOT EXISTS idx_catering_hold_lines ON catering_hold_lines (hold_id);`);
   // "Prep the day before": the hold's ingredients show on the prep list the day before the event instead of on the day.
   if (!d.prepare('PRAGMA table_info(catering_holds)').all().some((c) => c.name === 'prep_day_before')) d.exec('ALTER TABLE catering_holds ADD COLUMN prep_day_before INTEGER NOT NULL DEFAULT 0');
+  // The price quoted for the event, and the payments taken against it.
+  if (!d.prepare('PRAGMA table_info(catering_holds)').all().some((c) => c.name === 'price_cents')) d.exec('ALTER TABLE catering_holds ADD COLUMN price_cents INTEGER');
+  d.exec(`CREATE TABLE IF NOT EXISTS catering_hold_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, hold_id INTEGER NOT NULL, amount_cents INTEGER NOT NULL, paid_on TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT '', user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE INDEX IF NOT EXISTS idx_catering_hold_payments ON catering_hold_payments (hold_id);`);
 });
 
 /** Holds still not marked used or released this many days after the event let go on their own. */
@@ -30,6 +39,7 @@ const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const r2 = (x) => Math.round(x * 100) / 100;
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const validDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T12:00:00Z`)) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
+const usd = (c) => `$${(c / 100).toFixed(2)}`;
 const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || null : null);
 
 /** What active holds set aside, per ingredient: Map(ingredientId -> { qty, holds: [{ holdId, name, eventDate, qty }] }).
@@ -60,6 +70,20 @@ export function cateringPrep(date) {
 /** How much of one ingredient active holds set aside. */
 export const heldQty = (ingredientId) => heldMap().get(ingredientId)?.qty || 0;
 
+/** The price, payments (first one is the deposit) and balance owed of one hold. */
+function holdMoney(h) {
+  const pays = db.prepare('SELECT * FROM catering_hold_payments WHERE hold_id = ? ORDER BY paid_on, id').all(h.id);
+  const paid = pays.reduce((a, p) => a + p.amount_cents, 0);
+  const price = h.price_cents === null || h.price_cents === undefined ? null : h.price_cents;
+  return { priceCents: price, depositCents: pays.length ? pays[0].amount_cents : 0, paidCents: paid, owedCents: price === null ? null : price - paid,
+    payments: pays.map((p, i) => ({ id: p.id, amountCents: p.amount_cents, paidOn: p.paid_on, method: p.method, deposit: i === 0, by: nameOf(p.user_id) })) };
+}
+/** Events whose day has passed with a balance still owed, oldest first. */
+export function cateringOwed(today = localToday()) {
+  return db.prepare('SELECT * FROM catering_holds WHERE price_cents IS NOT NULL AND event_date < ? ORDER BY event_date, id').all(today)
+    .map((h) => ({ id: h.id, name: h.name, eventDate: h.event_date, owedCents: holdMoney(h).owedCents })).filter((x) => x.owedCents > 0);
+}
+
 function holdView(h, today = localToday()) {
   const lines = db.prepare('SELECT l.*, g.stock, g.active FROM catering_hold_lines l LEFT JOIN ingredients g ON g.id = l.ingredient_id WHERE l.hold_id = ? ORDER BY l.id').all(h.id);
   const held = h.status === 'held';
@@ -67,7 +91,7 @@ function holdView(h, today = localToday()) {
     releaseOn: addDays(h.event_date, HOLD_RELEASE_DAYS),
     prepDayBefore: h.prep_day_before === 1, prepOn: h.prep_day_before === 1 ? addDays(h.event_date, -1) : h.event_date, by: nameOf(h.user_id), createdAt: h.created_at, doneAt: h.done_at || null, doneBy: nameOf(h.done_by),
     lines: lines.map((l) => ({ ingredientId: l.ingredient_id, name: l.name, unit: l.unit, qty: r2(l.qty), tracked: l.stock !== null && l.stock !== undefined && l.active === 1,
-      stock: l.stock === null || l.stock === undefined ? null : r2(l.stock) })) };
+      stock: l.stock === null || l.stock === undefined ? null : r2(l.stock) })), ...holdMoney(h) };
 }
 
 /** Lets go of holds still waiting HOLD_RELEASE_DAYS after their event, and tells managers. Returns how many. */
@@ -91,6 +115,7 @@ export function registerCaterHold({ staff, h }) {
   const { parse, idParam, clientIp, requireAuth, notifyStaff } = h;
   const mgr = requireAuth('manager');
   const lowCheck = (ids) => { for (const id of ids) h.lowCheck?.(id); };
+  h.cateringOwed = cateringOwed;
 
   const list = () => {
     const today = localToday();
@@ -165,6 +190,43 @@ export function registerCaterHold({ staff, h }) {
     })();
     audit(req.user, 'catering.hold_used', `${x.name} (${x.event_date}): ${taken.length} taken off stock`, clientIp(req)); notifyStaff('menu');
     res.json({ ...holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)), taken, untracked });
+  });
+  // Money: price quoted, payments taken, balance owed. Record-keeping only.
+  staff.put('/catering-holds/:id/price', mgr, (req, res) => {
+    const { priceCents } = parse(z.object({ priceCents: z.number().int().min(0).max(100000000).nullable() }), req.body);
+    const x = hold(req);
+    const price = priceCents || null;
+    const paid = holdMoney(x).paidCents;
+    if (price === null && paid > 0) throw err('Payments are recorded for this event. Remove them before clearing the price.', 409);
+    if (price !== null && price < paid) throw err(`${usd(paid)} is already paid for this event, so the price can't be less than that.`, 409);
+    db.prepare('UPDATE catering_holds SET price_cents = ? WHERE id = ?').run(price, x.id);
+    audit(req.user, 'catering.price', `${x.name} (${x.event_date}): ${price === null ? 'price cleared' : `price ${usd(price)}`}`, clientIp(req)); notifyStaff('menu');
+    res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
+  });
+  staff.post('/catering-holds/:id/payments', mgr, (req, res) => {
+    const b = parse(z.object({ amountCents: z.number().int().min(1).max(100000000), paidOn: z.string().max(20).default(''), method: z.string().max(200).default('') }), req.body);
+    const x = hold(req);
+    const today = localToday();
+    const paidOn = b.paidOn || today;
+    if (!validDay(paidOn)) throw err('Pick the day it was paid');
+    if (paidOn > today) throw err("The payment day can't be in the future");
+    const method = b.method.trim();
+    if (method.length > 40) throw err('Keep how it was paid under 40 characters');
+    const m = holdMoney(x);
+    if (m.priceCents === null) throw err('Set the price for this event first', 409);
+    if (b.amountCents > m.owedCents) throw err(m.owedCents > 0 ? `That is more than the ${usd(m.owedCents)} still owed.` : 'This event is paid in full.', 409);
+    db.prepare('INSERT INTO catering_hold_payments (hold_id, amount_cents, paid_on, method, user_id) VALUES (?,?,?,?,?)').run(x.id, b.amountCents, paidOn, method, req.user.id);
+    audit(req.user, 'catering.payment', `${x.name} (${x.event_date}): ${m.payments.length ? 'payment' : 'deposit'} ${usd(b.amountCents)} on ${paidOn}${method ? ` by ${method}` : ''}`, clientIp(req)); notifyStaff('menu');
+    res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
+  });
+  staff.delete('/catering-holds/:id/payments/:paymentId', mgr, (req, res) => {
+    const x = hold(req);
+    const pid = Number(req.params.paymentId);
+    const p = Number.isInteger(pid) && pid > 0 ? db.prepare('SELECT * FROM catering_hold_payments WHERE id = ? AND hold_id = ?').get(pid, x.id) : null;
+    if (!p) throw err('Not found', 404);
+    db.prepare('DELETE FROM catering_hold_payments WHERE id = ?').run(p.id);
+    audit(req.user, 'catering.payment_delete', `${x.name} (${x.event_date}): ${usd(p.amount_cents)} from ${p.paid_on}`, clientIp(req)); notifyStaff('menu');
+    res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
   every('catering holds', 60 * 60_000, () => forEachLocation(() => { if (holdReleaseSweep()) notifyStaff('menu'); }).catch(() => {}));
 }
