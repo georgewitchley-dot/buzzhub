@@ -793,6 +793,9 @@ function Catering() {
   const soon = d ? d.holds.filter((x: any) => x.eventDate >= d.today && x.eventDate <= shiftDay(d.today, 30)) : [];
   const owed = d ? [...d.holds, ...d.done].filter((x: any) => x.eventDate < d.today && x.owedCents > 0) : [];
   const total = (xs: any[], k: string) => xs.reduce((a, x) => a + (x[k] || 0), 0);
+  const prep = d ? d.holds.filter((x: any) => x.prepOn >= d.today && x.prepOn <= shiftDay(d.today, 3)) : [];
+  // payments with no staff member on them came in through the online pay link
+  const online = d ? [...d.holds, ...d.done].flatMap((x: any) => (x.payments || []).filter((pm: any) => !pm.by && pm.paidOn >= shiftDay(d.today, -30)).map((pm: any) => ({ ...pm, name: x.name, id: x.id }))) : [];
   return (
     <div className="cols">
       <section className="card"><h2>Catering, next 30 days <small>{soon.length ? `${soon.length} event${soon.length === 1 ? '' : 's'}` : ''}</small></h2>
@@ -814,6 +817,14 @@ function Catering() {
           </>
         ))}
       </section>
+      {d && (prep.length > 0 || online.length > 0) && (
+        <section className="card"><h2>Prep and online payments <small>next 3 days · last 30 days</small></h2>
+          {prep.length > 0 && <ul className="plain-list">{prep.map((x: any) => (
+            <li key={x.id} className="row"><div><b>Prep {x.prepOn === d.today ? 'today' : longDay(x.prepOn)}</b> <span className="row-m">· {x.name || 'Catering event'} on {longDay(x.eventDate)} · {x.lines.length} ingredient{x.lines.length === 1 ? '' : 's'}</span></div></li>
+          ))}</ul>}
+          {online.length > 0 && <p className="row-m">Paid online: <b>{money(total(online, 'amountCents'))}</b> from {online.length} payment{online.length === 1 ? '' : 's'} ({online.map((x: any) => `${x.name} ${money(x.amountCents)}`).join(', ')}).</p>}
+        </section>
+      )}
       {owed.length > 0 && (
         <section className="card"><h2>Past events still owing <small>{money(total(owed, 'owedCents'))} to collect</small></h2>
           <ul className="plain-list">{owed.map((x: any) => <li key={x.id} className="row"><div><b>{x.name || 'Catering event'}</b> <span className="row-m">· {longDay(x.eventDate)}</span></div><b className="warn-t">{money(x.owedCents)}</b></li>)}</ul>
@@ -994,6 +1005,7 @@ function Reprice({ isOwner }: any) {
 function Waste() {
   const [days, setDays] = useState(7);
   const { d, msg } = useLoad(`/staff/waste?days=${days}`, 'waste');
+  const { d: w } = useLoad('/staff/waste/watch', 'the waste alert');
   return (
     <section className="card">
       <div className="w-bar"><h2>Waste <small>{d && d.pctOfSales !== null ? `${d.pctOfSales}% of sales` : 'what was thrown away'}</small></h2>
@@ -1010,6 +1022,9 @@ function Waste() {
           </div>
         </>
       ))}
+      {w && (w.on
+        ? <p className="row-m">Alert line: <b>{w.alertPct}% of sales</b>. Last 7 days: {w.pct === null ? 'no sales yet' : <b className={w.over ? 'warn-t' : 'ok-t'}>{w.pct}%</b>}{w.over ? (w.alertedThisWeek ? ' · alert sent this week' : ' · over the line') : ''}.</p>
+        : <p className="row-m">The waste alert is off. The owner can set a line on the Waste log page.</p>)}
       <p className="row-m">Staff log waste in the staff app (Waste log).</p>
     </section>
   );
