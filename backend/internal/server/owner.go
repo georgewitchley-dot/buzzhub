@@ -382,7 +382,16 @@ func (c *C) ownerWeeklyReport(weekStart string) (M, error) {
 	if ps := f64(prev["salesCents"]); ps != 0 {
 		change = float64(roundJS((f64(now["salesCents"])-ps)/ps*1000)) / 10
 	}
-	return M{"business": c.S()["business_name"], "from": weekStart, "to": end, "now": now, "prev": prev, "changePct": change, "billsDue": billsDue}, nil
+	out := M{"business": c.S()["business_name"], "from": weekStart, "to": end, "now": now, "prev": prev, "changePct": change, "billsDue": billsDue}
+	// Round 50: overtime, the void/refund/comp watch, menu mix and labor by location (otweeks.go), each nil when there is nothing to say.
+	extras, err := c.otweeksReportExtras(weekStart, end)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range extras {
+		out[k] = v
+	}
+	return out, nil
 }
 
 func ownerPP(v any) string {
@@ -429,6 +438,9 @@ func ownerReportText(r M) string {
 			t = append(t, fmt.Sprintf("%s %s on %s", str(b["name"]), ownerFmt(b["owed"]), str(b["due_date"])))
 		}
 		parts = append(parts, "\nSupplier bills due in the next two weeks: "+strings.Join(t, "; ")+".")
+	}
+	if extra := otweeksText(r); len(extra) > 0 {
+		parts = append(parts, "\n"+strings.Join(extra, "\n"))
 	}
 	var out []string
 	for _, p := range parts {

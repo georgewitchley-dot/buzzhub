@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, imageToPng, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -344,7 +344,40 @@ export function WeeklyReport() {
           {d.billsDue.length > 0 && <><b style={{ marginTop: 8 }}>Supplier bills due soon</b>{d.billsDue.map((b, i) => <div key={i} className="row"><span className="grow">{b.name}</span><span className="muted">{b.due_date}</span><span className="num" style={{ width: 90, textAlign: 'right' }}>{money(b.owed, cur)}</span></div>)}</>}
         </div></section>
       </div>
+      <ReportExtras d={d} cur={cur} />
     </>
+  );
+}
+
+/* The weekly report's extra sections: each shows only when there is something to say. */
+const COVER_WORDS = { fully: 'approved ahead', partly: 'partly approved ahead', not: 'not approved ahead' };
+const WATCH_WORDS = { void: 'voids', refund: 'refunds', comp: 'comps' };
+const pts = (x) => `${x > 0 ? '+' : ''}${x} ${Math.abs(x) === 1 ? 'point' : 'points'}`;
+function ReportExtras({ d, cur }) {
+  const ot = d.overtime; const watch = d.watch; const mix = d.menuMix; const locs = d.locations;
+  if (!ot && !watch && !mix && !locs) return null;
+  const Mix = ({ title, list }) => (list.length ? <><b style={{ marginTop: 6 }}>{title}</b>{list.map((x) => <div key={x.name} className="row"><span className="grow">{x.name}</span><span className="muted num">{x.prevMoneyShare}% → {x.moneyShare}%</span><span className="num" style={{ width: 90, textAlign: 'right', color: x.moneyPoints > 0 ? 'var(--teal)' : 'var(--dirty)' }}>{pts(x.moneyPoints)}</span></div>)}</> : null);
+  return (
+    <div className="grid-2" style={{ marginTop: 16 }}>
+      {ot && <section className="panel"><div className="panel-h"><h3>Overtime</h3></div><div className="panel-b stack" style={{ gap: 6, fontSize: 14.5 }}>
+        <span><b>{ot.team.overtime} hours</b> for {ot.team.people} {ot.team.people === 1 ? 'person' : 'people'}, <b>{money(ot.team.overtimeCostCents, cur)}</b> at time and a half{ot.team.overtimePct !== null ? ` (${ot.team.overtimePct}% of labor cost)` : ''}.</span>
+        {ot.people.map((p) => <div key={p.userId} className="row"><span className="grow">{p.name}</span><span className="muted num">{p.overtime} h</span><span className={`chip ${p.covered === 'fully' ? 'teal' : p.covered === 'partly' ? 'amber' : 'rose'}`}>{COVER_WORDS[p.covered]}</span></div>)}
+        <Link to="/overtime-requests" className="dim" style={{ fontSize: 13 }}>Overtime week by week</Link>
+      </div></section>}
+      {watch && <section className="panel"><div className="panel-h"><h3>Voids, refunds and comps</h3></div><div className="panel-b stack" style={{ gap: 6, fontSize: 14.5 }}>
+        <span>{watch.people.length} {watch.people.length === 1 ? 'person' : 'people'} stood out this week (at least twice the team's share of their sales, 3 or more times).</span>
+        {watch.people.map((p) => <div key={p.userId} className="row"><span className="grow">{p.name}</span><span className="muted">{p.flagged.map((k) => WATCH_WORDS[k]).join(', ')}</span><span className="num" style={{ width: 90, textAlign: 'right' }}>{money(p.cents, cur)}</span></div>)}
+        <Link to="/watch-reports" className="dim" style={{ fontSize: 13 }}>Open Staff watch</Link>
+      </div></section>}
+      {mix && <section className="panel"><div className="panel-h"><h3>Menu mix vs the week before</h3></div><div className="panel-b stack" style={{ gap: 6, fontSize: 14.5 }}>
+        <span className="dim" style={{ fontSize: 13 }}>Each dish's share of sales this week against the week before.</span>
+        <Mix title="Selling more" list={mix.gainers} />
+        <Mix title="Selling less" list={mix.losers} />
+      </div></section>}
+      {locs && <section className="panel"><div className="panel-h"><h3>Labor by location</h3></div><table className="list"><thead><tr><th>Location</th><th className="num">Sales</th><th className="num">Labor</th><th className="num">Labor %</th><th className="num">Target</th></tr></thead>
+        <tbody>{locs.map((l) => <tr key={l.slug}><td><b>{l.name}</b>{l.current && <span className="dim" style={{ fontSize: 12 }}> (this one)</span>}</td><td className="num">{money(l.salesCents, cur)}</td><td className="num">{money(l.laborCents, cur)}</td>
+          <td className="num">{l.pct === null ? '—' : <span className={`chip ${l.over ? 'rose' : 'teal'}`}>{l.pct}%</span>}</td><td className="num muted">{l.targetPct}%</td></tr>)}</tbody></table></section>}
+    </div>
   );
 }
 

@@ -181,7 +181,57 @@ export function OvertimeRequests() {
             ))}</tbody></table>
         </section>
       )}
+      <OvertimeWeeks />
     </>
+  );
+}
+
+/* ================= overtime by person, week by week ================= */
+const COVER: Record<string, [string, string]> = { fully: ['teal', 'Approved ahead'], partly: ['amber', 'Partly approved'], not: ['rose', 'Not approved'] };
+const weekLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+function OvertimeWeeks() {
+  const [weeks, setWeeks] = useState(4);
+  const [d] = useLive(['shifts'], () => api(`/staff/overtime/weeks?weeks=${weeks}`), [weeks]);
+  const t = d?.period.team;
+  return (
+    <section className="panel" style={{ marginTop: 16 }}>
+      <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <h3>Overtime worked, week by week</h3>
+        <select className="input" style={{ width: 'auto' }} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))}>
+          {[1, 2, 4, 6, 8, 12].map((n) => <option key={n} value={n}>Last {n} {n === 1 ? 'week' : 'weeks'}</option>)}
+        </select>
+      </div>
+      <div className="panel-b dim" style={{ fontSize: 13 }}>
+        Hours past {d?.overtimeAfter ?? 40} a week, worked out the way payroll does it (weeks start on your payroll day). The cost is the full time-and-a-half pay for those hours;
+        the extra half on top of normal pay is shown under it. "Approved ahead" means an approved overtime request that week covered the hours.
+      </div>
+      {!d ? null : !d.period.people.length ? <div className="panel-b muted">No overtime in these weeks.</div> : (
+        <>
+          <Stats items={[[`${t.overtime} h`, 'overtime'], [money(t.overtimeCostCents), 'overtime pay'], [t.overtimePct === null ? '-' : `${t.overtimePct}%`, 'of labor cost'], [`${t.fully} of ${t.people}`, 'fully approved ahead']]} />
+          <div style={{ overflowX: 'auto' }}>
+            <table className="list" style={{ minWidth: 560 }}>
+              <thead><tr><th>Who</th><th className="num">Overtime</th><th className="num">Cost</th><th>Approved ahead</th>
+                {d.byWeek.slice().reverse().map((w: any) => <th key={w.start} className="num">{weekLabel(w.start)}{w.partial ? ' (so far)' : ''}</th>)}</tr></thead>
+              <tbody>
+                {d.period.people.map((p: any) => (
+                  <tr key={p.userId}>
+                    <td><b>{p.name}</b><div className="dim" style={{ fontSize: 12 }}>{p.hours} h worked</div></td>
+                    <td className="num"><b>{p.overtime} h</b></td>
+                    <td className="num">{money(p.overtimeCostCents)}<div className="dim" style={{ fontSize: 12 }}>extra {money(p.extraCents)}</div></td>
+                    <td><span className={`chip ${COVER[p.covered][0]}`}>{COVER[p.covered][1]}</span>{p.approvedHours > 0 && <span className="dim" style={{ fontSize: 12 }}> {p.approvedHours} h asked</span>}</td>
+                    {p.byWeek.slice().reverse().map((w: any) => (
+                      <td key={w.start} className="num">{w.overtime ? <><b>{w.overtime} h</b><div style={{ fontSize: 12 }}><span className={`chip ${COVER[w.covered][0]}`}>{COVER[w.covered][1]}</span></div></> : <span className="dim">-</span>}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr><td><b>Team</b></td><td className="num"><b>{t.overtime} h</b></td><td className="num"><b>{money(t.overtimeCostCents)}</b><div className="dim" style={{ fontSize: 12 }}>extra {money(t.extraCents)}</div></td><td className="dim" style={{ fontSize: 12 }}>{t.overtimePct === null ? '' : `${t.overtimePct}% of ${money(t.laborCents)} labor`}</td>
+                {d.byWeek.slice().reverse().map((w: any) => <td key={w.start} className="num">{w.team.overtime ? <b>{w.team.overtime} h</b> : <span className="dim">-</span>}<div className="dim" style={{ fontSize: 12 }}>{w.team.overtimeCostCents ? money(w.team.overtimeCostCents) : ''}</div></td>)}</tr></tfoot>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
