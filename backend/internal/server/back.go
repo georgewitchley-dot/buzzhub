@@ -291,13 +291,7 @@ func (c *C) backLaborAlerts() error {
 	if s["ot_alerts"] != "1" {
 		return nil
 	}
-	tz := s["timezone"]
-	otAt := backNum(s["ot_weekly_hours"], 40)
-	startDow := int(backNum(s["payroll_week_start"], 1))
 	breakAfter := backNum(s["break_after_hours"], 6)
-	today := localNow(tz).Date
-	wk := backWeekStartOf(today, startDow)
-	wkStart, _ := backDayBounds(wk, tz)
 	open, err := c.All(`SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL`)
 	if err != nil {
 		return err
@@ -313,20 +307,7 @@ func (c *C) backLaborAlerts() error {
 		return nil
 	}
 	for _, sh := range open {
-		ws, err := c.All(`SELECT * FROM shifts WHERE user_id = ? AND clock_in >= ?`, sh["user_id"], wkStart)
-		if err != nil {
-			return err
-		}
-		week := 0.0
-		for _, x := range ws {
-			week += backHoursOf(x)
-		}
-		if week >= otAt-2 {
-			if err := fire(fmt.Sprintf("ot:%s:%s", backJSStr(sh["user_id"]), wk), s["business_name"]+": overtime soon",
-				fmt.Sprintf("%s has worked %s hours this week. Overtime starts at %s.", str(sh["name"]), fmtJSNum(backRound(week, 1)), fmtJSNum(otAt))); err != nil {
-				return err
-			}
-		}
+		// Overtime coming up: see otheads.go (job "overtime heads-up"), which replaced the old "overtime soon" alert here.
 		if h := backHoursOf(sh); h >= breakAfter && !truthy(sh["break_minutes"]) {
 			if err := fire("break:"+backJSStr(sh["id"]), s["business_name"]+": break needed",
 				fmt.Sprintf("%s has worked %s hours without a break.", str(sh["name"]), fmtJSNum(backRound(h, 1)))); err != nil {

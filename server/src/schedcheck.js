@@ -251,7 +251,10 @@ const hourRange = (h1, h2) => {
 };
 
 /** What to warn about before posting a week: runs of hours with too few people, and a labor forecast over target. */
-export function scheduleWarnings(weekStart) {
+export function scheduleWarnings(weekStart) { return scheduleWarningsFull(weekStart).warnings; }
+
+/** The same warnings, plus (when the week's labor is over target) the suggested cuts for each day over target. */
+export function scheduleWarningsFull(weekStart) {
   const c = scheduleCheck(weekStart); const out = [];
   for (const d of c.days) {
     let start = null; let prev = null;
@@ -264,8 +267,19 @@ export function scheduleWarnings(weekStart) {
   }
   const w = c.labor.week;
   if (w.over) out.push(`Labor forecast ${w.pct}% vs target ${c.labor.targetPct}%`);
-  return out;
+  const cuts = w.over ? c.labor.days.flatMap((d) => d.cuts.map((x) => ({ day: d.date, dayName: d.name, scheduleId: x.scheduleId, name: x.name, newStart: x.newStart, newEnd: x.newEnd, savesCents: x.savesCents, text: x.text }))) : [];
+  return { warnings: out, cuts };
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "4–10 pm", "4–8:30 pm", "11 am–1 pm" for two 'HH:MM' times (used in the activity log for schedule edits). */
+export function shiftRangeText(start, end) {
+  const p = (hm) => { const h = Number(hm.slice(0, 2)); const m = Number(hm.slice(3, 5)); return { t: `${h % 12 === 0 ? 12 : h % 12}${m ? `:${String(m).padStart(2, '0')}` : ''}`, ap: h % 24 < 12 ? 'am' : 'pm' }; };
+  const a = p(start); const b = p(end);
+  return a.ap === b.ap ? `${a.t}–${b.t} ${b.ap}` : `${a.t} ${a.ap}–${b.t} ${b.ap}`;
+}
+/** 'YYYY-MM-DD' -> { wd: 'Monday', md: 'Dec 28' }. */
+export const shiftDayText = (d) => ({ wd: WD[dowOf(d)], md: `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}` });
 
 export function registerScheduleCheck({ staff, h }) {
   staff.get('/schedule-check', h.requireAuth('manager'), (req, res) => res.json(scheduleCheck(req.query.weekStart)));

@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { applyCuts } from './ScheduleCheck';
 
 const run = (toast: any, p: Promise<any>, ok?: string) => p.then((r) => { if (ok) toast(ok, 'ok'); return r ?? true; }).catch((e) => { toast(e.message, 'err'); return null; });
 const Empty = ({ title, children }: { title: string; children?: any }) => <div className="panel empty"><b>{title}</b><span>{children}</span></div>;
@@ -28,12 +29,24 @@ export function FairSchedule() {
   const [d] = useLive(['shifts'], () => api(`/staff/fair-schedule${ws ? `?weekStart=${ws}` : ''}`), [ws]);
   const [waive, setWaive] = useState<any>(null);
   const [warn, setWarn] = useState<string[] | null>(null);
+  const [cuts, setCuts] = useState<any[]>([]);
+  const [busy, setBusy] = useState(false);
   if (!d) return null;
   const started = d.weekStart < today();
   // A week the schedule check flags (hours with too few people, labor over target) comes back with a list to look over first.
   const send = (yes: boolean) => api('/staff/schedule-posts', { method: 'POST', body: yes ? { weekStart: d.weekStart, confirm: true } : { weekStart: d.weekStart } })
     .then(() => { setWarn(null); toast(yes ? 'Schedule posted with warnings' : 'Schedule posted', 'ok'); })
-    .catch((e: any) => { if (e.status === 409 && e.data?.needsConfirm) setWarn(e.data.warnings || []); else toast(e.message, 'err'); });
+    .catch((e: any) => { if (e.status === 409 && e.data?.needsConfirm) { setWarn(e.data.warnings || []); setCuts(e.data.cuts || []); } else toast(e.message, 'err'); });
+  // Round 48: apply a suggested cut from the warning, then check the week again (the warning closes if it is now clean).
+  const applyCut = async (list: any[]) => {
+    setBusy(true);
+    const n = await applyCuts(list, toast);
+    setBusy(false);
+    if (!n) return;
+    api('/staff/schedule-posts', { method: 'POST', body: { weekStart: d.weekStart } })
+      .then(() => { setWarn(null); setCuts([]); toast('No warnings left, so the schedule is posted', 'ok'); })
+      .catch((e: any) => { if (e.status === 409 && e.data?.needsConfirm) { setWarn(e.data.warnings || []); setCuts(e.data.cuts || []); } else toast(e.message, 'err'); });
+  };
   const post = () => confirm(`Post the week of ${nice(d.weekStart)}? Everyone is told, and changes after this are logged.`) && send(false);
   return (
     <>
@@ -60,6 +73,17 @@ export function FairSchedule() {
           <div className="stack">
             <p className="muted" style={{ margin: 0 }}>The schedule check found a few things in this week:</p>
             <ul style={{ margin: 0, paddingLeft: 18 }}>{warn.map((w) => <li key={w}>{w}</li>)}</ul>
+            {cuts.length > 0 && (
+              <div className="stack" style={{ gap: 4 }}>
+                <b style={{ fontSize: 14 }}>Suggested cuts to bring labor down</b>
+                <span className="dim" style={{ fontSize: 12.5 }}>Apply shortens that shift. The week is then checked again, and posted if nothing is left to warn about.</span>
+                {cuts.map((c: any) => (
+                  <div key={c.scheduleId} className="row" style={{ fontSize: 13.5, gap: 8 }}><span className="grow">{c.text}</span>
+                    <button className="btn sm ghost" disabled={busy} onClick={() => applyCut([c])}>Apply</button></div>
+                ))}
+                {cuts.length > 1 && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn sm" disabled={busy} onClick={() => applyCut(cuts)}>Apply all</button></div>}
+              </div>
+            )}
             <p className="muted" style={{ margin: 0 }}>You can go back and change the shifts, or post it as it is. Posting anyway is noted in the activity log.</p>
             <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setWarn(null)}>Go back</button><button className="btn primary" onClick={() => send(true)}>Post anyway</button></div>
           </div>

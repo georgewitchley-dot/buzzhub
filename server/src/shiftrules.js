@@ -7,7 +7,7 @@ import { pushToUsers } from './notify.js';
 import { dayBounds, wageHooks } from './ops.js';
 import { hireHooks } from './teamcycle.js';
 import { every } from './autopilot.js';
-import { scheduleWarnings } from './schedcheck.js';
+import { scheduleWarningsFull, shiftDayText, shiftRangeText } from './schedcheck.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -110,15 +110,76 @@ export function registerShiftRules({ staff, h }) {
     if (db.prepare('SELECT 1 FROM schedule_posts WHERE week_start = ?').get(ws)) throw err('That week is already posted. Changes from now on are logged.', 409);
     const rows = weekRows(ws); if (!rows.length) throw err('There are no shifts in that week yet');
     // Round 47: a week the schedule check flags (hours with too few people, labor forecast over target) needs a yes first.
-    const warnings = scheduleWarnings(ws);
+    // Round 48: when labor is over target, the suggested cuts come along so they can be applied from the warning.
+    const { warnings, cuts } = scheduleWarningsFull(ws);
     if (warnings.length && b.confirm !== true) {
-      return res.status(409).json({ error: 'This week has some warnings. Look them over, then post it anyway if it is right.', needsConfirm: true, warnings });
+      return res.status(409).json({ error: 'This week has some warnings. Look them over, then post it anyway if it is right.', needsConfirm: true, warnings, cuts });
     }
     const id = Number(db.prepare('INSERT INTO schedule_posts (week_start, posted_on, snapshot, baseline, posted_by, at) VALUES (?,?,?,?,?,?)')
       .run(ws, localToday(), JSON.stringify(rows), JSON.stringify(rows), req.user.id, nowSql()).lastInsertRowid);
     audit(req.user, 'schedule.post', `week of ${ws} (${rows.length} shifts)${warnings.length ? `, posted with warnings: ${warnings.join('; ')}` : ''}`, clientIp(req));
     pushToUsers(['staff', 'manager', 'owner'], { title: 'The schedule is up', body: `Your shifts for the week of ${ws} are posted.`, tag: 'schedule', url: '/my-shifts' }).catch(() => {});
     notifyStaff('shifts'); res.json({ id, weekStart: ws, shifts: rows.length, warnings });
+  });
+  /* Round 48: change a scheduled shift (times, day, person, note). The same checks as adding one: end after start, an
+   * active team member, and the same warnings (time off, availability, under-18 rules, rest between shifts). When the
+   * week is already posted (and still tracked) the change is logged right away, with any predictability pay it owes,
+   * and the people on the shift get an alert, since they have already seen the posted week. */
+  const STAMP = /^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$/;
+  const editSchema = z.object({ start: z.string().regex(STAMP, 'Pick a start time'), end: z.string().regex(STAMP, 'Pick an end time'), date: z.string().refine(validDay, 'Pick a day').optional(),
+    userId: z.number().int().optional(), note: z.string().trim().max(40).nullable().optional(), role_note: z.string().trim().max(40).nullable().optional() });
+  const tracked = (ws) => ws >= addDays(localToday(), -7) && Boolean(db.prepare('SELECT 1 FROM schedule_posts WHERE week_start = ?').get(ws));
+  staff.put('/schedule/:id', mgr, (req, res) => {
+    const b = parse(editSchema, req.body);
+    const s = db.prepare('SELECT * FROM schedule WHERE id = ?').get(idParam(req)); if (!s) throw err('That shift is not on the schedule any more', 404);
+    const oldDay = s.start_local.slice(0, 10);
+    const day = b.start.length > 5 ? b.start.slice(0, 10) : b.date || oldDay;
+    if (!validDay(day)) throw err('Pick a day');
+    const start = b.start.length > 5 ? b.start : `${day} ${b.start}`;
+    const end = b.end.length > 5 ? b.end : `${day} ${b.end}`;
+    if (end <= start) throw err('End must be after start');
+    if (end.slice(0, 10) !== day && !(end.slice(0, 10) === addDays(day, 1) && end.slice(11) <= start.slice(11))) throw err('A shift can end the next morning at the latest');
+    const uid = b.userId ?? s.user_id;
+    if (uid !== s.user_id && !db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1').get(uid)) throw err('Unknown team member', 404);
+    const noteIn = b.role_note !== undefined ? b.role_note : b.note;
+    const note = noteIn === undefined ? s.role_note : noteIn || null;
+    db.prepare('UPDATE schedule SET user_id = ?, start_local = ?, end_local = ?, role_note = ? WHERE id = ?').run(uid, start, end, note, s.id);
+    const was = shiftDayText(oldDay); const now = shiftDayText(day);
+    const before = shiftRangeText(s.start_local.slice(11, 16), s.end_local.slice(11, 16)); const after = shiftRangeText(start.slice(11, 16), end.slice(11, 16));
+    const who = nameOf(s.user_id) || 'someone'; const toWho = nameOf(uid) || 'someone';
+    const timesChanged = start !== s.start_local || end !== s.end_local; const moved = uid !== s.user_id;
+    const when = day === oldDay ? `(${was.md})` : `(${was.md} to ${now.md})`;
+    let detail = null;
+    if (timesChanged) detail = `Changed ${who}'s ${was.wd} shift from ${before} to ${day === oldDay ? '' : `${now.wd} `}${after}${moved ? ` and gave it to ${toWho}` : ''} ${when}`;
+    else if (moved) detail = `Gave ${who}'s ${was.wd} ${before} shift to ${toWho} ${when}`;
+    else if ((note || null) !== (s.role_note || null)) detail = `Changed the note on ${who}'s ${was.wd} ${before} shift ${when}`;
+    if (detail) audit(req.user, 'schedule.edit', detail, clientIp(req));
+    const warnings = h.shiftConflicts ? h.shiftConflicts(uid, day, start.slice(11), end.slice(11)) : [];
+    const posted = (timesChanged || moved) && (tracked(weekStartOf(oldDay)) || tracked(weekStartOf(day)));
+    let premiumCents = 0; let notice = null;
+    if (posted) {
+      const last = db.prepare('SELECT COALESCE(MAX(id), 0) m FROM schedule_changes').get().m;
+      detectScheduleChanges();
+      premiumCents = db.prepare('SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?').get(last, s.id).c;
+      const first = (n) => String(n).split(' ')[0];
+      const upcoming = oldDay >= localToday() || day >= localToday();
+      const tell = [];
+      if (upcoming) {
+        const tellOne = (to, body) => pushToUsers(['staff', 'manager', 'owner'], { title: 'Your schedule changed', body, tag: 'schedule', url: '/my-shifts' }, to).catch(() => {});
+        if (moved) {
+          tellOne(s.user_id, `Your ${was.wd} ${before} shift (${was.md}) is no longer yours.`);
+          tellOne(uid, `You have a new shift: ${now.wd} ${after} (${now.md}).`);
+          tell.push(first(who), first(toWho));
+        } else if (timesChanged) {
+          tellOne(uid, `Your ${was.wd} shift (${was.md}) is now ${day === oldDay ? '' : `${now.wd} (${now.md}) `}${after}. It was ${before}.`);
+          tell.push(first(who));
+        }
+      }
+      notice = `This week was already posted, so the change is logged${tell.length ? ` and ${tell.join(' and ')} ${tell.length > 1 ? 'get' : 'gets'} an alert` : ''}.`
+        + (premiumCents > 0 ? ` It is inside the notice window, so ${money(premiumCents)} predictability pay is owed unless you waive it on the Fair schedule page.` : '');
+    }
+    notifyStaff('shifts');
+    res.json({ ok: true, warnings, posted, premiumCents, notice });
   });
   staff.post('/schedule-changes/:id/waive', mgr, (req, res) => {
     const c = db.prepare('SELECT * FROM schedule_changes WHERE id = ?').get(idParam(req)); if (!c) throw err('Not found', 404);

@@ -60,9 +60,9 @@ const ICON: Record<string, string> = {
 type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
-  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
-  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour']] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -708,6 +708,7 @@ function WhenYouSell({ isOwner, busy, act }: any) {
     </>
   );
 }
+const shiftDay = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 function SpecialDays({ isOwner, busy, act, onChange }: any) {
   const [days, setDays] = useState<any[] | null>(null);
@@ -777,6 +778,99 @@ function VsLastYear() {
     </section>
   );
 }
+function useLoad(path: string, what: string) {
+  const [d, setD] = useState<any>(null); const [msg, setMsg] = useState('');
+  useEffect(() => {
+    let live = true; setD(null); setMsg('');
+    api(path).then((r) => { if (live) setD(r); }).catch((e: any) => { if (live) setMsg(e?.message || `Could not load ${what}`); });
+    return () => { live = false; };
+  }, [path]);
+  return { d, msg };
+}
+function Catering() {
+  const { d, msg } = useLoad('/staff/catering-holds', 'catering');
+  const soon = d ? d.holds.filter((x: any) => x.eventDate >= d.today && x.eventDate <= shiftDay(d.today, 30)) : [];
+  const owed = d ? [...d.holds, ...d.done].filter((x: any) => x.eventDate < d.today && x.owedCents > 0) : [];
+  const total = (xs: any[], k: string) => xs.reduce((a, x) => a + (x[k] || 0), 0);
+  return (
+    <div className="cols">
+      <section className="card"><h2>Catering, next 30 days <small>{soon.length ? `${soon.length} event${soon.length === 1 ? '' : 's'}` : ''}</small></h2>
+        {msg && <p className="err" role="alert">{msg}</p>}
+        {!d && !msg && <p className="row-m">Loading…</p>}
+        {d && (!soon.length ? <p className="empty">No catering events in the next 30 days.</p> : (
+          <>
+            <div className="strip">
+              <div className="kpi"><span>Quoted</span><b>{money(total(soon, 'priceCents'))}</b></div>
+              <div className="kpi"><span>Paid</span><b>{money(total(soon, 'paidCents'))}</b></div>
+              <div className="kpi"><span>Still owed</span><b>{money(total(soon, 'owedCents'))}</b></div>
+            </div>
+            <ul className="plain-list">{soon.map((x: any) => (
+              <li key={x.id} className="row"><div><b>{x.name || 'Catering event'}</b> <span className="row-m">· {longDay(x.eventDate)}</span>
+                <div className="row-m">{x.priceCents === null ? 'No price set' : `${money(x.priceCents)} quoted · ${x.paidCents ? `${money(x.paidCents)} paid` : 'nothing paid'} · ${money(x.owedCents)} owed`}</div></div>
+                {x.noDeposit && <b className="warn-t">No deposit yet</b>}
+              </li>
+            ))}</ul>
+          </>
+        ))}
+      </section>
+      {owed.length > 0 && (
+        <section className="card"><h2>Past events still owing <small>{money(total(owed, 'owedCents'))} to collect</small></h2>
+          <ul className="plain-list">{owed.map((x: any) => <li key={x.id} className="row"><div><b>{x.name || 'Catering event'}</b> <span className="row-m">· {longDay(x.eventDate)}</span></div><b className="warn-t">{money(x.owedCents)}</b></li>)}</ul>
+        </section>
+      )}
+      <p className="row-m">Prices and payments are recorded on the Scale for catering page in the staff app.</p>
+    </div>
+  );
+}
+function CostChanges() {
+  const { d, msg } = useLoad('/staff/price-watch?days=30', 'cost changes');
+  const ups = d ? d.changes.filter((x: any) => x.newCents > x.oldCents) : [];
+  const fmt = (c: number) => `$${(c / 100).toFixed(2)}`;
+  return (
+    <section className="card"><h2>Ingredient costs that went up <small>last 30 days</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!ups.length ? <p className="empty">No ingredient costs went up in the last 30 days.</p> : (
+        <ul className="plain-list">{ups.map((x: any) => (
+          <li key={x.id} className="row"><div><b>{x.name}</b> <span className="warn-t">▲ {x.pct}%</span> <span className="row-m">· {fmt(x.oldCents)} → {fmt(x.newCents)}{x.unit ? ` per ${x.unit}` : ''}{x.supplier ? ` · ${x.supplier}` : ''}</span>
+            <div className="row-m">{x.dishes.length ? x.dishes.map((m: any) => `${m.name}: plate cost ${fmt(m.costNow)}, margin ${m.marginPctBefore}% → ${m.marginPctNow}%`).join(' · ') : 'No dishes use it.'}</div></div>
+          </li>
+        ))}</ul>
+      ))}
+      <p className="row-m">You're alerted when a cost goes up by {d ? d.thresholdPct : 5}% or more. Full history: Price watch in Purchasing.</p>
+    </section>
+  );
+}
+function PromoCodes() {
+  const [days, setDays] = useState(30);
+  const { d, msg } = useLoad(`/staff/promos/results?days=${days}`, 'promo results');
+  const best = d && d.codes.length ? [...d.codes].sort((a: any, b: any) => b.newGuests - a.newGuests || b.salesCents - a.salesCents)[0] : null;
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>Promo codes <small>what each code brought in</small></h2>
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period">{[7, 30, 90, 365].map((n) => <option key={n} value={n}>Last {n} days</option>)}</select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.codes.length ? <p className="empty">No orders used a promo code in this period.</p> : (
+        <>
+          <div className="strip">
+            <div className="kpi"><span>Orders</span><b>{d.totals.orders}</b></div>
+            <div className="kpi"><span>Sales</span><b>{money(d.totals.salesCents)}</b></div>
+            <div className="kpi"><span>Discounts given</span><b>{money(d.totals.discountCents)}</b></div>
+            <div className="kpi"><span>New guests</span><b>{d.totals.newGuests}</b></div>
+          </div>
+          {best && best.newGuests > 0 && <p className="row-m">Best for new guests: <b>{best.code}</b>, {best.newGuests} new guest{best.newGuests === 1 ? '' : 's'}, {best.repeatGuests} came back within {d.repeatDays} days.</p>}
+          <ul className="plain-list">{d.codes.map((c: any) => (
+            <li key={c.code} className="row"><div><b>{c.code}</b>{!c.active && <span className="row-m"> · off</span>}
+              <div className="row-m">{c.orders} order{c.orders === 1 ? '' : 's'} · {money(c.salesCents)} sales · {money(c.discountCents)} off · average {money(c.avgCheckCents)} · {c.newGuests} new, {c.repeatGuests} back</div></div>
+            </li>
+          ))}</ul>
+        </>
+      ))}
+    </section>
+  );
+}
 function TipsPerHour() {
   const [now, setNow] = useState<any>(null); const [base, setBase] = useState<any>(null); const [msg, setMsg] = useState('');
   useEffect(() => {
@@ -820,6 +914,7 @@ function Sales({ d, section, busy, act, isOwner }: any) {
   }
   if (section === 'when') return <WhenYouSell isOwner={isOwner} busy={busy} act={act} />;
   if (section === 'year') return <VsLastYear />;
+  if (section === 'promos') return <PromoCodes />;
   if (section === 'locations') {
     return (
       <section className="card"><h2>Your locations <small>today</small></h2>
@@ -910,6 +1005,7 @@ function PriceChanges() {
 }
 function Menu({ d, section, busy, act }: any) {
   if (section === 'changes') return <PriceChanges />;
+  if (section === 'costs') return <CostChanges />;
   const ov = d.ov;
   if (!ov) return <p className="empty">The menu isn't available right now.</p>;
   if (section === 'online') {
@@ -975,6 +1071,7 @@ function Menu({ d, section, busy, act }: any) {
 function Store({ d, section }: any) {
   const ov = d.ov;
   if (section === 'tips') return <TipsPerHour />;
+  if (section === 'catering') return <Catering />;
   if (section === 'close') {
     if (!ov) return <p className="empty">The last close isn't available right now.</p>;
     const cl = ov.close; const dr = cl.drawer;

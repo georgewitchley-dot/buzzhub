@@ -27,6 +27,8 @@ both(f"INSERT INTO shifts (user_id, clock_in) VALUES ((SELECT id FROM users WHER
 both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, created_by, created_at, paid_at) VALUES (9902, 'paid', 1800, 0, 'staff', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(7*1440+10)}', '{_ts(7*1440+1)}')")
 both(f"INSERT INTO shifts (user_id, clock_in, clock_out) VALUES ((SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(7*1440+90)}', '{_ts(7*1440-60)}')")
 
+# Round 49: yesterday's weekday a year ago (365 days back), for the morning push's "Last year" line.
+both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, created_by, created_at, paid_at) VALUES (9904, 'paid', 4100, 0, 'staff', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(365*1440+10)}', '{_ts(365*1440+1)}')")
 # Round 47: the same weekday a year ago (52 weeks back), a check a minute after this time of day.
 both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, created_by, created_at, paid_at) VALUES (9903, 'paid', 5200, 0, 'staff', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(364*1440+10)}', '{_ts(364*1440+1)}')")
 
@@ -140,6 +142,11 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append([st, ly['lastYear'], sum(x['lastYear'] for x in ly['hours'])])
     st, gl = C('GET', '/command/goals/results')
     r.append([st, [x['lastYearCents'] for x in gl['days']]])
+    # Round 49: the morning push names the same weekday a year ago (a goal on every weekday so yesterday has one)
+    C('PUT', '/command/goals', {'goals': [{'wd': w, 'cents': 40000 + w * 1000} for w in range(7)]})
+    both("DELETE FROM command_goal_results")
+    st, c2 = C('POST', '/command/goals/results/check', {})
+    r.append(['lastyear-push', st, c2['sent'], (c2['lastPush'] or {}).get('text')])
     # Round 48: goals for one date, and a week against last year
     import datetime as _d2
     today = ly['today']; td = _d2.date.fromisoformat(today)
@@ -218,5 +225,7 @@ gdn = [x for x in res['node'] if isinstance(x, list) and len(x) == 3 and x[0] ==
 check('special day goal used today', len(gdn) == 1 and gdn[0][2] is True, gdn)
 wk = [x[1] for x in res['node'] if isinstance(x, tuple) and isinstance(x[1], dict) and 'weekStart' in x[1]]
 check('week vs last year', len(wk) == 5 and [w['ago'] for w in wk] == [0, 1, 52, 0, 52] and wk[0]['totals']['lastYearCents'] >= 5200 and len(wk[0]['days']) == 7, [w.get('ago') for w in wk])
+lyp = [x for x in res['node'] if isinstance(x, list) and x and x[0] == 'lastyear-push']
+check('morning push says last year', len(lyp) == 1 and lyp[0][2] == 1 and 'Last year: $41.00' in (lyp[0][3] or ''), lyp)
 check('same number of steps', len(res['node']) == len(res['go']))
 done()

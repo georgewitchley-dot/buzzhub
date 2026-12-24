@@ -89,6 +89,62 @@ export function staffWatch(from, to) {
   return { team, people: list };
 }
 
+/* ---------- voids, refunds and comps by person, week by week (round 49) ----------
+ * The same records and the same "stood out" rule as staffWatch (at least twice the team's share of sales and at least
+ * WATCH_MIN_EVENTS times), for voids, refunds and comps only, worked out for each week on its own (weeks start on
+ * payroll_week_start, the current week so far) and for the whole period. Top reasons: void and comp reasons as stored
+ * (no reason = 'none'), refund reasons as typed (trimmed, '' when none), most often first. People with no void, refund or
+ * comp in a week are left out of that week. */
+export const WEEK_METRICS = ['void', 'refund', 'comp'];
+export function staffWeeks(n) {
+  const t = db.prepare('SELECT localtoday() d').get().d;
+  const startDow = Number(getSettings().payroll_week_start ?? 1);
+  const dow = new Date(`${t}T12:00:00Z`).getUTCDay();
+  const cur = addDays(t, -((dow - startDow + 7) % 7));
+  const reasonsOf = (from, to) => {
+    const m = new Map();
+    const put = (uid, kind, reason, count, cents) => { if (!m.has(uid)) m.set(uid, []); m.get(uid).push({ kind, reason, count, cents }); };
+    for (const r of db.prepare(`SELECT user_id uid, kind, COALESCE(NULLIF(reason,''),'none') reason, COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM void_log
+      WHERE user_id IS NOT NULL AND kind IN ('void','comp') AND localdate(at) BETWEEN ? AND ? GROUP BY user_id, kind, COALESCE(NULLIF(reason,''),'none')`).all(from, to)) put(r.uid, r.kind, r.reason, r.n, r.cents);
+    for (const r of db.prepare(`SELECT user_id uid, TRIM(COALESCE(reason,'')) reason, COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM refunds
+      WHERE user_id IS NOT NULL AND localdate(at) BETWEEN ? AND ? GROUP BY user_id, TRIM(COALESCE(reason,''))`).all(from, to)) put(r.uid, 'refund', r.reason, r.n, r.cents);
+    return m;
+  };
+  const byCount = (a, b) => b.count - a.count || b.cents - a.cents || strCmp(a.kind, b.kind) || strCmp(a.reason, b.reason);
+  const total = (p) => WEEK_METRICS.reduce((a, k) => a + p[k].cents, 0);
+  const block = (from, to) => {
+    const { team, people } = staffWatch(from, to);
+    const reasons = reasonsOf(from, to);
+    const teamReasons = new Map();
+    for (const list of reasons.values()) {
+      for (const r of list) { const k = `${r.kind}|${r.reason}`; const x = teamReasons.get(k) || { kind: r.kind, reason: r.reason, count: 0, cents: 0 }; x.count += r.count; x.cents += r.cents; teamReasons.set(k, x); }
+    }
+    const tm = { salesCents: team.salesCents, checks: team.checks, reasons: [...teamReasons.values()].sort(byCount).slice(0, 5) };
+    for (const k of WEEK_METRICS) tm[k] = team[k];
+    const list = people.filter((p) => WEEK_METRICS.some((k) => p[k].count > 0)).map((p) => {
+      const o = { userId: p.userId, name: p.name, role: p.role, salesCents: p.salesCents, flags: 0 };
+      for (const k of WEEK_METRICS) { o[k] = p[k]; if (p[k].flag) o.flags += 1; }
+      o.reasons = (reasons.get(p.userId) || []).sort(byCount).slice(0, 3);
+      return o;
+    }).sort((a, b) => b.flags - a.flags || total(b) - total(a) || strCmp(a.name, b.name) || a.userId - b.userId);
+    return { team: tm, people: list };
+  };
+  const weeks = [];
+  for (let i = n - 1; i >= 0; i -= 1) {
+    const start = addDays(cur, -7 * i); const end = addDays(start, 6); const to = end < t ? end : t;
+    weeks.push({ start, end, to, partial: end > t, ...block(start, to) });
+  }
+  const period = block(weeks[0].start, t);
+  for (const p of period.people) {
+    p.byWeek = weeks.map((w) => {
+      const x = w.people.find((y) => y.userId === p.userId);
+      return { start: w.start, void: x ? x.void.count : 0, refund: x ? x.refund.count : 0, comp: x ? x.comp.count : 0, cents: x ? total(x) : 0, flags: x ? x.flags : 0 };
+    });
+    p.flaggedWeeks = p.byWeek.filter((w) => w.flags > 0).length;
+  }
+  return { weeks: n, weekStartsOn: startDow, from: weeks[0].start, to: t, minEvents: WATCH_MIN_EVENTS, period, byWeek: weeks.reverse() };
+}
+
 /* ---------- the monthly summary ---------- */
 export const MONTHLY_HOUR = 9; // sent on the 1st from 9am, the owner's local time
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -139,6 +195,9 @@ export function monthlySweep() {
 export function registerWatchReports({ staff, h }) {
   const mgr = h.requireAuth('manager');
   const today = () => db.prepare('SELECT localtoday() d').get().d;
+
+  // Voids, refunds and comps by person, week by week (?weeks=1..12, default 4).
+  staff.get('/watch-reports/weeks', mgr, (req, res) => res.json(staffWeeks(qInt(req.query.weeks, 4, 1, 12))));
 
   staff.get('/watch-reports/staff', mgr, (req, res) => {
     const days = qInt(req.query.days, 30, 7, 90);

@@ -128,13 +128,11 @@ const csvCell = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? 
 
 async function laborAlerts() {
   const s = getSettings(); if (s.ot_alerts !== '1') return;
-  const otAt = Number(s.ot_weekly_hours) || 40; const startDow = Number(s.payroll_week_start) || 1; const breakAfter = Number(s.break_after_hours) || 6;
-  const today = localToday(); const wk = weekStartOf(today, startDow);
+  const breakAfter = Number(s.break_after_hours) || 6;
   const open = db.prepare('SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL').all();
   for (const sh of open) {
-    const week = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND clock_in >= ?').all(sh.user_id, dayBounds(wk).start).reduce((a, x) => a + hoursOf(x), 0);
     const fire = async (key, title, body) => { const r = db.prepare('INSERT OR IGNORE INTO labor_alerts (key) VALUES (?)').run(key); if (r.changes) await pushToUsers(['manager', 'owner'], { title, body, tag: key, url: '/shifts' }).catch(() => {}); };
-    if (week >= otAt - 2) await fire(`ot:${sh.user_id}:${wk}`, `${s.business_name}: overtime soon`, `${sh.name} has worked ${round(week, 1)} hours this week. Overtime starts at ${otAt}.`);
+    // Overtime coming up: see otheads.js (job "overtime heads-up"), which replaced the old "overtime soon" alert here.
     if (hoursOf(sh) >= breakAfter && !sh.break_minutes) await fire(`break:${sh.id}`, `${s.business_name}: break needed`, `${sh.name} has worked ${round(hoursOf(sh), 1)} hours without a break.`);
   }
 }

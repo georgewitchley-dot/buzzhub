@@ -1,6 +1,7 @@
 // Batch 1: kitchen display, end-of-day report + cash drawer, shifts & labor.
 import { z } from 'zod';
 import { db, getSettings, audit, currentTz, localToday, registerSchema } from './db.js';
+import { shiftDayText, shiftRangeText } from './schedcheck.js';
 
 registerSchema((db) => {
 db.exec(`
@@ -241,7 +242,9 @@ export function registerOps({ app, staff, io, h }) {
     notifyStaff('shifts'); res.json({ ok: true, warnings });
   });
   staff.delete('/schedule/:id', requireAuth('manager'), (req, res) => {
+    const gone = db.prepare('SELECT sc.start_local, sc.end_local, u.name FROM schedule sc LEFT JOIN users u ON u.id = sc.user_id WHERE sc.id=?').get(idParam(req));
     db.prepare('DELETE FROM schedule WHERE id=?').run(idParam(req));
+    if (gone) { const d = shiftDayText(gone.start_local.slice(0, 10)); audit(req.user, 'schedule.remove', `Removed ${gone.name || 'someone'}'s ${d.wd} ${shiftRangeText(gone.start_local.slice(11, 16), gone.end_local.slice(11, 16))} shift (${d.md})`, clientIp(req)); }
     notifyStaff('shifts'); res.json({ ok: true });
   });
   staff.put('/users/:id/wage', requireAuth('owner'), (req, res) => {

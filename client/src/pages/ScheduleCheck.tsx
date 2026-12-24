@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { api, money } from '../lib';
 import { useCC, useLive } from './CommandCenter';
+import { useToast } from '../ui';
 
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const nice = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -15,7 +16,7 @@ export function ScheduleCheck() {
   const { settings } = useCC();
   const cur = settings.currency;
   const [week, setWeek] = useState('');
-  const [d] = useLive(['shifts'], () => api(`/staff/schedule-check${week ? `?weekStart=${week}` : ''}`), [week]);
+  const [d, reload] = useLive(['shifts'], () => api(`/staff/schedule-check${week ? `?weekStart=${week}` : ''}`), [week]);
   const [showGrid, setShowGrid] = useState(false);
   if (!d) return null;
   const next = addDays(d.thisWeek, 7);
@@ -65,7 +66,7 @@ export function ScheduleCheck() {
               ))}
             </>
           )}
-        {d.shifts > 0 && d.labor && <LaborForecast l={d.labor} cur={cur} />}
+        {d.shifts > 0 && d.labor && <LaborForecast l={d.labor} cur={cur} reload={reload} />}
         {hours.length > 0 && <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setShowGrid(!showGrid)}>{showGrid ? 'Hide the week grid' : 'Show the week grid'}</button>}
         {showGrid && hours.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
@@ -93,7 +94,7 @@ export function ScheduleCheck() {
 // Round 47: labor forecast for the week: scheduled hours x pay rates (overtime and premium days included, like payroll)
 // against what the store usually sells each day, with labor % against the labor target.
 const pctText = (p: number | null) => (p === null ? '–' : `${p}%`);
-function LaborForecast({ l, cur }: { l: any; cur: string }) {
+function LaborForecast({ l, cur, reload }: { l: any; cur: string; reload: () => void }) {
   const w = l.week;
   const hrsText = (h: number) => `${h} h`;
   return (
@@ -128,7 +129,7 @@ function LaborForecast({ l, cur }: { l: any; cur: string }) {
           </tbody>
         </table>
       </div>
-      <LaborCuts l={l} cur={cur} />
+      <LaborCuts l={l} cur={cur} reload={reload} />
     </div>
   );
 }
@@ -143,20 +144,43 @@ function cutText(c: any, day: string, cur: string) {
       : `Cut ${first}'s ${day} shift to ${t12(c.newStart)}–${t12(c.newEnd)} instead of ${t12(c.start)}–${t12(c.end)}`;
   return `${what}: saves ${money(c.savesCents, cur)}, labor ${pctText(c.pct)}`;
 }
-function LaborCuts({ l, cur }: { l: any; cur: string }) {
+/** Round 48: apply suggested cuts one after the other (each changes that shift's times on the schedule). Returns how
+ *  many were applied; the first problem stops it and is shown. */
+export async function applyCuts(cuts: any[], toast: any) {
+  let n = 0;
+  for (const c of cuts) {
+    try {
+      const r = await api(`/staff/schedule/${c.scheduleId}`, { method: 'PUT', body: { start: c.newStart, end: c.newEnd } });
+      n += 1;
+      if (r.warnings?.length) toast(`Changed, but check: ${r.warnings.join(', ')}`, 'err');
+      if (r.notice) toast(r.notice, 'ok');
+    } catch (e: any) { toast(e.message, 'err'); break; }
+  }
+  if (n) toast(n === 1 ? 'Shift shortened' : `${n} shifts shortened`, 'ok');
+  return n;
+}
+
+function LaborCuts({ l, cur, reload }: { l: any; cur: string; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const over = l.days.filter((x: any) => x.over);
   if (!over.length) return null;
+  const apply = async (cuts: any[]) => { setBusy(true); await applyCuts(cuts, toast); setBusy(false); reload(); };
   return (
     <div className="stack" style={{ gap: 6, marginTop: 6 }}>
       <b>Where to cut</b>
       <span className="muted" style={{ fontSize: 13 }}>
         For each day over your {l.targetPct}% target: shifts to shorten in half-hour steps, starting with the hours that have more people than sales.
-        None of these leaves an hour with too few people, and no shift goes under 3 hours. Change the shifts in the schedule above.
+        None of these leaves an hour with too few people, and no shift goes under 3 hours. Press Apply to change the shift, then the check runs again.
       </span>
       {over.map((x: any) => (
         <div key={x.date} className="stack" style={{ gap: 3 }}>
-          <span style={{ fontSize: 14 }}><b>{nice(x.date)}</b> <span className="chip rose">{pctText(x.pct)}</span>{x.cuts.length > 0 && <> → {x.afterPct !== null && x.afterPct <= l.targetPct ? <span className="chip teal">{pctText(x.afterPct)}</span> : <span className="chip amber">{pctText(x.afterPct)}</span>}</>}</span>
-          {x.cuts.map((c: any) => <div key={c.scheduleId} style={{ fontSize: 14 }}>• {cutText(c, x.name, cur)}</div>)}
+          <span className="row" style={{ fontSize: 14, gap: 6 }}><b>{nice(x.date)}</b> <span className="chip rose">{pctText(x.pct)}</span>{x.cuts.length > 0 && <> → {x.afterPct !== null && x.afterPct <= l.targetPct ? <span className="chip teal">{pctText(x.afterPct)}</span> : <span className="chip amber">{pctText(x.afterPct)}</span>}</>}
+            {x.cuts.length > 1 && <button className="btn sm" disabled={busy} onClick={() => apply(x.cuts)}>Apply all for {x.name}</button>}</span>
+          {x.cuts.map((c: any) => (
+            <div key={c.scheduleId} className="row" style={{ fontSize: 14, gap: 8 }}><span className="grow">• {cutText(c, x.name, cur)}</span>
+              <button className="btn sm ghost" disabled={busy} onClick={() => apply([c])}>Apply</button></div>
+          ))}
           {x.cuts.length === 0 && <div className="muted" style={{ fontSize: 13.5 }}>No shift can be cut without leaving an hour short-handed.</div>}
           {x.stillOverCents > 0 && <div className="muted" style={{ fontSize: 13.5 }}>{x.cuts.length ? 'Even after these cuts, the' : 'The'} day is still over the target by {money(x.stillOverCents, cur)}.</div>}
         </div>

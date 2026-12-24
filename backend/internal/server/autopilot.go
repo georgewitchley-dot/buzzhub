@@ -436,6 +436,20 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add(fmt.Sprintf("catering-deposit-%d", i64(x["id"])), "soon", "No deposit yet for "+str(x["name"]),
 			fmt.Sprintf("%s quoted and nothing paid yet. The event is on %s. Record the deposit on the Scale for catering page.", watchMoney(i64(x["priceCents"])), str(x["eventDate"])), now, "store")
 	}
+	ohu, err := c.otheadsList()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range ohu["people"].([]M) {
+		if x["covered"].(bool) {
+			continue
+		}
+		title := str(x["name"]) + " is in overtime"
+		if !x["already"].(bool) {
+			title = str(x["name"]) + " goes into overtime at " + str(x["crossLabel"])
+		}
+		add(fmt.Sprintf("overtime-%d", i64(x["userId"])), "soon", title, str(x["text"]), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

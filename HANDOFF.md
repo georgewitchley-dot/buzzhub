@@ -731,3 +731,13 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Promo results:** `GET /promos/results?days=` (promoresults.js / promoresults.go) on the Marketing page.
 - **Missed meal breaks:** the existing `/breaks/compliance` gains `weeks`, `byWeek`, clock times; page renamed "Missed meal breaks", linked from payroll.
 - Migration 0048 is unused.
+
+### Round 49: edit a scheduled shift, apply cuts, overtime heads-up, last year in the morning push, catering/cost/promo cards, voids by week, menu mix
+- **Edit a shift:** `PUT /schedule/:id` (schededit.go; shiftrules.js) with the add route's checks and warnings; audit `schedule.edit`, and `DELETE /schedule/:id` now audits `schedule.remove`. On a posted week it runs the schedule-change sweep at once, reports predictability pay, and alerts the people on the shift (tag `schedule`).
+- **Apply cuts:** "Where to cut" has Apply and Apply all; the `POST /schedule-posts` 409 adds `cuts` when labor is over target (`scheduleWarningsFull` / `schedcheckWarningsFull`).
+- **Overtime heads-up:** otheads.js / otheads.go, job "overtime heads-up" (15 min), `GET /overtime-heads-up`, `POST /overtime-heads-up/check`, Needs you. It replaces the old 38-hour "overtime soon" branch in `laborAlerts` (same `ot:<user>:<week>` key and tag, still honours `ot_alerts`); an approved overtime request covering the hours means no push.
+- **Morning goal push:** adds "Last year: $X (up/down N%)." for the same weekday 52 weeks back.
+- **Command Center cards (client only):** Store → Catering (`/catering-holds`), Menu → Cost changes (`/price-watch?days=30`), Sales → Promo codes (`/promos/results`).
+- **Voids, refunds and comps by week:** `GET /watch-reports/weeks?weeks=` (watchreports.js / watchweeks.go) on the Staff and guest watch page.
+- **Menu mix:** `GET /menu-mix?period=month|4w` (menumix.js / menumix.go) on the Menu engineering page.
+- No migrations this round.
