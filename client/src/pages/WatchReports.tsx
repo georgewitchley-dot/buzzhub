@@ -1,9 +1,10 @@
 // Staff and guest watch: discounts, comps, voids and refunds by employee (with flags for anyone well above the team),
 // and how many new guests come back within 30, 60 and 90 days.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { reasonName } from './Books';
 
 const METRICS: [string, string][] = [['discount', 'Discounts'], ['comp', 'Comps'], ['void', 'Voids'], ['refund', 'Refunds']];
 const WINDOWS = [30, 60, 90];
@@ -77,6 +78,8 @@ export default function WatchReports() {
       </section>
 
       {who && <PersonDetail person={who} days={days} cur={cur} onClose={() => setWho(null)} />}
+
+      <WeekByWeek cur={cur} onPick={setWho} />
 
       <section className="panel">
         <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -346,5 +349,99 @@ function ManagerNotes({ userId, months }: { userId: number; months: string[] }) 
         </div>
       )}
     </div>
+  );
+}
+
+/* ---------- voids, refunds and comps by person, week by week ---------- */
+const WEEK_KINDS: [string, string][] = [['void', 'Voids'], ['refund', 'Refunds'], ['comp', 'Comps']];
+const KIND_WORD: Record<string, string> = { void: 'void', refund: 'refund', comp: 'comp' };
+const weekLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const whyText = (r: any) => (r.kind === 'refund' ? (r.reason || 'No reason given') : reasonName(r.reason));
+function WeekByWeek({ cur, onPick }: { cur?: string; onPick: (p: any) => void }) {
+  const [weeks, setWeeks] = useState(4);
+  const [d] = useLive(['orders'], () => api(`/staff/watch-reports/weeks?weeks=${weeks}`), [weeks]);
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = d ? d.byWeek.find((w: any) => w.start === open) : null;
+  const loaded = Boolean(d);
+  useEffect(() => { if (loaded && window.location.hash === '#weeks') document.getElementById('weeks')?.scrollIntoView({ block: 'start' }); }, [loaded]);
+  return (
+    <section className="panel" style={{ marginBottom: 16 }} id="weeks">
+      <div className="panel-h" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <h3>Voids, refunds and comps week by week</h3>
+        <select className="input" style={{ width: 'auto' }} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))}>
+          {[1, 2, 4, 6, 8, 12].map((n) => <option key={n} value={n}>Last {n} {n === 1 ? 'week' : 'weeks'}</option>)}
+        </select>
+      </div>
+      <div className="panel-b dim" style={{ fontSize: 13 }}>
+        Each person's voids, refunds and comps for every week (weeks start on your payroll day), with their most common reasons.
+        A week is highlighted when someone's share of their own sales was at least twice the team's and it happened {d?.minEvents ?? 3} or more times.
+        Tap a week to see it in full.
+      </div>
+      {!d ? null : !d.period.people.length ? <div className="panel-b muted">No voids, refunds or comps in these weeks.</div> : (
+        <>
+          <div style={scroll}>
+            <table className="list" style={{ minWidth: 640 }}>
+              <thead><tr><th>Who</th>{WEEK_KINDS.map(([k, l]) => <th key={k} className="num">{l}</th>)}
+                {d.byWeek.slice().reverse().map((w: any) => <th key={w.start} className="num"><button className="btn ghost sm" onClick={() => setOpen(open === w.start ? null : w.start)}>{weekLabel(w.start)}{w.partial ? ' (so far)' : ''}</button></th>)}
+                <th>Top reasons</th></tr></thead>
+              <tbody>
+                {d.period.people.map((p: any) => (
+                  <tr key={p.userId}>
+                    <td><button className="btn ghost sm" style={{ padding: 0 }} onClick={() => onPick(p)}><b>{p.name}</b></button>
+                      {p.flaggedWeeks > 0 && <div style={{ fontSize: 12, color: 'var(--dirty)' }}>Stood out {p.flaggedWeeks} {p.flaggedWeeks === 1 ? 'week' : 'weeks'}</div>}</td>
+                    {WEEK_KINDS.map(([k]) => (
+                      <td key={k} className="num" style={p[k].flag ? flagCell : undefined}>
+                        {p[k].count ? <><b>{p[k].count}</b><div style={{ fontSize: 12 }} className={p[k].flag ? '' : 'dim'}>{money(p[k].cents, cur)} · {pctText(p[k].pct)}</div></> : <span className="dim">-</span>}
+                      </td>
+                    ))}
+                    {p.byWeek.slice().reverse().map((w: any) => (
+                      <td key={w.start} className="num" style={w.flags ? flagCell : undefined}>
+                        {w.void + w.refund + w.comp ? <><b>{w.void + w.refund + w.comp}</b><div style={{ fontSize: 12 }} className={w.flags ? '' : 'dim'}>{money(w.cents, cur)}</div></> : <span className="dim">-</span>}
+                      </td>
+                    ))}
+                    <td style={{ fontSize: 12.5 }}>{p.reasons.map((r: any) => `${whyText(r)} (${r.count} ${KIND_WORD[r.kind]}${r.count === 1 ? '' : 's'})`).join(', ')}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td><b>Team</b></td>
+                  {WEEK_KINDS.map(([k]) => <td key={k} className="num"><b>{d.period.team[k].count}</b><div className="dim" style={{ fontSize: 12 }}>{money(d.period.team[k].cents, cur)} · {pctText(d.period.team[k].pct)}</div></td>)}
+                  {d.byWeek.slice().reverse().map((w: any) => <td key={w.start} className="num">{WEEK_KINDS.reduce((a, [k]) => a + w.team[k].count, 0) || <span className="dim">-</span>}</td>)}
+                  <td style={{ fontSize: 12.5 }}>{d.period.team.reasons.map((r: any) => `${whyText(r)} (${r.count})`).join(', ')}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="panel-b dim" style={{ fontSize: 12.5 }}>
+            The share is the amount as a part of the sales that person rang. Every void and comp also shows on the Voids and comps page, with who approved it.
+          </div>
+        </>
+      )}
+      {shown && (
+        <Modal title={`Week of ${weekLabel(shown.start)}${shown.partial ? ' (so far)' : ''}`} onClose={() => setOpen(null)} width={640}>
+          {!shown.people.length ? <div className="muted">No voids, refunds or comps that week.</div> : (
+            <div style={scroll}>
+              <table className="list" style={{ minWidth: 520 }}>
+                <thead><tr><th>Who</th><th className="num">Sales</th>{WEEK_KINDS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
+                <tbody>
+                  {shown.people.map((p: any) => (
+                    <tr key={p.userId}>
+                      <td><b>{p.name}</b><div className="dim" style={{ fontSize: 12 }}>{p.reasons.map((r: any) => `${whyText(r)} (${r.count})`).join(', ')}</div></td>
+                      <td className="num">{money(p.salesCents, cur)}</td>
+                      {WEEK_KINDS.map(([k]) => (
+                        <td key={k} className="num" style={p[k].flag ? flagCell : undefined}>
+                          {p[k].count ? <><b>{pctText(p[k].pct)}</b><div style={{ fontSize: 12 }} className={p[k].flag ? '' : 'dim'}>{p[k].count} · {money(p[k].cents, cur)}</div></> : <span className="dim">-</span>}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                  <tr><td><b>Team</b></td><td className="num"><b>{money(shown.team.salesCents, cur)}</b></td>
+                    {WEEK_KINDS.map(([k]) => <td key={k} className="num"><b>{pctText(shown.team[k].pct)}</b><div className="dim" style={{ fontSize: 12 }}>{shown.team[k].count} · {money(shown.team[k].cents, cur)}</div></td>)}</tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Modal>
+      )}
+    </section>
   );
 }
