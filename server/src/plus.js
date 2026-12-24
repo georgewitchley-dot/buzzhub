@@ -304,11 +304,22 @@ export function registerPlus({ app, staff, io, h }) {
   });
 
   /* ===== supplier price watch ===== */
+  // Suggested price: the menu price that brings a dish's margin back to what it was before the cost went up
+  // (price x cost now / cost before, the same as cost now / (1 - margin before)), rounded UP to the next 25 cents so the
+  // margin is never less than it was. Whole-cent integer maths so both servers give the same answer. null when the cost
+  // did not go up, the dish had no margin to keep, or today's price already covers it.
+  const keepMarginPrice = (price, before, now) => {
+    if (!(price > 0) || !(before > 0) || now <= before || before >= price) return null;
+    const c = Math.ceil((now * price) / (before * 25)) * 25;
+    return c > price ? c : null;
+  };
   function dishesFor(ingId, oldC, newC) {
     return db.prepare('SELECT m.id, m.name, m.price_cents, r.qty FROM item_recipes r JOIN menu_items m ON m.id = r.item_id WHERE r.ingredient_id = ? AND m.active = 1').all(ingId).map((d) => {
       const cost = db.prepare('SELECT SUM(r.qty * g.cost_cents) c FROM item_recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id = ?').get(d.id).c || 0;
       const before = cost - d.qty * (newC - oldC);
-      return { id: d.id, name: d.name, priceCents: d.price_cents, costBefore: Math.round(before), costNow: Math.round(cost), lostCents: Math.round(cost - before), marginPctBefore: d.price_cents ? Math.round((1 - before / d.price_cents) * 100) : 0, marginPctNow: d.price_cents ? Math.round((1 - cost / d.price_cents) * 100) : 0 };
+      const keep = keepMarginPrice(d.price_cents, Math.round(before), Math.round(cost));
+      return { id: d.id, name: d.name, priceCents: d.price_cents, costBefore: Math.round(before), costNow: Math.round(cost), lostCents: Math.round(cost - before), marginPctBefore: d.price_cents ? Math.round((1 - before / d.price_cents) * 100) : 0, marginPctNow: d.price_cents ? Math.round((1 - cost / d.price_cents) * 100) : 0,
+        suggestCents: keep, suggestUpCents: keep === null ? null : keep - d.price_cents };
     });
   }
   function scanCosts() {
@@ -324,7 +335,10 @@ export function registerPlus({ app, staff, io, h }) {
         const hit = dishesFor(g.id, last.new_cents, g.cost_cents);
         const usd = (c) => `$${(c / 100).toFixed(2)}`;
         const affects = hit.length ? `Affects: ${hit.slice(0, 3).map((d) => `${d.name} (now ${usd(d.costNow)} a plate)`).join(', ')}${hit.length > 3 ? ` and ${hit.length - 3} more` : ''}.` : 'No dishes use it yet.';
-        tellManagers(`${getSettings().business_name}: ${g.name} went up ${Math.round(up)}%`, `${usd(last.new_cents)} → ${usd(g.cost_cents)} per ${g.unit}. ${affects} See Price watch in Purchasing.`, '/purchasing', `cost-${g.id}`);
+        // "To keep Wings at a 68% margin: $14.25, up $0.50."
+        const tip = hit.find((d) => d.suggestCents !== null);
+        const keepLine = tip ? ` To keep ${tip.name} at a ${tip.marginPctBefore}% margin: ${usd(tip.suggestCents)}, up ${usd(tip.suggestUpCents)}.` : '';
+        tellManagers(`${getSettings().business_name}: ${g.name} went up ${Math.round(up)}%`, `${usd(last.new_cents)} → ${usd(g.cost_cents)} per ${g.unit}. ${affects}${keepLine} See Price watch in Purchasing.`, '/purchasing', `cost-${g.id}`);
       }
     }
   }

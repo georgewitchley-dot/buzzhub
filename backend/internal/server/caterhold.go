@@ -16,6 +16,9 @@ package server
 // No deposit yet: an active event (held, today or later) within the next catering_deposit_days days (setting, default 3,
 // 0 = off) that has a price but no payment shows in Needs you as "No deposit yet for <event>" (caterholdNoDeposit), and
 // owners and managers get one phone alert per event (autopilot job "catering deposits", deposit_warned_at remembers it).
+// Book again: POST /catering-holds/:id/copy makes a new held event on another date with the same ingredients, price
+// (no payments) and prep day, named "<name> (again)" unless a name is given. The list says how many times each event
+// was booked (timesBooked), counting "<name> (again)" with "<name>".
 // (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040, the price and
 // payments by 0044, deposit_warned_at by 0047.)
 
@@ -278,8 +281,19 @@ func (c *C) caterholdViewID(id any) (M, error) {
 	return c.caterholdView(h, opsToday(c))
 }
 
+// caterholdBaseName: "Wedding lunch (again)" -> "Wedding lunch": copies count with the event they came from.
+func caterholdBaseName(n string) string { return strings.TrimSuffix(n, " (again)") }
+
 func (c *C) caterholdList() (M, error) {
 	today := opsToday(c)
+	names, err := c.All(`SELECT name FROM catering_holds`)
+	if err != nil {
+		return nil, err
+	}
+	times := map[string]int{}
+	for _, r := range names {
+		times[caterholdBaseName(str(r["name"]))]++
+	}
 	views := func(q string) ([]M, error) {
 		rows, err := c.All(q)
 		if err != nil {
@@ -291,6 +305,11 @@ func (c *C) caterholdList() (M, error) {
 			if err != nil {
 				return nil, err
 			}
+			t := times[caterholdBaseName(str(r["name"]))]
+			if t == 0 {
+				t = 1
+			}
+			v["timesBooked"] = t
 			out = append(out, v)
 		}
 		return out, nil
@@ -467,6 +486,99 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
+		return c.JSON(v)
+	})
+	// Book again: a new event on another date with the same ingredients, price (no payments) and prep day.
+	rt.staff("POST /catering-holds/{id}/copy", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("eventDate", valid.String().Max(20).Default(""), "name", valid.String().Max(200).Default("")))
+		if err != nil {
+			return err
+		}
+		x, err := hold(c)
+		if err != nil {
+			return err
+		}
+		src := str(x["name"])
+		name := strings.TrimSpace(str(b["name"]))
+		if name == "" {
+			name = src
+			if !strings.HasSuffix(src, " (again)") {
+				name = src + " (again)"
+			}
+		}
+		if len(utf16.Encode([]rune(name))) > 80 {
+			return bad("Keep the event name under 80 characters")
+		}
+		ev := str(b["eventDate"])
+		if !caterholdValidDay(ev) {
+			return bad("Pick the event date")
+		}
+		today := opsToday(c)
+		if ev < today {
+			return bad("Pick today or a later date")
+		}
+		if ev > addDays(today, 366) {
+			return bad("Pick a date within a year")
+		}
+		lines, err := c.All(`SELECT * FROM catering_hold_lines WHERE hold_id = ? AND qty > 0 ORDER BY id`, x["id"])
+		if err != nil {
+			return err
+		}
+		type line struct {
+			g   store.Row
+			qty float64
+		}
+		ings := []line{}
+		leftOut := []any{}
+		for _, l := range lines {
+			g, err := c.One(`SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1`, l["ingredient_id"])
+			if err != nil {
+				return err
+			}
+			if g == nil {
+				leftOut = append(leftOut, l["name"])
+				continue
+			}
+			ings = append(ings, line{g: g, qty: f64(l["qty"])})
+		}
+		if len(ings) == 0 {
+			return bad("None of the ingredients for this event are on the list any more, so there is nothing to set aside")
+		}
+		prepDay := 0
+		if i64(x["prep_day_before"]) == 1 {
+			prepDay = 1
+		}
+		var price any
+		if x["price_cents"] != nil {
+			price = i64(x["price_cents"])
+		}
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents) VALUES (?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price)
+		if err != nil {
+			return err
+		}
+		ids := []any{}
+		for _, y := range ings {
+			if _, err := c.Run(`INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)`, res.LastID, y.g["id"], y.g["name"], y.g["unit"], y.qty); err != nil {
+				return err
+			}
+			ids = append(ids, y.g["id"])
+		}
+		if err := lowCheck(c, ids); err != nil {
+			return err
+		}
+		word := "ingredients"
+		if len(ings) == 1 {
+			word = "ingredient"
+		}
+		if err := c.Audit("catering.hold_copy", fmt.Sprintf("%s on %s: booked again from %s (%s), %d %s", name, ev, src, str(x["event_date"]), len(ings), word)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(res.LastID)
+		if err != nil {
+			return err
+		}
+		v["leftOut"] = leftOut
 		return c.JSON(v)
 	})
 	rt.staff("POST /catering-holds/deposit-check", "manager", func(c *C) error {

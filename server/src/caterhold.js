@@ -15,6 +15,9 @@
 // No deposit yet: an active event (held, today or later) within the next catering_deposit_days days (setting, default 3,
 // 0 = off) that has a price but no payment shows in Needs you as "No deposit yet for <event>" (h.cateringNoDeposit), and
 // owners and managers get one phone alert per event (autopilot job "catering deposits", deposit_warned_at remembers it).
+// Book again: POST /catering-holds/:id/copy makes a new held event on another date with the same ingredients, price
+// (no payments) and prep day, named "<name> (again)" unless a name is given. The list says how many times each event
+// was booked (timesBooked), counting "<name> (again)" with "<name>".
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
@@ -45,6 +48,8 @@ const r2 = (x) => Math.round(x * 100) / 100;
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const validDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T12:00:00Z`)) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
 const usd = (c) => `$${(c / 100).toFixed(2)}`;
+/** "Wedding lunch (again)" -> "Wedding lunch": copies count with the event they came from. */
+const baseName = (n) => (n.endsWith(' (again)') ? n.slice(0, -8) : n);
 const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || null : null);
 
 /** What active holds set aside, per ingredient: Map(ingredientId -> { qty, holds: [{ holdId, name, eventDate, qty }] }).
@@ -158,8 +163,11 @@ export function registerCaterHold({ staff, h }) {
 
   const list = () => {
     const today = localToday();
-    const open = db.prepare("SELECT * FROM catering_holds WHERE status = 'held' ORDER BY event_date, id").all().map((x) => holdView(x, today));
-    const done = db.prepare("SELECT * FROM catering_holds WHERE status <> 'held' ORDER BY id DESC LIMIT 20").all().map((x) => holdView(x, today));
+    const times = new Map();
+    for (const r of db.prepare('SELECT name FROM catering_holds').all()) times.set(baseName(r.name), (times.get(baseName(r.name)) || 0) + 1);
+    const view = (x) => ({ ...holdView(x, today), timesBooked: times.get(baseName(x.name)) || 1 });
+    const open = db.prepare("SELECT * FROM catering_holds WHERE status = 'held' ORDER BY event_date, id").all().map(view);
+    const done = db.prepare("SELECT * FROM catering_holds WHERE status <> 'held' ORDER BY id DESC LIMIT 20").all().map(view);
     return { today, releaseDays: HOLD_RELEASE_DAYS, depositDays: depositDays(), holds: open, done };
   };
   const hold = (req) => { const x = db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(idParam(req)); if (!x) throw err('Not found', 404); return x; };
@@ -191,6 +199,32 @@ export function registerCaterHold({ staff, h }) {
     lowCheck(ings.map((x) => x.g.id));
     audit(req.user, 'catering.hold', `${name} on ${b.eventDate}: ${ings.length} ingredient${ings.length === 1 ? '' : 's'}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(id)));
+  });
+  // Book again: a new event on another date with the same ingredients, price (no payments) and prep day.
+  staff.post('/catering-holds/:id/copy', mgr, (req, res) => {
+    const b = parse(z.object({ eventDate: z.string().max(20).default(''), name: z.string().max(200).default('') }), req.body);
+    const x = hold(req);
+    const name = b.name.trim() || (x.name.endsWith(' (again)') ? x.name : `${x.name} (again)`);
+    if (name.length > 80) throw err('Keep the event name under 80 characters');
+    if (!validDay(b.eventDate)) throw err('Pick the event date');
+    const today = localToday();
+    if (b.eventDate < today) throw err('Pick today or a later date');
+    if (b.eventDate > addDays(today, 366)) throw err('Pick a date within a year');
+    const ings = []; const leftOut = [];
+    for (const l of db.prepare('SELECT * FROM catering_hold_lines WHERE hold_id = ? AND qty > 0 ORDER BY id').all(x.id)) {
+      const g = db.prepare('SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1').get(l.ingredient_id);
+      if (g) ings.push({ g, qty: l.qty }); else leftOut.push(l.name);
+    }
+    if (!ings.length) throw err('None of the ingredients for this event are on the list any more, so there is nothing to set aside');
+    const id = db.transaction(() => {
+      const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents) VALUES (?,?,?,?,?)')
+        .run(name, b.eventDate, req.user.id, x.prep_day_before === 1 ? 1 : 0, x.price_cents ?? null).lastInsertRowid);
+      for (const y of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, y.g.id, y.g.name, y.g.unit, y.qty);
+      return hid;
+    })();
+    lowCheck(ings.map((y) => y.g.id));
+    audit(req.user, 'catering.hold_copy', `${name} on ${b.eventDate}: booked again from ${x.name} (${x.event_date}), ${ings.length} ingredient${ings.length === 1 ? '' : 's'}`, clientIp(req)); notifyStaff('menu');
+    res.json({ ...holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(id)), leftOut });
   });
   staff.post('/catering-holds/check', mgr, (req, res) => {
     const released = holdReleaseSweep();
