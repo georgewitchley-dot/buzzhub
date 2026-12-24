@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 )
@@ -592,9 +593,16 @@ func schedcheckHourRange(h1, h2 int) string {
 
 // schedcheckWarnings is scheduleWarnings(ws): runs of hours with too few people, and a labor forecast over target.
 func (c *C) schedcheckWarnings(weekStart string) ([]string, error) {
+	w, _, err := c.schedcheckWarningsFull(weekStart)
+	return w, err
+}
+
+// schedcheckWarningsFull is scheduleWarningsFull(ws): the same warnings, plus (when the week's labor is over target)
+// the suggested cuts for each day over target.
+func (c *C) schedcheckWarningsFull(weekStart string) ([]string, []M, error) {
 	chk, err := c.schedcheckBuild(weekStart)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []string{}
 	for _, d := range chk["days"].([]M) {
@@ -623,7 +631,63 @@ func (c *C) schedcheckWarnings(weekStart string) ([]string, error) {
 	if w["over"].(bool) {
 		out = append(out, fmt.Sprintf("Labor forecast %s%% vs target %s%%", strconv.FormatFloat(w["pct"].(float64), 'f', -1, 64), strconv.FormatFloat(labor["targetPct"].(float64), 'f', -1, 64)))
 	}
-	return out, nil
+	cuts := []M{}
+	if w["over"].(bool) {
+		for _, d := range labor["days"].([]M) {
+			list, _ := d["cuts"].([]M)
+			for _, x := range list {
+				cuts = append(cuts, M{"day": d["date"], "dayName": d["name"], "scheduleId": x["scheduleId"], "name": x["name"], "newStart": x["newStart"], "newEnd": x["newEnd"],
+					"savesCents": x["savesCents"], "text": x["text"]})
+			}
+		}
+	}
+	return out, cuts, nil
+}
+
+var schedcheckMonths = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+// schedcheckRangeText is shiftRangeText(start, end): "4–10 pm", "4–8:30 pm", "11 am–1 pm" for two 'HH:MM' times.
+func schedcheckRangeText(start, end string) string {
+	p := func(hm string) (string, string) {
+		h, m := 0, 0
+		if len(hm) >= 5 {
+			h, _ = strconv.Atoi(hm[0:2])
+			m, _ = strconv.Atoi(hm[3:5])
+		}
+		n := h % 12
+		if n == 0 {
+			n = 12
+		}
+		t := strconv.Itoa(n)
+		if m != 0 {
+			t += fmt.Sprintf(":%02d", m)
+		}
+		if h%24 < 12 {
+			return t, "am"
+		}
+		return t, "pm"
+	}
+	at, aap := p(start)
+	bt, bap := p(end)
+	if aap == bap {
+		return fmt.Sprintf("%s–%s %s", at, bt, bap)
+	}
+	return fmt.Sprintf("%s %s–%s %s", at, aap, bt, bap)
+}
+
+// schedcheckDayText is shiftDayText(d): ('Monday', 'Dec 28').
+func schedcheckDayText(d string) (string, string) {
+	if len(d) < 10 {
+		return "", ""
+	}
+	mo, _ := strconv.Atoi(d[5:7])
+	dd, _ := strconv.Atoi(d[8:10])
+	mon := ""
+	if mo >= 1 && mo <= 12 {
+		mon = schedcheckMonths[mo-1]
+	}
+	t, _ := time.Parse("2006-01-02", d[:10])
+	return t.Weekday().String(), fmt.Sprintf("%s %d", mon, dd)
 }
 
 func (a *App) registerScheduleCheck(rt *router) {
@@ -634,4 +698,15 @@ func (a *App) registerScheduleCheck(rt *router) {
 		}
 		return c.JSON(out)
 	})
+}
+
+// schedcheckSub is JS s.slice(a, b) for ASCII stamps.
+func schedcheckSub(s string, a, b int) string {
+	if a > len(s) {
+		return ""
+	}
+	if b > len(s) {
+		b = len(s)
+	}
+	return s[a:b]
 }

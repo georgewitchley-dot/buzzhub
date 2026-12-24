@@ -756,8 +756,23 @@ func (a *App) registerOps(rt *router) {
 		if err != nil {
 			return err
 		}
+		gone, err := c.One(`SELECT sc.start_local, sc.end_local, u.name FROM schedule sc LEFT JOIN users u ON u.id = sc.user_id WHERE sc.id=?`, id)
+		if err != nil {
+			return err
+		}
 		if _, err := c.Run(`DELETE FROM schedule WHERE id=?`, id); err != nil {
 			return err
+		}
+		if gone != nil {
+			sl, el := str(gone["start_local"]), str(gone["end_local"])
+			nm := str(gone["name"])
+			if nm == "" {
+				nm = "someone"
+			}
+			wd, md := schedcheckDayText(sl)
+			if err := c.Audit("schedule.remove", fmt.Sprintf("Removed %s's %s %s shift (%s)", nm, wd, schedcheckRangeText(schedcheckSub(sl, 11, 16), schedcheckSub(el, 11, 16)), md)); err != nil {
+				return err
+			}
 		}
 		c.Notify("shifts")
 		return c.OK()
