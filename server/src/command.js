@@ -291,10 +291,17 @@ export function registerCommand({ app, staff, h }) {
     const past = days.filter((d) => !d.today && d.goalCents > 0);
     return { days, streak, hitDays: past.filter((d) => d.hit).length, goalDays: past.length };
   };
+  // The same weekday a year ago (52 weeks back), when it had sales: "Last year: $X (up 12%)."
+  const lastYearText = (day, sales) => {
+    const ly = salesOn(shift(day, -364)).c;
+    if (ly <= 0) return '';
+    const pc = Math.round((Math.abs(sales - ly) * 100) / ly);
+    return ` Last year: ${usd(ly)}${pc === 0 ? ', the same' : ` (${sales >= ly ? 'up' : 'down'} ${pc}%)`}.`;
+  };
   const goalText = (day, goal, sales, streak) => {
     const pc = Math.round((sales * 100) / goal);
-    if (sales >= goal) return `${WD[wdOf(day)]}: ${usd(sales)}, goal ${usd(goal)}. Goal hit by ${usd(sales - goal)}${streak > 1 ? `, ${streak} days in a row` : ''}.`;
-    return `${WD[wdOf(day)]}: ${usd(sales)}, goal ${usd(goal)}. Missed by ${usd(goal - sales)} (${pc}% of the goal).`;
+    if (sales >= goal) return `${WD[wdOf(day)]}: ${usd(sales)}, goal ${usd(goal)}. Goal hit by ${usd(sales - goal)}${streak > 1 ? `, ${streak} days in a row` : ''}.${lastYearText(day, sales)}`;
+    return `${WD[wdOf(day)]}: ${usd(sales)}, goal ${usd(goal)}. Missed by ${usd(goal - sales)} (${pc}% of the goal).${lastYearText(day, sales)}`;
   };
   h.goalResultSweep = () => {
     const day = shift(localToday(), -1); const goal = goalOn(day);

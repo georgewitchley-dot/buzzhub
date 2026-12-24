@@ -1364,17 +1364,37 @@ func (c *C) commandGoalResults(n int) (M, error) {
 	return M{"days": days, "streak": streak, "hitDays": hitDays, "goalDays": goalDays}, nil
 }
 
-func commandGoalText(day string, goal, sales int64, streak int) string {
+// commandLastYearText is " Last year: $X (up 12%)." for the same weekday 52 weeks back, or "" without sales then.
+func commandLastYearText(sales, ly int64) string {
+	if ly <= 0 {
+		return ""
+	}
+	diff := sales - ly
+	if diff < 0 {
+		diff = -diff
+	}
+	pc := int64(math.Floor(float64(diff*100)/float64(ly) + 0.5))
+	if pc == 0 {
+		return " Last year: " + commandUSD(ly) + ", the same."
+	}
+	dir := "up"
+	if sales < ly {
+		dir = "down"
+	}
+	return fmt.Sprintf(" Last year: %s (%s %d%%).", commandUSD(ly), dir, pc)
+}
+
+func commandGoalText(day string, goal, sales, ly int64, streak int) string {
 	name := commandWeekdays[commandWdOf(day)]
 	if sales >= goal {
 		s := fmt.Sprintf("%s: %s, goal %s. Goal hit by %s", name, commandUSD(sales), commandUSD(goal), commandUSD(sales-goal))
 		if streak > 1 {
 			s += fmt.Sprintf(", %d days in a row", streak)
 		}
-		return s + "."
+		return s + "." + commandLastYearText(sales, ly)
 	}
 	pc := int64(math.Floor(float64(sales*100)/float64(goal) + 0.5))
-	return fmt.Sprintf("%s: %s, goal %s. Missed by %s (%d%% of the goal).", name, commandUSD(sales), commandUSD(goal), commandUSD(goal-sales), pc)
+	return fmt.Sprintf("%s: %s, goal %s. Missed by %s (%d%% of the goal).", name, commandUSD(sales), commandUSD(goal), commandUSD(goal-sales), pc) + commandLastYearText(sales, ly)
 }
 
 // commandGoalSweep pushes owners and managers once about yesterday against its goal; it answers 1 when it sent.
@@ -1400,7 +1420,11 @@ func (c *C) commandGoalSweep() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	text := commandGoalText(day, goal, sales, streak)
+	ly, _, err := c.commandSalesOn(addDays(day, -364))
+	if err != nil {
+		return 0, err
+	}
+	text := commandGoalText(day, goal, sales, ly, streak)
 	r, err := c.Run(`INSERT OR IGNORE INTO command_goal_results (day, goal_cents, sales_cents, text, at) VALUES (?, ?, ?, ?, ?)`, day, goal, sales, text, store.Now())
 	if err != nil || r.Changes == 0 {
 		return 0, err
