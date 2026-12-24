@@ -45,6 +45,20 @@ export function registerTeamDesk({ staff, h }) {
     const shifts = done.map((s) => ({ day: localDateOf(s.clock_in), in: localHMOf(s.clock_in), out: localHMOf(s.clock_out), breakMinutes: s.break_minutes || 0, hours: r2(hoursOf(s)) }));
     return { shifts, hours: r2(done.reduce((a, s) => a + hoursOf(s), 0)), stillOpen: rows.length - done.length };
   };
+  // Pay weeks that start on Sunday: before that change, payroll_week_start 0 was read as Monday, so a sign-off saved then
+  // has a Monday week (the day after this week's Sunday). The person is asked to sign the Sunday-Saturday week again;
+  // a one-line note says why. who: null for the person themselves ("You signed"), else their name (manager's view).
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dayLabel = (d) => { const t = new Date(`${d}T12:00:00Z`); return `${DOW[t.getUTCDay()]} ${MON[t.getUTCMonth()]} ${t.getUTCDate()}`; };
+  const oldWeekNote = (uid, week, who) => {
+    if (payWeekStartDow() !== 0) return null;
+    const old = addDays(week, 1);
+    if (!db.prepare('SELECT 1 FROM timesheet_signoffs WHERE week = ? AND user_id = ?').get(old, uid)) return null;
+    const span = `${dayLabel(old)}–${dayLabel(addDays(old, 6))}`;
+    return { week: old, text: who ? `Pay weeks now start on Sunday, so this week is counted Sunday to Saturday. ${who} signed ${span} before the change.`
+      : `Your pay week now starts on Sunday, so this week is counted Sunday to Saturday. You signed ${span} before the change.` };
+  };
   // On the clock-in screen: last week's hours until the person confirms or questions them.
   h.timesheetFor = (uid) => {
     if (getSettings().timesheet_signoff !== '1') return null;
@@ -52,7 +66,7 @@ export function registerTeamDesk({ staff, h }) {
     if (db.prepare('SELECT 1 FROM timesheet_signoffs WHERE week = ? AND user_id = ?').get(week, uid)) return null;
     const w = weekShifts(uid, week);
     if (!w.shifts.length) return null;
-    return { week, to: addDays(week, 6), ...w };
+    return { week, to: addDays(week, 6), ...w, overlapsOldWeek: oldWeekNote(uid, week, null) };
   };
   h.timesheetSign = (user, body) => {
     const b = parse(z.object({ ok: z.boolean(), note: z.string().trim().max(300).default('') }).refine((x) => x.ok || x.note, { message: "Say what's wrong", path: ['note'] }), body);
@@ -70,7 +84,7 @@ export function registerTeamDesk({ staff, h }) {
       const s = db.prepare('SELECT t.*, r.name resolver FROM timesheet_signoffs t LEFT JOIN users r ON r.id = t.resolved_by WHERE t.week = ? AND t.user_id = ?').get(week, p.id);
       const status = !s ? 'waiting' : s.ok ? 'signed' : s.resolved_at ? 'resolved' : 'questioned';
       return { userId: p.id, name: p.name, hours: w.hours, shifts: w.shifts, stillOpen: w.stillOpen, status, note: s?.note || '', signedAt: s?.at || null, signedHours: s ? s.hours : null,
-        changed: !!s && r2(s.hours) !== w.hours, resolvedBy: s?.resolver || null, resolveNote: s?.resolve_note || '' };
+        changed: !!s && r2(s.hours) !== w.hours, resolvedBy: s?.resolver || null, resolveNote: s?.resolve_note || '', overlapsOldWeek: s ? null : oldWeekNote(p.id, week, p.name) };
     }).sort((a, b) => cmp(a.name, b.name) || a.userId - b.userId);
     const count = (st) => list.filter((x) => x.status === st).length;
     res.json({ week, to: addDays(week, 6), on: getSettings().timesheet_signoff === '1', counts: { signed: count('signed'), questioned: count('questioned'), resolved: count('resolved'), waiting: count('waiting') }, list });

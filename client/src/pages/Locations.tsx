@@ -58,7 +58,7 @@ function LaborByLocation() {
       </ul>
       <div style={{ overflowX: 'auto' }}>
         <table className="list">
-          <thead><tr><th>Location</th><th>Target</th><th>Today</th><th>This week so far</th><th>Last week</th><th>Rest of this week (schedule)</th></tr></thead>
+          <thead><tr><th>Location</th><th>Target</th><th>Today</th><th>This week so far</th><th>Last week</th><th>Rest of this week (schedule)</th><th>Suggested target</th></tr></thead>
           <tbody>
             {d.locations.map((l) => (
               <tr key={l.slug}>
@@ -68,6 +68,7 @@ function LaborByLocation() {
                 <LaborCell x={l.week} cur={l.currency} />
                 <LaborCell x={l.lastWeek} cur={l.currency} />
                 {l.rest ? <LaborCell x={{ ...l.rest, over: l.rest.pct !== null && l.rest.pct > l.targetPct }} cur={l.currency} /> : <td className="dim">Week ends today</td>}
+                <td title={l.suggest?.text || ''}>{l.suggest?.suggestedPct != null ? <>{l.suggest.suggestedPct}%<div className="dim" style={{ fontSize: 12.5 }}>{l.suggest.lowPct === l.suggest.highPct ? `ran at ${l.suggest.lowPct}%` : `ran ${l.suggest.lowPct}–${l.suggest.highPct}%`}, met target {l.suggest.metWeeks} of {l.suggest.weeksWithSales} weeks</div></> : <span className="dim">Not enough sales yet</span>}</td>
               </tr>
             ))}
           </tbody>

@@ -177,9 +177,25 @@ func (c *C) timeclockCard(uid int64) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	// last night's shift that runs past midnight and is still going: shown first, marked lastNight
+	night, err := c.All(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local, id`, uid, addDays(today, -1))
+	if err != nil {
+		return nil, err
+	}
+	nowMin, _ := timeclockWallMin(time.Now().In(loadTZ(tz)).Format("2006-01-02 15:04"))
 	schedOut := []M{}
+	for _, x := range night {
+		st, en := str(x["start_local"]), str(x["end_local"])
+		if len(st) < 16 || len(en) < 16 || !(en[11:16] <= st[11:16]) {
+			continue
+		}
+		if e, ok := timeclockWallMin(today + " " + en[11:16]); !ok || e <= nowMin {
+			continue
+		}
+		schedOut = append(schedOut, M{"start": st[11:], "end": en[11:], "nextDay": true, "position": str(x["role_note"]), "lastNight": true})
+	}
 	for _, x := range sched {
-		schedOut = append(schedOut, M{"start": teamSlice(str(x["start_local"]), 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "nextDay": timeclockEndsNextDay(x), "position": str(x["role_note"])})
+		schedOut = append(schedOut, M{"start": teamSlice(str(x["start_local"]), 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "nextDay": timeclockEndsNextDay(x), "position": str(x["role_note"]), "lastNight": false})
 	}
 	next, err := c.One(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND start_local > ? ORDER BY start_local LIMIT 1`, uid, today+" "+c.timeclockLocalHM())
 	if err != nil {
@@ -230,13 +246,20 @@ func (c *C) timeclockPunch(u *auth.User, action, ip, source string) (M, error) {
 		if _, err := c.Run(`INSERT INTO shifts (user_id, clock_in, source) VALUES (?, ?, ?)`, u.ID, t, source); err != nil {
 			return nil, err
 		}
-		sched, err := c.One(`SELECT start_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1`, u.ID, c.teamToday())
+		// the shift being clocked into: today's, or last night's that runs past midnight (the one covering now, else the nearest)
+		now := time.Now().In(loadTZ(c.teamTZ())).Format("2006-01-02 15:04")
+		sched, err := c.timeclockShiftNow(u.ID, c.teamToday(), now)
 		if err != nil {
 			return nil, err
 		}
 		late := 0
+		var shiftStart any
 		if sched != nil {
-			late = toMin(c.timeclockLocalHM()) - toMin(teamSlice(str(sched["start_local"]), 11, 99))
+			st := str(sched.row["start_local"])[:16]
+			a, _ := timeclockWallMin(st)
+			n, _ := timeclockWallMin(now)
+			late = int(n - a)
+			shiftStart = st
 		}
 		detail := source
 		if late > 5 {
@@ -252,7 +275,7 @@ func (c *C) timeclockPunch(u *auth.User, action, ip, source string) (M, error) {
 		if late < -15 {
 			early = -late
 		}
-		return M{"action": "in", "lateMinutes": lm, "early": early}, nil
+		return M{"action": "in", "lateMinutes": lm, "early": early, "shiftStart": shiftStart}, nil
 	}
 	if cur == nil {
 		return nil, conflict(timeclockFirst(u.Name) + " is not clocked in")

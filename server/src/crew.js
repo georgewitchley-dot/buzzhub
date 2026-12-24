@@ -45,7 +45,7 @@ const dist = (a, b, c, d) => { const R = 6371000; const r = Math.PI / 180; const
 export function overtimeRisk(uid) {
   const s = getSettings(); if (s.ot_guard !== '1') return null;
   const c = timeCard(uid); const ot = c.overtimeAt;
-  const planned = c.scheduledToday.reduce((h, x) => { let m = mins(x.end) - mins(x.start); if (m < 0) m += 1440; return h + m / 60; }, 0);
+  const planned = c.scheduledToday.filter((x) => !x.lastNight).reduce((h, x) => { let m = mins(x.end) - mins(x.start); if (m < 0) m += 1440; return h + m / 60; }, 0);
   const projected = c.weekHours + planned;
   if (c.weekHours >= ot - 0.01 || projected > ot + 0.01) return { weekHours: c.weekHours, projected: Math.round(projected * 10) / 10, overtimeAt: ot, already: c.weekHours >= ot - 0.01 };
   return null;

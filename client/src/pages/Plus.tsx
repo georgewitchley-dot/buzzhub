@@ -414,6 +414,26 @@ export function Goals() {
 }
 
 /* ================= Settings panel ================= */
+/** Owners: a labor target suggested from the last 12 weeks of actual labor %, with a button to use it. */
+function LaborTargetSuggest({ f, setF }: { f?: any; setF?: any; }) {
+  const toast = useToast();
+  const [d, setD] = useState<any>(null);
+  useEffect(() => { api('/staff/labor-target/suggest').then(setD).catch(() => setD(null)); }, [f.labor_target_pct]);
+  if (!d || !d.text) return null;
+  const use = (pct) => api('/staff/settings', { method: 'PUT', body: { labor_target_pct: pct } })
+    .then(() => { setF({ ...f, labor_target_pct: String(pct) }); toast(`Labor target set to ${pct}%`, 'ok'); }).catch((e) => toast(e.message, 'err'));
+  const saved = Number(d.targetPct);
+  return (
+    <div className="panel" style={{ padding: 10, fontSize: 14 }}>
+      <span>{d.text}</span>
+      {d.suggestedPct !== null && d.suggestedPct !== saved && <div className="row" style={{ gap: 8, marginTop: 8 }}>
+        <button className="btn sm primary" onClick={() => use(d.suggestedPct)}>Use {d.suggestedPct}%</button>
+        {d.stretchPct !== null && d.stretchPct !== saved && <button className="btn sm" onClick={() => use(d.stretchPct)}>Use {d.stretchPct}% (stretch)</button>}
+      </div>}
+    </div>
+  );
+}
+
 export function FloorPanel({ f, setF }: { f?: any; setF?: any; }) {
   const toast = useToast();
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -429,6 +449,7 @@ export function FloorPanel({ f, setF }: { f?: any; setF?: any; }) {
       <label className="field"><span>Alert when an ingredient's cost goes up by (%)</span><input className="input" type="number" min={1} max={100} value={f.price_watch_pct} onChange={set('price_watch_pct')} /></label>
       <div className="row"><label className="field grow"><span>Labor target (% of sales)</span><input className="input" type="number" min={5} max={80} value={f.labor_target_pct} onChange={set('labor_target_pct')} /></label>
         <label className="field grow"><span>Each booking holds a table for (minutes)</span><input className="input" type="number" min={15} max={600} value={f.booking_duration_minutes} onChange={set('booking_duration_minutes')} /></label></div>
+      <LaborTargetSuggest f={f} setF={setF} />
       <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.labor_alerts === '1'} onChange={(e) => setF({ ...f, labor_alerts: e.target.checked ? '1' : '0' })} /> Alert managers when labor runs well over target</label>
       <div className="row"><label className="row grow" style={{ fontSize: 14 }}><input type="checkbox" checked={f.online_schedule === '1'} onChange={(e) => setF({ ...f, online_schedule: e.target.checked ? '1' : '0' })} /> Let online customers order for a later time</label>
         <label className="field"><span>Up to (days ahead)</span><input className="input" style={{ width: 90 }} type="number" min={1} max={60} value={f.online_schedule_days} onChange={set('online_schedule_days')} /></label>

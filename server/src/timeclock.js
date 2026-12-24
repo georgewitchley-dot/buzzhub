@@ -72,10 +72,15 @@ export function timeCard(uid) {
   const todayH = rows.filter((x) => !x.clock_out || x.clock_out >= t0).reduce((h, x) => h + Math.max(0, hoursBetween(x.clock_in < t0 ? t0 : x.clock_in, x.clock_out) - breakMin(x) / 60), 0);
   const weekH = rows.reduce((h, x) => h + Math.max(0, hoursBetween(x.clock_in < a ? a : x.clock_in, x.clock_out) - breakMin(x) / 60), 0);
   const sched = db.prepare('SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local').all(uid, today);
+  // last night's shift that runs past midnight and is still going: shown first, marked lastNight
+  const now = localStampNow();
+  const night = db.prepare('SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local, id').all(uid, addDays(today, -1))
+    .filter((x) => x.start_local?.length >= 16 && x.end_local?.length >= 16 && endsNextDay(x) && wallMin(`${today} ${x.end_local.slice(11, 16)}`) > wallMin(now));
   const next = db.prepare("SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND start_local > ? ORDER BY start_local LIMIT 1").get(uid, `${today} ${localHM()}`);
   const cur = openShift(uid);
   const ot = Number(s.ot_weekly_hours) || 40;
-  return { todayHours: r2(todayH), weekHours: r2(weekH), weekStart, overtimeAt: ot, overtimeHours: r2(Math.max(0, weekH - ot)), scheduledToday: sched.map((x) => ({ start: x.start_local.slice(11), end: x.end_local.slice(11), nextDay: endsNextDay(x), position: x.role_note || '' })),
+  return { todayHours: r2(todayH), weekHours: r2(weekH), weekStart, overtimeAt: ot, overtimeHours: r2(Math.max(0, weekH - ot)), scheduledToday: [...night.map((x) => ({ start: x.start_local.slice(11), end: x.end_local.slice(11), nextDay: true, position: x.role_note || '', lastNight: true })),
+    ...sched.map((x) => ({ start: x.start_local.slice(11), end: x.end_local.slice(11), nextDay: endsNextDay(x), position: x.role_note || '', lastNight: false }))],
     next: next ? { start: next.start_local, end: next.end_local.slice(11), nextDay: endsNextDay(next), position: next.role_note || '' } : null,
     clockedIn: Boolean(cur), since: cur?.clock_in || null, onBreak: Boolean(cur?.break_started), breakMinutes: cur ? Math.round(breakMin(cur)) : 0,
     recent: db.prepare("SELECT clock_in, clock_out, break_minutes FROM shifts WHERE user_id = ? AND clock_out IS NOT NULL ORDER BY id DESC LIMIT 5").all(uid).map((x) => ({ in: x.clock_in, out: x.clock_out, hours: r2(worked(x)) })) };
@@ -88,10 +93,11 @@ export function punch(user, action, ip, source = 'clock') {
   if (action === 'in') {
     if (cur) throw err(`${user.name.split(' ')[0]} is already clocked in`, 409);
     db.prepare('INSERT INTO shifts (user_id, clock_in, source) VALUES (?, ?, ?)').run(user.id, t, source);
-    const sched = db.prepare('SELECT start_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1').get(user.id, localToday());
-    let late = 0; if (sched) { const [h, m] = sched.start_local.slice(11).split(':').map(Number); const [nh, nm] = localHM().split(':').map(Number); late = nh * 60 + nm - (h * 60 + m); }
+    // the shift being clocked into: today's, or last night's that runs past midnight (the one covering now, else the nearest)
+    const now = localStampNow(); const sched = shiftNow(user.id, localToday(), now);
+    const late = sched ? wallMin(now) - wallMin(sched.start_local.slice(0, 16)) : 0;
     audit(user, 'shift.in', `${source}${late > 5 ? `, ${late} min late` : ''}`, ip);
-    return { action: 'in', lateMinutes: late > 5 ? late : 0, early: late < -15 ? -late : 0 };
+    return { action: 'in', lateMinutes: late > 5 ? late : 0, early: late < -15 ? -late : 0, shiftStart: sched ? sched.start_local.slice(0, 16) : null };
   }
   if (!cur) throw err(`${user.name.split(' ')[0]} is not clocked in`, 409);
   if (action === 'break_start') {
