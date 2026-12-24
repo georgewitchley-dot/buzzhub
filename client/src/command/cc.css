@@ -314,3 +314,17 @@ input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rg
 
 /* Round 47: suggested goals */
 .suggest-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; }
+
+/* Round 48: special days, week against last year */
+.goal-note { color: var(--info); }
+.yoy { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.yoy-d { display: flex; flex-direction: column; gap: 4px; font-size: .85em; }
+.yoy-d.now span { font-weight: 700; }
+.yoy-d.future { opacity: .55; }
+.yoy-d i { display: block; height: 8px; border-radius: 4px; width: var(--w); min-width: 2px; }
+.yoy-this, .key-this { background: var(--info); }
+.yoy-last, .key-last { background: var(--faint); }
+.key-this, .key-last { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin: 0 4px 0 8px; }
+.ok-t { color: #1d7a3a; }
+
+.plain-list { list-style: none; margin: 0; padding: 0; }

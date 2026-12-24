@@ -60,9 +60,9 @@ const ICON: Record<string, string> = {
 type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
-  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -666,6 +666,7 @@ function WhenYouSell({ isOwner, busy, act }: any) {
             return (
               <div key={x.day} className={`goal-day ${x.goalCents ? (x.hit ? 'hit' : x.today ? 'now' : 'miss') : 'none'}`}>
                 <span>{x.weekday.slice(0, 3)}{x.today ? ' (today)' : ''}</span>
+                {x.note && <small className="goal-note">{x.note}</small>}
                 <b>{money(x.salesCents)}</b>
                 <small>{x.goalCents ? `goal ${money(x.goalCents)}` : 'no goal'}</small>
                 {x.lastYearCents > 0 && <small>last year {money(x.lastYearCents)}</small>}
@@ -703,7 +704,103 @@ function WhenYouSell({ isOwner, busy, act }: any) {
           </>
         )}
       </section>
+      <SpecialDays isOwner={isOwner} busy={busy} act={act} onChange={() => setGoals((g) => (g ? [...g] : g))} />
     </>
+  );
+}
+const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+function SpecialDays({ isOwner, busy, act, onChange }: any) {
+  const [days, setDays] = useState<any[] | null>(null);
+  const [day, setDay] = useState(''); const [amt, setAmt] = useState(''); const [note, setNote] = useState('');
+  useEffect(() => { api('/staff/command/goals').then((r: any) => setDays(r.days || [])).catch(() => setDays([])); }, []);
+  const add = () => act('gday', async () => {
+    if (!day) throw new Error('Pick a date');
+    const cents = Math.round(Number(amt || 0) * 100);
+    if (!Number.isFinite(cents) || cents < 0) throw new Error('The goal must be a number');
+    const r: any = await api('/staff/command/goals/day', { method: 'PUT', body: { day, cents, note: note.trim() || undefined } });
+    setDays(r.days); setDay(''); setAmt(''); setNote(''); onChange();
+  }, 'Goal saved for that day');
+  const del = (d: string) => act(`gdel${d}`, async () => { const r: any = await api(`/staff/command/goals/day/${d}`, { method: 'DELETE' }); setDays(r.days); onChange(); }, 'Back to the weekday goal');
+  return (
+    <section className="card"><h2>Goals for special days <small>a holiday, a game day, a private event</small></h2>
+      {!days ? <p className="row-m">Loading…</p> : !days.length ? <p className="empty">No special days set. The weekday goal applies every day.</p> : (
+        <ul className="plain-list">{days.map((x: any) => (
+          <li key={x.day} className="row"><div><b>{longDay(x.day)}</b>{x.note && <span className="row-m"> · {x.note}</span>}
+            <div className="row-m">{x.cents ? `Goal ${money(x.cents)}` : 'No goal that day'}{x.usualCents ? ` (usual ${WD_SHORT[new Date(`${x.day}T12:00:00Z`).getUTCDay()]} goal ${money(x.usualCents)})` : ''}</div></div>
+            {isOwner && <button className="ghost sm" disabled={busy === `gdel${x.day}`} onClick={() => del(x.day)}>Remove</button>}
+          </li>
+        ))}</ul>
+      )}
+      {isOwner && (
+        <div className="suggest-bar">
+          <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label="Date" />
+          <input inputMode="decimal" placeholder="Goal ($, 0 for none)" value={amt} onChange={(e) => setAmt(e.target.value.replace(/[^0-9.]/g, ''))} aria-label="Goal in dollars" />
+          <input placeholder="Note (optional)" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
+          <button disabled={busy === 'gday'} onClick={add}>Set goal</button>
+        </div>
+      )}
+    </section>
+  );
+}
+function VsLastYear() {
+  const [ago, setAgo] = useState(0); const [w, setW] = useState<any>(null); const [msg, setMsg] = useState('');
+  useEffect(() => {
+    let live = true; setW(null); setMsg('');
+    api(`/staff/command/week-vs-last-year?ago=${ago}`).then((r) => { if (live) setW(r); }).catch((e: any) => { if (live) setMsg(e?.message || 'Could not load the week'); });
+    return () => { live = false; };
+  }, [ago]);
+  const max = w ? Math.max(1, ...w.days.map((x: any) => Math.max(x.cents, x.lastYearCents))) : 1;
+  const t = w?.totals;
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>This week against last year <small>same weekdays, 52 weeks back</small></h2>
+        <select value={ago} onChange={(e) => setAgo(Number(e.target.value))} aria-label="Which week">
+          {[0, 1, 2, 3, 4, 8, 12].map((n) => <option key={n} value={n}>{n === 0 ? 'This week' : n === 1 ? 'Last week' : `${n} weeks ago`}</option>)}
+        </select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!w && !msg && <p className="row-m">Loading…</p>}
+      {w && (
+        <>
+          <p className="row-m">Week of {longDay(w.weekStart)}: <b>{money(t.cents)}</b> from {t.checks} checks{ago === 0 ? ' so far' : ''}, against {money(t.lastYearCents)} last year{t.changePct !== null ? <> (<b className={t.changePct >= 0 ? 'ok-t' : 'warn-t'}>{t.changePct >= 0 ? '▲' : '▼'} {Math.abs(t.changePct)}%</b>)</> : ' (no sales a year ago to compare)'}.</p>
+          <div className="yoy">{w.days.map((x: any) => (
+            <div key={x.day} className={`yoy-d ${x.today ? 'now' : ''} ${x.future ? 'future' : ''}`}>
+              <span>{x.weekday.slice(0, 3)}</span>
+              <i className="yoy-this" style={{ ['--w' as any]: `${(x.cents * 100) / max}%` }} aria-label={`This year ${money(x.cents)}`} />
+              <i className="yoy-last" style={{ ['--w' as any]: `${(x.lastYearCents * 100) / max}%` }} aria-label={`Last year ${money(x.lastYearCents)}`} />
+              <small>{x.future ? 'to come' : money(x.cents)} · {money(x.lastYearCents)}</small>
+            </div>
+          ))}</div>
+          <p className="row-m hours-key"><i className="key-this" /> this year <i className="key-last" /> last year</p>
+        </>
+      )}
+    </section>
+  );
+}
+function TipsPerHour() {
+  const [now, setNow] = useState<any>(null); const [base, setBase] = useState<any>(null); const [msg, setMsg] = useState('');
+  useEffect(() => {
+    Promise.all([api('/staff/tips/per-hour?weeks=1'), api('/staff/tips/per-hour?weeks=4')]).then(([a, b]: any) => { setNow(a); setBase(b); }).catch((e: any) => setMsg(e?.message || 'Could not load tips'));
+  }, []);
+  const ph = (c: number | null) => (c === null || c === undefined ? '–' : `${money(c)}/h`);
+  const diff = now && base && now.totals.perHourCents !== null && base.totals.perHourCents ? Math.round(((now.totals.perHourCents - base.totals.perHourCents) * 100) / base.totals.perHourCents) : null;
+  return (
+    <section className="card"><h2>Tips per hour worked <small>last 7 days against the last 4 weeks</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!now && !msg && <p className="row-m">Loading…</p>}
+      {now && base && (
+        <>
+          <div className="strip">
+            <div className="kpi"><span>Last 7 days</span><b>{ph(now.totals.perHourCents)}</b></div>
+            <div className="kpi"><span>Last 4 weeks</span><b>{ph(base.totals.perHourCents)}</b></div>
+            <div className="kpi"><span>Change</span><b className={diff === null ? '' : diff >= 0 ? 'ok-t' : 'warn-t'}>{diff === null ? '–' : `${diff >= 0 ? '▲' : '▼'} ${Math.abs(diff)}%`}</b></div>
+          </div>
+          <p className="row-m">{now.pooled ? 'Tips are pooled, so each person gets their share of the pool.' : 'Tips count for whoever took the order.'} {money(now.totals.tipsCents)} in tips over {now.totals.hours} hours worked.</p>
+          {now.people.length > 0 && <ol className="rank">{now.people.slice(0, 8).map((p: any, i: number) => <li key={p.userId}><span>{i + 1}</span><span>{p.name}</span><b>{ph(p.perHourCents)}</b></li>)}</ol>}
+          <p className="row-m">Full report by person and weekday: Tips page in the staff app.</p>
+        </>
+      )}
+    </section>
   );
 }
 function Sales({ d, section, busy, act, isOwner }: any) {
@@ -722,6 +819,7 @@ function Sales({ d, section, busy, act, isOwner }: any) {
     );
   }
   if (section === 'when') return <WhenYouSell isOwner={isOwner} busy={busy} act={act} />;
+  if (section === 'year') return <VsLastYear />;
   if (section === 'locations') {
     return (
       <section className="card"><h2>Your locations <small>today</small></h2>
@@ -876,6 +974,7 @@ function Menu({ d, section, busy, act }: any) {
 
 function Store({ d, section }: any) {
   const ov = d.ov;
+  if (section === 'tips') return <TipsPerHour />;
   if (section === 'close') {
     if (!ov) return <p className="empty">The last close isn't available right now.</p>;
     const cl = ov.close; const dr = cl.drawer;
