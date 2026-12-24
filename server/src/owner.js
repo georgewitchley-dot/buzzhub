@@ -8,6 +8,7 @@ import { dayBounds } from './ops.js';
 import { customerFromReq } from './security.js';
 import { every } from './autopilot.js';
 import { heldMap } from './caterhold.js';
+import { reportExtras, extrasText } from './otweeks.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -129,7 +130,8 @@ export function weeklyReport(weekStart) {
   };
   const now = sum(weekStart, end); const prev = sum(prevStart, addDays(weekStart, -1));
   let billsDue = []; try { billsDue = db.prepare("SELECT b.due_date, b.amount_cents - COALESCE((SELECT SUM(amount_cents) FROM bill_payments p WHERE p.bill_id = b.id),0) owed, s.name FROM supplier_bills b JOIN suppliers s ON s.id = b.supplier_id WHERE b.status = 'open' AND b.due_date <= ? ORDER BY b.due_date").all(addDays(end, 14)); } catch { /* none */ }
-  return { business: getSettings().business_name, from: weekStart, to: end, now, prev, changePct: prev.salesCents ? Math.round((now.salesCents - prev.salesCents) / prev.salesCents * 1000) / 10 : null, billsDue };
+  // Round 50: overtime, the void/refund/comp watch, menu mix and labor by location (otweeks.js), each null when there is nothing to say.
+  return { business: getSettings().business_name, from: weekStart, to: end, now, prev, changePct: prev.salesCents ? Math.round((now.salesCents - prev.salesCents) / prev.salesCents * 1000) / 10 : null, billsDue, ...reportExtras(weekStart, end) };
 }
 function tzOffsetMin() {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: currentTz(), timeZoneName: 'shortOffset' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
@@ -142,7 +144,8 @@ export function reportText(r) {
     `Average ticket: ${fmt(n.avgCents)}. Tips: ${fmt(n.tipsCents)}.`, `Labor: ${fmt(n.laborCents)} (${pp(n.laborPct)} of sales). Food cost: ${pp(n.foodCostPct)}. Waste: ${fmt(n.wasteCents)}.`,
     n.bestDay ? `Best day: ${n.bestDay}.` : '', n.rating?.n ? `Guest rating: ${n.rating.r} / 5 from ${n.rating.n} reviews.` : '', '',
     n.top.length ? `Top sellers: ${n.top.map((t) => `${t.name} (${t.q})`).join(', ')}.` : '',
-    r.billsDue.length ? `\nSupplier bills due in the next two weeks: ${r.billsDue.map((b) => `${b.name} ${fmt(b.owed)} on ${b.due_date}`).join('; ')}.` : ''].filter((x) => x !== '').join('\n');
+    r.billsDue.length ? `\nSupplier bills due in the next two weeks: ${r.billsDue.map((b) => `${b.name} ${fmt(b.owed)} on ${b.due_date}`).join('; ')}.` : '',
+    extrasText(r).length ? `\n${extrasText(r).join('\n')}` : ''].filter((x) => x !== '').join('\n');
 }
 const lastMonday = () => { const t = localToday(); const dow = new Date(`${t}T12:00:00Z`).getUTCDay(); return addDays(t, -((dow + 6) % 7) - 7); };
 

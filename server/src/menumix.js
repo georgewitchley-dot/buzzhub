@@ -48,8 +48,9 @@ function soldIn(from, to) {
 const keyOf = (itemId, name) => (itemId === null || itemId === undefined ? `name:${name}` : `item:${itemId}`);
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
-export function menuMix(periodIn) {
-  const { period, current, previous } = menuMixPeriods(periodIn, localToday());
+// range: { period, current, previous } to use instead of the named periods (the weekly owner report uses a 7-day one).
+export function menuMix(periodIn, range) {
+  const { period, current, previous } = range || menuMixPeriods(periodIn, localToday());
   const menu = new Map(db.prepare('SELECT id, name, category, active FROM menu_items').all().map((m) => [m.id, m]));
   const dishes = new Map();
   const dish = (itemId, name) => {

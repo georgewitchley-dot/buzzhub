@@ -96,6 +96,11 @@ func menumixByName(a, b *menumixDish) bool {
 
 func (c *C) menumix(periodIn string) (M, error) {
 	period, current, previous := menumixPeriods(periodIn, opsToday(c))
+	return c.menumixFor(period, current, previous)
+}
+
+// menumixFor is menuMix(periodIn, range) with the periods given (the weekly owner report uses a 7-day one).
+func (c *C) menumixFor(period string, current, previous M) (M, error) {
 	mrows, err := c.All(`SELECT id, name, category, active FROM menu_items ORDER BY id`)
 	if err != nil {
 		return nil, err

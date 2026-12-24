@@ -16,7 +16,7 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const r2 = (x) => Math.round(x * 100) / 100;
 
 /** Sales and labor for the days from..to (local dates) at the current location. */
-function period(from, to, target) {
+export function laborPeriod(from, to, target) {
   const sales = db.prepare("SELECT COALESCE(SUM(subtotal_cents - discount_cents),0) c FROM orders WHERE paid_at >= ? AND paid_at < ? AND status <> 'void'")
     .get(dayBounds(from).start, dayBounds(to).end).c;
   const p = payroll(from, to);
@@ -41,10 +41,10 @@ function locationLabor(slug, name, here) {
   const today = localToday();
   const sc = scheduleCheck(today);
   const ws = sc.thisWeek;
-  const week = period(ws, today, target);
+  const week = laborPeriod(ws, today, target);
   const out = {
     slug, name, current: slug === here, currency: s.currency, targetPct: target, weekStart: ws,
-    today: period(today, today, target), week, lastWeek: period(addDays(ws, -7), addDays(ws, -1), target),
+    today: laborPeriod(today, today, target), week, lastWeek: laborPeriod(addDays(ws, -7), addDays(ws, -1), target),
   };
   // what the schedule says for the days left this week, against what those days usually sell
   const left = sc.labor.days.filter((d) => d.date > today);
