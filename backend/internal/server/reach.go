@@ -599,7 +599,9 @@ func (a *App) registerReach(rt *router) {
 		base := c.PublicBase()
 		raw, err := os.ReadFile(filepath.Join(c.a.cfg.StaticDir, "index.html"))
 		if err != nil {
-			return err
+			// no built client next to the server: answer like every other page (Node skips the route then)
+			spa(c.a.cfg.StaticDir).ServeHTTP(c.W, c.R)
+			return nil
 		}
 		typ := "LocalBusiness"
 		switch s["business_type"] {
@@ -643,7 +645,7 @@ func (a *App) registerReach(rt *router) {
 		}
 		tags := `<title>` + esc.Replace(s["business_name"]) + `</title><meta name="description" content="` + esc.Replace(desc) + `"><meta property="og:title" content="` + esc.Replace(s["business_name"]) +
 			`"><meta property="og:description" content="` + esc.Replace(s["welcome_message"]) + `"><meta property="og:url" content="` + esc.Replace(base+"/go") + `">` + img +
-			`<script type="application/ld+json">` + strings.ReplaceAll(reachJSON(ld), "<", `<`) + `</script>`
+			`<script type="application/ld+json">` + strings.ReplaceAll(reachJSON(ld), "<", `\u003c`) + `</script>`
 		html := string(raw)
 		if loc := titleRE.FindStringIndex(html); loc != nil {
 			html = html[:loc[0]] + html[loc[1]:]

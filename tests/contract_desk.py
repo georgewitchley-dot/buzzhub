@@ -1,6 +1,36 @@
 from contractlib import *
 JN, JG = '/tmp/j5_n', '/tmp/j5_g'; SN, SG = '/tmp/j5_sn', '/tmp/j5_sg'
-login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', SN); login(G, '5791', SG)
+login(N, '8642', JN); login(G, '8642', JG)
+
+# The data this file needs (tests/fresh.sh makes all of it). Each server's own ids are looked up by name, and anything
+# missing (e.g. on bare first-run data) is made here the same way on both servers, so no id is assumed.
+def desk_ids(base, jar):
+    def look():
+        d = call(base, 'GET', '/api/staff/supplier-bills?status=all', jar=jar)[1]
+        ing = call(base, 'GET', '/api/staff/ingredients', jar=jar)[1]['ingredients']
+        users = call(base, 'GET', '/api/staff/users', jar=jar)[1]
+        locs = call(base, 'GET', '/api/staff/locations', jar=jar)[1]['locations']
+        return ({s['name']: s['id'] for s in d['suppliers']}, {b['number']: b['id'] for b in d['bills']},
+                {i['name']: i['id'] for i in ing}, {u['name']: u['id'] for u in users if u['active']}, [l['slug'] for l in locs])
+    sup, bills, ing, users, locs = look()
+    if 'Ana' not in users: call(base, 'POST', '/api/staff/users', {'name': 'Ana', 'role': 'staff', 'pin': '5791'}, jar=jar)
+    for name in ['Harbor Wholesale', 'Valley Produce']:
+        if name not in sup: call(base, 'POST', '/api/staff/suppliers', {'name': name}, jar=jar)
+    sup = look()[0]
+    if 'INV-1001' not in bills:
+        call(base, 'POST', '/api/staff/supplier-bills', {'supplierId': sup['Harbor Wholesale'], 'number': 'INV-1001', 'billDate': '2026-11-02', 'dueDate': '2026-11-30', 'amountCents': 48250, 'category': 'food'}, jar=jar)
+    for name, unit, cost in [('Burger bun', 'each', 45), ('Beef patty', 'each', 180)]:
+        if name not in ing:
+            iid = call(base, 'POST', '/api/staff/ingredients', {'name': name, 'unit': unit, 'costCents': cost, 'low': 5, 'par': 20, 'supplierId': sup['Harbor Wholesale']}, jar=jar)[1]['id']
+            call(base, 'POST', f'/api/staff/ingredients/{iid}/count', {'qty': 30, 'mode': 'set'}, jar=jar)
+    if 'uptown' not in locs: call(base, 'POST', '/api/staff/locations', {'name': 'Uptown', 'type': 'restaurant', 'copyTeam': True, 'copyMenu': True}, jar=jar)
+    sup, bills, ing, users, locs = look()
+    return {'s1': sup['Harbor Wholesale'], 's2': sup['Valley Produce'], 'bill': bills['INV-1001'], 'i1': ing['Burger bun'], 'i2': ing['Beef patty'], 'ana': users['Ana']}
+IN, IG = desk_ids(N, JN), desk_ids(G, JG)
+login(N, '5791', SN); login(G, '5791', SG)
+
+def per(method, path, body_n, body_g, jn=JN, jg=JG):
+    return call(N, method, path, body_n, jar=jn), call(G, method, path, body_g, jar=jg)
 
 def both(method, path, body=None, jn=JN, jg=JG):
     return call(N, method, path, body, jar=jn), call(G, method, path, body, jar=jg)
@@ -32,29 +62,34 @@ check('sales tax csv identical', code_n == code_g, (code_n[:300], code_g[:300]))
 # delivery credits
 same('credit bad body', *both('POST', '/api/staff/supplier-credits', {'supplierId': 'x', 'amountCents': 0, 'reason': 'nah'}))
 same('credit unknown supplier', *both('POST', '/api/staff/supplier-credits', {'supplierId': 999, 'amountCents': 100, 'reason': 'short'}))
-a, b = both('POST', '/api/staff/supplier-credits', {'supplierId': 1, 'amountCents': 250, 'reason': 'damaged', 'items': [{'name': 'Bun', 'qty': 2}], 'adjustStock': True})
+credit = {'amountCents': 250, 'reason': 'damaged', 'items': [{'name': 'Bun', 'qty': 2}], 'adjustStock': True}
+a, b = call(N, 'POST', '/api/staff/supplier-credits', {**credit, 'supplierId': IN['s1']}, jar=JN), call(G, 'POST', '/api/staff/supplier-credits', {**credit, 'supplierId': IG['s1']}, jar=JG)
 same('credit add', a, b)
+check('credit add worked', a[0] == b[0] == 200, (a, b))
 cn, cg = a[1]['id'], b[1]['id']
 same('credit apply wrong bill', call(N, 'POST', f'/api/staff/supplier-credits/{cn}/apply', {'billId': 999}, jar=JN), call(G, 'POST', f'/api/staff/supplier-credits/{cg}/apply', {'billId': 999}, jar=JG))
-a, b = call(N, 'POST', f'/api/staff/supplier-credits/{cn}/apply', {'billId': 1}, jar=JN), call(G, 'POST', f'/api/staff/supplier-credits/{cg}/apply', {'billId': 1}, jar=JG)
+a, b = call(N, 'POST', f'/api/staff/supplier-credits/{cn}/apply', {'billId': IN['bill']}, jar=JN), call(G, 'POST', f'/api/staff/supplier-credits/{cg}/apply', {'billId': IG['bill']}, jar=JG)
 same('credit apply', a, b, exact=True)
-same('credit apply again', call(N, 'POST', f'/api/staff/supplier-credits/{cn}/apply', {'billId': 1}, jar=JN), call(G, 'POST', f'/api/staff/supplier-credits/{cg}/apply', {'billId': 1}, jar=JG))
-a, b = both('POST', '/api/staff/supplier-credits', {'supplierId': 2, 'amountCents': 100, 'reason': 'other'})
+same('credit apply again', call(N, 'POST', f'/api/staff/supplier-credits/{cn}/apply', {'billId': IN['bill']}, jar=JN), call(G, 'POST', f'/api/staff/supplier-credits/{cg}/apply', {'billId': IG['bill']}, jar=JG))
+a, b = call(N, 'POST', '/api/staff/supplier-credits', {'supplierId': IN['s2'], 'amountCents': 100, 'reason': 'other'}, jar=JN), call(G, 'POST', '/api/staff/supplier-credits', {'supplierId': IG['s2'], 'amountCents': 100, 'reason': 'other'}, jar=JG)
 same('credit void', call(N, 'POST', f'/api/staff/supplier-credits/{a[1]["id"]}/void', {}, jar=JN), call(G, 'POST', f'/api/staff/supplier-credits/{b[1]["id"]}/void', {}, jar=JG), exact=True)
 same_get('/api/staff/supplier-credits', JN, JG, 'credits after')
 
 # stock transfers
-same('transfer to self', *both('POST', '/api/staff/transfers', {'to': 'main', 'lines': [{'ingredientId': 1, 'qty': 1}]}))
-same('transfer too much', *both('POST', '/api/staff/transfers', {'to': 'uptown', 'lines': [{'ingredientId': 2, 'qty': 99999}]}))
+same('transfer to self', *per('POST', '/api/staff/transfers', {'to': 'main', 'lines': [{'ingredientId': IN['i1'], 'qty': 1}]}, {'to': 'main', 'lines': [{'ingredientId': IG['i1'], 'qty': 1}]}))
+same('transfer too much', *per('POST', '/api/staff/transfers', {'to': 'uptown', 'lines': [{'ingredientId': IN['i2'], 'qty': 99999}]}, {'to': 'uptown', 'lines': [{'ingredientId': IG['i2'], 'qty': 99999}]}))
 same('transfer unknown ingredient', *both('POST', '/api/staff/transfers', {'to': 'uptown', 'lines': [{'ingredientId': 9999, 'qty': 1}]}))
 same('transfer bad body', *both('POST', '/api/staff/transfers', {'to': 'uptown', 'lines': []}))
-same('transfer ok', *both('POST', '/api/staff/transfers', {'to': 'uptown', 'lines': [{'ingredientId': 1, 'qty': 2}], 'note': 'ct'}), exact=True)
+a, b = per('POST', '/api/staff/transfers', {'to': 'uptown', 'lines': [{'ingredientId': IN['i1'], 'qty': 2}], 'note': 'ct'}, {'to': 'uptown', 'lines': [{'ingredientId': IG['i1'], 'qty': 2}], 'note': 'ct'})
+same('transfer ok', a, b, exact=True)
+check('transfer ok worked', a[0] == b[0] == 200, (a, b))
 a, b = both('GET', '/api/staff/transfers'); same('transfers after', a, b)
 check('transfer history same', a[1]['history'][0]['lines'] == b[1]['history'][0]['lines'] and a[1]['history'][0]['direction'] == b[1]['history'][0]['direction'], (a[1]['history'][:1], b[1]['history'][:1]))
 
 # certificates
 same('cert bad', *both('POST', '/api/staff/certificates', {'kind': '', 'expires': '2026/01/01'}))
-a, b = both('POST', '/api/staff/certificates', {'kind': 'Food handler', 'number': 'A1', 'expires': '2026-12-01', 'userId': 2})
+cert = {'kind': 'Food handler', 'number': 'A1', 'expires': '2026-12-01'}
+a, b = per('POST', '/api/staff/certificates', {**cert, 'userId': IN['ana']}, {**cert, 'userId': IG['ana']})
 same('cert add (owner)', a, b)
 cn, cg = a[1]['id'], b[1]['id']
 same('cert add (staff)', *both('POST', '/api/staff/certificates', {'kind': 'Alcohol server', 'issued': ''}, SN, SG))

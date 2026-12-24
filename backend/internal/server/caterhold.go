@@ -9,11 +9,17 @@ package server
 // "catering holds") and managers are told. On the prep day (the event day, or the day before when "Prep the day before"
 // is ticked) the hold shows on that day's prep list as its own group "For <event>" (caterholdPrep), ticked off like
 // other prep (prep_log kind 'catering'). Released and expired holds drop off the list.
-// (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040.)
+// Money for the event (record-keeping only, no card is charged): the price quoted (price_cents) and the payments taken
+// (catering_hold_payments: amount, date, how it was paid). The first payment is the deposit. Balance owed = price less
+// all payments. A payment can't go over the balance, and the price can't go under what is already paid. Events whose
+// day has passed with a balance still owed show in Needs you as "Balance owed for <event>" (caterholdOwed).
+// (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040, the price and
+// payments by 0044.)
 
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -99,6 +105,52 @@ func (c *C) caterholdQty(id int64) (float64, error) {
 	return m[id].qty, nil
 }
 
+// caterholdMoney: the price, payments (the first is the deposit) and balance owed of one hold.
+func (c *C) caterholdMoney(h store.Row) (M, error) {
+	pays, err := c.All(`SELECT * FROM catering_hold_payments WHERE hold_id = ? ORDER BY paid_on, id`, h["id"])
+	if err != nil {
+		return nil, err
+	}
+	var paid, deposit int64
+	list := []M{}
+	for i, p := range pays {
+		paid += i64(p["amount_cents"])
+		if i == 0 {
+			deposit = i64(p["amount_cents"])
+		}
+		by, err := c.crewpathName(p["user_id"])
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, M{"id": p["id"], "amountCents": i64(p["amount_cents"]), "paidOn": p["paid_on"], "method": p["method"], "deposit": i == 0, "by": by})
+	}
+	var price, owed any
+	if h["price_cents"] != nil {
+		price = i64(h["price_cents"])
+		owed = i64(h["price_cents"]) - paid
+	}
+	return M{"priceCents": price, "depositCents": deposit, "paidCents": paid, "owedCents": owed, "payments": list}, nil
+}
+
+// caterholdOwed: events whose day has passed with a balance still owed, oldest first (h.cateringOwed).
+func (c *C) caterholdOwed() ([]M, error) {
+	rows, err := c.All(`SELECT * FROM catering_holds WHERE price_cents IS NOT NULL AND event_date < ? ORDER BY event_date, id`, opsToday(c))
+	if err != nil {
+		return nil, err
+	}
+	out := []M{}
+	for _, h := range rows {
+		m, err := c.caterholdMoney(h)
+		if err != nil {
+			return nil, err
+		}
+		if o := i64(m["owedCents"]); o > 0 {
+			out = append(out, M{"id": h["id"], "name": h["name"], "eventDate": h["event_date"], "owedCents": o})
+		}
+	}
+	return out, nil
+}
+
 func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	lines, err := c.All(`SELECT l.*, g.stock, g.active FROM catering_hold_lines l LEFT JOIN ingredients g ON g.id = l.ingredient_id WHERE l.hold_id = ? ORDER BY l.id`, h["id"])
 	if err != nil {
@@ -128,8 +180,16 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	if dayBefore {
 		prepOn = addDays(ev, -1)
 	}
-	return M{"id": h["id"], "name": h["name"], "eventDate": ev, "status": h["status"], "active": held && ev >= today, "canUse": held && today >= ev,
-		"releaseOn": addDays(ev, caterholdReleaseDays), "prepDayBefore": dayBefore, "prepOn": prepOn, "by": by, "createdAt": h["created_at"], "doneAt": orNil(h["done_at"]), "doneBy": doneBy, "lines": ls}, nil
+	v := M{"id": h["id"], "name": h["name"], "eventDate": ev, "status": h["status"], "active": held && ev >= today, "canUse": held && today >= ev,
+		"releaseOn": addDays(ev, caterholdReleaseDays), "prepDayBefore": dayBefore, "prepOn": prepOn, "by": by, "createdAt": h["created_at"], "doneAt": orNil(h["done_at"]), "doneBy": doneBy, "lines": ls}
+	m, err := c.caterholdMoney(h)
+	if err != nil {
+		return nil, err
+	}
+	for k, x := range m {
+		v[k] = x
+	}
+	return v, nil
 }
 
 func (c *C) caterholdViewID(id any) (M, error) {
@@ -344,6 +404,134 @@ func (a *App) registerCaterHold(rt *router) {
 			return err
 		}
 		v["released"] = n
+		return c.JSON(v)
+	})
+	// Money: price quoted, payments taken, balance owed. Record-keeping only.
+	rt.staff("PUT /catering-holds/{id}/price", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("priceCents", valid.Int().Min(0).Max(100000000).Nullable()))
+		if err != nil {
+			return err
+		}
+		h, err := hold(c)
+		if err != nil {
+			return err
+		}
+		var price any
+		if b["priceCents"] != nil && i64(b["priceCents"]) != 0 {
+			price = i64(b["priceCents"])
+		}
+		m, err := c.caterholdMoney(h)
+		if err != nil {
+			return err
+		}
+		paid := i64(m["paidCents"])
+		if price == nil && paid > 0 {
+			return conflict("Payments are recorded for this event. Remove them before clearing the price.")
+		}
+		if price != nil && i64(price) < paid {
+			return conflict(fmt.Sprintf("%s is already paid for this event, so the price can't be less than that.", watchMoney(paid)))
+		}
+		if _, err := c.Run(`UPDATE catering_holds SET price_cents = ? WHERE id = ?`, price, h["id"]); err != nil {
+			return err
+		}
+		what := "price cleared"
+		if price != nil {
+			what = "price " + watchMoney(i64(price))
+		}
+		if err := c.Audit("catering.price", fmt.Sprintf("%s (%s): %s", str(h["name"]), str(h["event_date"]), what)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(h["id"])
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("POST /catering-holds/{id}/payments", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("amountCents", valid.Int().Min(1).Max(100000000), "paidOn", valid.String().Max(20).Default(""), "method", valid.String().Max(200).Default("")))
+		if err != nil {
+			return err
+		}
+		h, err := hold(c)
+		if err != nil {
+			return err
+		}
+		today := opsToday(c)
+		paidOn := str(b["paidOn"])
+		if paidOn == "" {
+			paidOn = today
+		}
+		if !caterholdValidDay(paidOn) {
+			return bad("Pick the day it was paid")
+		}
+		if paidOn > today {
+			return bad("The payment day can't be in the future")
+		}
+		method := strings.TrimSpace(str(b["method"]))
+		if len(utf16.Encode([]rune(method))) > 40 {
+			return bad("Keep how it was paid under 40 characters")
+		}
+		m, err := c.caterholdMoney(h)
+		if err != nil {
+			return err
+		}
+		if m["priceCents"] == nil {
+			return conflict("Set the price for this event first")
+		}
+		amount := i64(b["amountCents"])
+		if owed := i64(m["owedCents"]); amount > owed {
+			if owed > 0 {
+				return conflict(fmt.Sprintf("That is more than the %s still owed.", watchMoney(owed)))
+			}
+			return conflict("This event is paid in full.")
+		}
+		if _, err := c.Run(`INSERT INTO catering_hold_payments (hold_id, amount_cents, paid_on, method, user_id) VALUES (?,?,?,?,?)`, h["id"], amount, paidOn, method, c.U.ID); err != nil {
+			return err
+		}
+		kind := "deposit"
+		if len(m["payments"].([]M)) > 0 {
+			kind = "payment"
+		}
+		by := ""
+		if method != "" {
+			by = " by " + method
+		}
+		if err := c.Audit("catering.payment", fmt.Sprintf("%s (%s): %s %s on %s%s", str(h["name"]), str(h["event_date"]), kind, watchMoney(amount), paidOn, by)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(h["id"])
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("DELETE /catering-holds/{id}/payments/{paymentId}", "manager", func(c *C) error {
+		h, err := hold(c)
+		if err != nil {
+			return err
+		}
+		var p store.Row
+		if pid, e := strconv.Atoi(c.Param("paymentId")); e == nil && pid > 0 {
+			if p, err = c.One(`SELECT * FROM catering_hold_payments WHERE id = ? AND hold_id = ?`, pid, h["id"]); err != nil {
+				return err
+			}
+		}
+		if p == nil {
+			return notFound("Not found")
+		}
+		if _, err := c.Run(`DELETE FROM catering_hold_payments WHERE id = ?`, p["id"]); err != nil {
+			return err
+		}
+		if err := c.Audit("catering.payment_delete", fmt.Sprintf("%s (%s): %s from %s", str(h["name"]), str(h["event_date"]), watchMoney(i64(p["amount_cents"])), str(p["paid_on"]))); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(h["id"])
+		if err != nil {
+			return err
+		}
 		return c.JSON(v)
 	})
 	rt.staff("POST /catering-holds/{id}/release", "manager", func(c *C) error {

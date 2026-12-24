@@ -709,3 +709,14 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Note follow-ups:** `staff_watch_notes` follow-up columns (0039); `followUpOn` on new notes; `POST /watch-reports/notes/:id/follow-up` (done or dismiss); job `staff-note-follow-ups` pushes the writer (owners if the writer left), never the note text; `POST /watch-reports/follow-ups/check`.
 - **Notes at pay review:** `GET /watch-reports/staff/:id/recent-notes` (12 months, nothing for yourself), shown on the pay rates screen.
 - **Known, already on main before this round:** `contract_reach.py` "/go page identical" (Node 200, Go 500) and `contract_desk.py` (stops: no supplier 1) fail the same way on main.
+
+### Round 47: labor forecast, flagged schedule warning, suggested goals, raise par, tips per hour, choose your own pushes, catering deposits, same day last year, Go /go page fix
+- **Labor forecast:** `GET /schedule-check` adds `labor` (scheduled hours × pay rate, weekly overtime after `ot_weekly_hours` and premium days as in payroll, against the 8-week usual sales; % vs `labor_target_pct`; `noRate` people).
+- **Flagged schedule warning:** `POST /schedule-posts` answers 409 `{needsConfirm, warnings}` when the week has "Too few people" hours or labor over target; `confirm: true` posts it and the audit notes the warnings.
+- **Suggested goals:** `GET /command/goals/suggest?weeks=&pct=` (average per weekday plus a percent, whole dollars); "Suggest" in Sales → When you sell.
+- **Same day last year:** `/command/hours` adds `lastYear` (52 weeks back) and `hours[].lastYear`; goal results days add `lastYearCents`.
+- **Raise par:** `POST /eighty-six/too-early/:itemId/raise-par` through the shared par setter (`h.setPrepPar` / `flowSetPrepPar`).
+- **Tips per hour:** `GET /tips/per-hour?weeks=` (tiphours.js / tiphours.go): pooled tips as a payout would split them, or tips on orders each person took when the pool is off.
+- **Catering deposits:** `catering_holds.price_cents`, `catering_hold_payments` (migration 0044); `PUT /catering-holds/:id/price`, `POST/DELETE /catering-holds/:id/payments`; past events with a balance in Needs you.
+- **Push choices:** `push-kinds.json` / `push_kinds.json` (identical; `TestPushKindListsMatch`, `TestEveryPushHasAKind` checks every push tag has a kind); `push_choices_off` (migration 0045); `GET/PUT /me/push-choices`, `GET /push-choices/preview` (owners). pushToUsers skips managers and owners who turned a kind off; "Safety and security" is always on. **Every new push tag must be added to both kind files.**
+- **Go /go page:** JSON-LD `<` now escaped as `\u003c` like Node (it was a no-op); no built client answers like other pages instead of 500. `contract_reach.py` now compares page bodies; `contract_desk.py` no longer assumes ids.

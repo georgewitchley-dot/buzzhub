@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
-import { Icon, useToast } from '../ui';
+import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 
 type Row = { itemId: string; portions: string };
@@ -83,10 +83,62 @@ function Made({ r, cur }: { r: any; cur: string }) {
 
 const dayName = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '');
 
+const cents = (v: string) => Math.round(Number(String(v).replace(/[^\d.]/g, '') || 0) * 100);
+const todayLocal = () => { const t = new Date(); t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); return t.toISOString().slice(0, 10); };
+
+/** "Deposit $200 of $1,000 · $800 owed" for one event. */
+function moneyLine(h: any, cur: string) {
+  if (h.priceCents === null) return h.paidCents > 0 ? `${money(h.paidCents, cur)} paid, no price set` : 'No price set';
+  const parts: string[] = [];
+  if (!h.payments.length) parts.push(`${money(h.priceCents, cur)}, nothing paid yet`);
+  else if (h.payments.length === 1) parts.push(`Deposit ${money(h.depositCents, cur)} of ${money(h.priceCents, cur)}`);
+  else parts.push(`Deposit ${money(h.depositCents, cur)} + ${money(h.paidCents - h.depositCents, cur)} more of ${money(h.priceCents, cur)}`);
+  parts.push(h.owedCents > 0 ? `${money(h.owedCents, cur)} owed` : 'Paid in full');
+  return parts.join(' · ');
+}
+
+/** Price, deposit and payments for one event. Only a record: no card is charged here. */
+function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose: () => void; onSaved: (v: any) => void }) {
+  const toast = useToast();
+  const [price, setPrice] = useState(h.priceCents === null ? '' : (h.priceCents / 100).toFixed(2));
+  const [pay, setPay] = useState({ amount: '', paidOn: todayLocal(), method: '' });
+  const run = async (p: Promise<any>, ok: string) => { try { const v = await p; onSaved(v); toast(ok, 'ok'); return true; } catch (e: any) { toast(e.message, 'err'); return false; } };
+  const savePrice = () => run(api(`/staff/catering-holds/${h.id}/price`, { method: 'PUT', body: { priceCents: price.trim() ? cents(price) : null } }), price.trim() ? 'Price saved' : 'Price cleared');
+  const addPay = async () => {
+    if (await run(api(`/staff/catering-holds/${h.id}/payments`, { method: 'POST', body: { amountCents: cents(pay.amount), paidOn: pay.paidOn, method: pay.method } }), h.payments.length ? 'Payment recorded' : 'Deposit recorded')) setPay({ amount: '', paidOn: todayLocal(), method: '' });
+  };
+  const del = (p: any) => { if (window.confirm(`Remove the ${money(p.amountCents, cur)} payment from ${dayName(p.paidOn)}?`)) run(api(`/staff/catering-holds/${h.id}/payments/${p.id}`, { method: 'DELETE' }), 'Payment removed'); };
+  return (
+    <Modal title={`Money for ${h.name}`} onClose={onClose} width={480}>
+      <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>This is a record of what the customer agreed to pay and what they paid. No card is charged here. The first payment counts as the deposit.</p>
+      <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+        <label className="field grow"><span>Price quoted for the event</span><input className="input" inputMode="decimal" placeholder="1000.00" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+        <button className="btn" onClick={savePrice}>Save price</button>
+      </div>
+      <div style={{ margin: '12px 0', fontWeight: 600 }}>{moneyLine(h, cur)}</div>
+      {h.payments.length > 0 && <table className="list"><tbody>{h.payments.map((p: any) => (
+        <tr key={p.id}><td>{p.deposit ? 'Deposit' : 'Payment'}</td><td>{dayName(p.paidOn)}</td><td className="muted">{p.method || ''}</td><td className="num"><b>{money(p.amountCents, cur)}</b></td>
+          <td className="num"><button className="btn sm ghost" onClick={() => del(p)} aria-label="Remove payment">Remove</button></td></tr>))}</tbody></table>}
+      {h.priceCents !== null && h.owedCents > 0 && <>
+        <h4 style={{ margin: '14px 0 6px' }}>{h.payments.length ? 'Record a payment' : 'Record the deposit'}</h4>
+        <div className="row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <label className="field" style={{ width: 110 }}><span>Amount</span><input className="input" inputMode="decimal" placeholder={(h.owedCents / 100).toFixed(2)} value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></label>
+          <label className="field" style={{ width: 150 }}><span>Paid on</span><input className="input" type="date" value={pay.paidOn} onChange={(e) => setPay({ ...pay, paidOn: e.target.value })} /></label>
+          <label className="field grow"><span>How (cash, card, check...)</span><input className="input" maxLength={40} value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })} /></label>
+          <button className="btn primary" disabled={!(cents(pay.amount) > 0)} onClick={addPay}>Save</button>
+        </div></>}
+      {h.priceCents === null && <p className="dim" style={{ fontSize: 13 }}>Save the price first, then record the deposit.</p>}
+    </Modal>
+  );
+}
+
 /** Ingredients set aside for catering events: release them, or mark them used on or after the event. */
 function Holds({ d, reload }: { d: any; reload: () => void }) {
   const toast = useToast();
+  const { settings } = useCC();
+  const cur = settings.currency;
   const [showDone, setShowDone] = useState(false);
+  const [moneyFor, setMoneyFor] = useState<any>(null);
   const act = async (h: any, what: 'release' | 'used') => {
     const ask = what === 'used' ? `Take what was set aside for ${h.name} off your stock?` : `Release what was set aside for ${h.name}? It counts as available again.`;
     if (!window.confirm(ask)) return;
@@ -114,7 +166,9 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const Row = ({ h, done }: { h: any; done?: boolean }) => (
     <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
-      <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}</td>
+      <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
+        <div style={{ fontSize: 12.5, marginTop: 4 }}>{h.owedCents > 0 && h.eventDate < d.today && <span className="chip amber">Balance owed</span>}
+          <button className="btn sm ghost" style={{ padding: '0 6px', height: 24 }} onClick={() => setMoneyFor(h.id)}>{moneyLine(h, cur)}</button></div></td>
       <td>{state(h)}</td>
       <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
         {h.canUse && <button className="btn sm" onClick={() => act(h, 'used')}>Used</button>}
@@ -129,6 +183,10 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       )}
       {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.</div>}
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
+      {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
+        <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
+      {moneyFor !== null && [...d.holds, ...d.done].some((h: any) => h.id === moneyFor) && (
+        <EventMoney h={[...d.holds, ...d.done].find((h: any) => h.id === moneyFor)} cur={cur} onClose={() => setMoneyFor(null)} onSaved={() => reload()} />)}
     </section>
   );
 }

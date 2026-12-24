@@ -130,6 +130,10 @@ func (a *App) pushToUsers(ctx context.Context, tx *store.Tx, roles []string, pay
 		q += ` AND u.id = ?`
 		args = append(args, onlyUser)
 	}
+	// managers and owners who turned this kind of alert off are skipped (pushchoices.go)
+	extra, extraArgs := pushChoicesFilter(payload)
+	q += extra
+	args = append(args, extraArgs...)
 	subs, err := tx.All(ctx, q, args...)
 	if err != nil {
 		return pushResult{}

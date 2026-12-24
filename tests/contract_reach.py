@@ -8,7 +8,8 @@ for p in ['/api/staff/menu/details', '/api/staff/accounting', '/api/staff/accoun
     same_get(p, JN, JG)
 def raw(base, path, jar=None):
     cmd = ['curl', '-s', '-D', '-', base + path] + (['-b', jar] if jar else [])
-    out = subprocess.run(cmd, capture_output=True, text=True).stdout
+    # bytes, not text=True: text mode turns \r\n into \n and the body would never be split off
+    out = subprocess.run(cmd, capture_output=True).stdout.decode('utf-8', 'replace')
     head, _, body = out.partition('\r\n\r\n')
     hs = {l.split(':', 1)[0].lower(): l.split(':', 1)[1].strip() for l in head.split('\r\n')[1:] if ':' in l}
     return head.split(' ')[1], hs.get('content-type'), hs.get('content-disposition'), body
@@ -44,4 +45,11 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(sorted(d['stats'], key=lambda x: x['src']))
 for i, (x, y) in enumerate(zip(res['node'], res['go'])):
     check(f'write step {i} identical', x == y, (x, y))
+for base, jar in [(N, JN), (G, JG)]:
+    call(base, 'PUT', '/api/staff/settings', {'business_name': 'Pat & Ann <Cafe> "Uptown"', 'welcome_message': 'Hi </script> & welcome'}, jar=jar)
+na, ga = raw(N, '/go'), raw(G, '/go')
+check('/go page identical with <, & and quotes in the name', na[0] == ga[0] and na[3].replace(nport, 'PORT') == ga[3].replace(gport, 'PORT'), (na[0], ga[0], na[3][-700:], ga[3][-700:]))
+check('/go page escapes < inside the data block', '\\u003cCafe>' in na[3] and '\\u003cCafe>' in ga[3] and '</script> &' not in na[3], na[3][-500:])
+for base, jar in [(N, JN), (G, JG)]:
+    call(base, 'PUT', '/api/staff/settings', {'business_name': 'Test', 'welcome_message': ''}, jar=jar)
 done()

@@ -420,6 +420,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		}
 		add("pest-visit", "info", title, fmt.Sprintf("Due on %s. Check it is booked.", nd), now, "store")
 	}
+	owed, err := c.caterholdOwed()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range owed {
+		add(fmt.Sprintf("catering-owed-%d", i64(x["id"])), "soon", "Balance owed for "+str(x["name"]),
+			fmt.Sprintf("%s still to collect. The event was on %s. Record payments on the Scale for catering page.", watchMoney(i64(x["owedCents"])), str(x["eventDate"])), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

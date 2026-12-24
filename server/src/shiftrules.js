@@ -7,6 +7,7 @@ import { pushToUsers } from './notify.js';
 import { dayBounds, wageHooks } from './ops.js';
 import { hireHooks } from './teamcycle.js';
 import { every } from './autopilot.js';
+import { scheduleWarnings } from './schedcheck.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -103,16 +104,21 @@ export function registerShiftRules({ staff, h }) {
       totals: { changes: changes.length, late: changes.filter((c) => c.late).length, owedCents: changes.reduce((a, c) => a + c.premiumCents, 0) }, recent });
   });
   staff.post('/schedule-posts', mgr, (req, res) => {
-    const b = parse(z.object({ weekStart: z.string().refine(validDay, 'Pick the week') }), req.body);
+    const b = parse(z.object({ weekStart: z.string().refine(validDay, 'Pick the week'), confirm: z.boolean().optional() }), req.body);
     const ws = weekStartOf(b.weekStart);
     if (ws < weekStartOf(localToday())) throw err('That week has already started', 409);
     if (db.prepare('SELECT 1 FROM schedule_posts WHERE week_start = ?').get(ws)) throw err('That week is already posted. Changes from now on are logged.', 409);
     const rows = weekRows(ws); if (!rows.length) throw err('There are no shifts in that week yet');
+    // Round 47: a week the schedule check flags (hours with too few people, labor forecast over target) needs a yes first.
+    const warnings = scheduleWarnings(ws);
+    if (warnings.length && b.confirm !== true) {
+      return res.status(409).json({ error: 'This week has some warnings. Look them over, then post it anyway if it is right.', needsConfirm: true, warnings });
+    }
     const id = Number(db.prepare('INSERT INTO schedule_posts (week_start, posted_on, snapshot, baseline, posted_by, at) VALUES (?,?,?,?,?,?)')
       .run(ws, localToday(), JSON.stringify(rows), JSON.stringify(rows), req.user.id, nowSql()).lastInsertRowid);
-    audit(req.user, 'schedule.post', `week of ${ws} (${rows.length} shifts)`, clientIp(req));
+    audit(req.user, 'schedule.post', `week of ${ws} (${rows.length} shifts)${warnings.length ? `, posted with warnings: ${warnings.join('; ')}` : ''}`, clientIp(req));
     pushToUsers(['staff', 'manager', 'owner'], { title: 'The schedule is up', body: `Your shifts for the week of ${ws} are posted.`, tag: 'schedule', url: '/my-shifts' }).catch(() => {});
-    notifyStaff('shifts'); res.json({ id, weekStart: ws, shifts: rows.length });
+    notifyStaff('shifts'); res.json({ id, weekStart: ws, shifts: rows.length, warnings });
   });
   staff.post('/schedule-changes/:id/waive', mgr, (req, res) => {
     const c = db.prepare('SELECT * FROM schedule_changes WHERE id = ?').get(idParam(req)); if (!c) throw err('Not found', 404);

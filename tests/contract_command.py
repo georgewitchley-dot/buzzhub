@@ -27,6 +27,9 @@ both(f"INSERT INTO shifts (user_id, clock_in) VALUES ((SELECT id FROM users WHER
 both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, created_by, created_at, paid_at) VALUES (9902, 'paid', 1800, 0, 'staff', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(7*1440+10)}', '{_ts(7*1440+1)}')")
 both(f"INSERT INTO shifts (user_id, clock_in, clock_out) VALUES ((SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(7*1440+90)}', '{_ts(7*1440-60)}')")
 
+# Round 47: the same weekday a year ago (52 weeks back), a check a minute after this time of day.
+both(f"INSERT INTO orders (number, status, total_cents, tip_cents, source, created_by, created_at, paid_at) VALUES (9903, 'paid', 5200, 0, 'staff', (SELECT id FROM users WHERE name = 'Mia Command'), '{_ts(364*1440+10)}', '{_ts(364*1440+1)}')")
+
 res = {}
 for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r = res[lab] = []
@@ -129,6 +132,14 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     for q in ('?days=28', '?days=99', '?days=0', '?days=x'):
         st, gq = C('GET', f'/command/goals/results{q}')
         r.append([st, len(gq['days']), gq['days'][-1]['today'], gq['streak']])
+    # Round 47: suggested goals and the same day last year
+    r.append(C('GET', '/command/goals/suggest', j=sj)[0])
+    for q in ('', '?weeks=4&pct=10', '?weeks=99&pct=99', '?weeks=0&pct=-99', '?weeks=x&pct=y', '?pct=-5'):
+        r.append(C('GET', f'/command/goals/suggest{q}'))
+    st, ly = C('GET', '/command/hours')
+    r.append([st, ly['lastYear'], sum(x['lastYear'] for x in ly['hours'])])
+    st, gl = C('GET', '/command/goals/results')
+    r.append([st, [x['lastYearCents'] for x in gl['days']]])
     r.append(C('GET', '/command/heatmap', j=sj)[0])
     for q in ('', '?weeks=4', '?weeks=99', '?weeks=0', '?weeks=x'):
         st, hm = call(base, 'GET', f'/api/staff/command/heatmap{q}', jar=jar)
@@ -178,5 +189,9 @@ check('heatmap has sales and weeks', len(hmx) == 5 and hmx[0][1] == 8 and hmx[1]
 gres = [x for x in res['node'] if isinstance(x, list) and len(x) == 8 and x[0] == 200 and isinstance(x[1], int) and x[1] == 7]
 check('goal results show 7 days ending today', len(gres) >= 1 and gres[0][3][-1][4] is True, gres[:1])
 check('day counts for ?days', [x[1] for x in res['node'] if isinstance(x, list) and len(x) == 4 and x[0] == 200 and isinstance(x[2], bool)][-4:] == [28, 28, 7, 7], None)
+lyv = [x for x in res['node'] if isinstance(x, list) and len(x) == 3 and isinstance(x[1], dict) and 'soFar' in x[1]]
+check('last year found', len(lyv) == 1 and lyv[0][1]['cents'] >= 5200 and lyv[0][1]['checks'] >= 1 and lyv[0][2] == lyv[0][1]['cents'], lyv)
+sug = [x[1] for x in res['node'] if isinstance(x, tuple) and isinstance(x[1], dict) and 'avgCents' in str(x[1])]
+check('suggest weeks and pct clamp', [(g['weeks'], g['pct']) for g in sug] == [(8, 5), (4, 10), (26, 50), (8, -50), (8, 5), (8, -5)] and all(g['cents'] % 100 == 0 for x in sug for g in x['goals']), [(g['weeks'], g['pct']) for g in sug])
 check('same number of steps', len(res['node']) == len(res['go']))
 done()

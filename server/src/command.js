@@ -209,13 +209,19 @@ export function registerCommand({ app, staff, h }) {
     const upTo = hours.filter((x) => x.h <= hourNow);
     let peak = null;
     for (const x of hours) if (x.usual > 0 && (!peak || x.usual > peak.usual)) peak = x;
+    // The same weekday a year ago (52 weeks back), hour by hour.
+    const lyDay = shift(today, -364);
+    for (const x of hours) x.lastYear = 0;
+    let lyChecks = 0;
+    for (const r of db.prepare(`SELECT paid_at, total_cents FROM orders WHERE ${PAID} AND localdate(paid_at) = ?`).all(lyDay)) { hours[hourOf(r.paid_at)].lastYear += r.total_cents; lyChecks += 1; }
+    const lastYear = lyChecks ? { day: lyDay, cents: hours.reduce((a, x) => a + x.lastYear, 0), soFar: hours.filter((x) => x.h <= hourNow).reduce((a, x) => a + x.lastYear, 0), checks: lyChecks } : null;
     // The owner's sales goal for this weekday, spread over the hours the way a normal day sells.
     const usualDay = hours.reduce((a, x) => a + x.usual, 0);
     const goalDay = goalFor(wdOf(today));
     for (const x of hours) x.goal = goalDay > 0 && usualDay > 0 ? Math.floor((goalDay * x.usual) / usualDay + 0.5) : 0;
     res.json({ today, weekday: weekdayOf(today), hourNow, weeks, hours,
       soFar: { cents: upTo.reduce((a, x) => a + x.cents, 0), usual: upTo.reduce((a, x) => a + x.usual, 0), goal: upTo.reduce((a, x) => a + x.goal, 0) },
-      usualDay, peakHour: peak ? peak.h : null, goalDay });
+      usualDay, peakHour: peak ? peak.h : null, goalDay, lastYear });
   });
 
   /* ===== Sales goal per weekday (owner); Sunday is 0 ===== */
@@ -255,7 +261,7 @@ export function registerCommand({ app, staff, h }) {
     for (let k = n - 1; k >= 0; k -= 1) {
       const day = shift(today, -k); const wd = wdOf(day); const s = salesOn(day);
       const goal = kept.has(day) ? kept.get(day) : goalFor(wd);
-      days.push({ day, weekday: WD[wd], goalCents: goal, salesCents: s.c, checks: s.n, today: day === today, hit: goal > 0 ? s.c >= goal : null });
+      days.push({ day, weekday: WD[wd], goalCents: goal, salesCents: s.c, checks: s.n, today: day === today, hit: goal > 0 ? s.c >= goal : null, lastYearCents: salesOn(shift(day, -364)).c });
     }
     const streak = goalStreak(today, kept);
     const past = days.filter((d) => !d.today && d.goalCents > 0);
@@ -284,6 +290,21 @@ export function registerCommand({ app, staff, h }) {
     const last = db.prepare('SELECT day, text, at FROM command_goal_results ORDER BY day DESC LIMIT 1').get();
     return { ...r, lastPush: last ? { day: last.day, text: last.text, at: last.at } : null };
   };
+  // Suggested goals: each weekday's average sales over the last N weeks, plus a percentage, rounded to whole dollars.
+  staff.get('/command/goals/suggest', mgr, (req, res) => {
+    const rw = String(req.query.weeks ?? ''); const rp = String(req.query.pct ?? '');
+    const weeks = /^\d{1,2}$/.test(rw) && Number(rw) >= 1 ? Math.min(26, Number(rw)) : 8;
+    const pct = /^-?\d{1,2}$/.test(rp) ? Math.max(-50, Math.min(50, Number(rp))) : 5;
+    const today = localToday();
+    const goals = WD.map((name, wd) => {
+      let sum = 0; let n = 0;
+      for (let k = 1; k <= weeks * 7; k += 1) { const d = shift(today, -k); if (wdOf(d) !== wd) continue; sum += salesOn(d).c; n += 1; }
+      const avg = n ? Math.floor(sum / n + 0.5) : 0;
+      const cents = avg > 0 ? Math.floor((avg * (100 + pct)) / 10000 + 0.5) * 100 : 0;
+      return { wd, name, avgCents: avg, cents, nowCents: goalFor(wd) };
+    });
+    res.json({ weeks, pct, goals });
+  });
   staff.get('/command/goals/results', mgr, (req, res) => res.json(goalView(req)));
   staff.post('/command/goals/results/check', mgr, (req, res) => { const sent = h.goalResultSweep(); res.json({ sent, ...goalView(req) }); });
 

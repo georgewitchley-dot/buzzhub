@@ -65,6 +65,7 @@ export function ScheduleCheck() {
               ))}
             </>
           )}
+        {d.shifts > 0 && d.labor && <LaborForecast l={d.labor} cur={cur} />}
         {hours.length > 0 && <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setShowGrid(!showGrid)}>{showGrid ? 'Hide the week grid' : 'Show the week grid'}</button>}
         {showGrid && hours.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
@@ -86,5 +87,47 @@ export function ScheduleCheck() {
         )}
       </div>
     </section>
+  );
+}
+
+// Round 47: labor forecast for the week: scheduled hours x pay rates (overtime and premium days included, like payroll)
+// against what the store usually sells each day, with labor % against the labor target.
+const pctText = (p: number | null) => (p === null ? '–' : `${p}%`);
+function LaborForecast({ l, cur }: { l: any; cur: string }) {
+  const w = l.week;
+  const hrsText = (h: number) => `${h} h`;
+  return (
+    <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+      <b>Labor forecast</b>
+      <div style={{ fontSize: 14.5 }}>
+        {w.pct === null ? <>The scheduled shifts cost about <b>{money(w.laborCents, cur)}</b>. There are no usual sales to compare with yet.</>
+          : <>The scheduled shifts cost about <b>{money(w.laborCents, cur)}</b> against usual sales of {money(w.salesCents, cur)}: labor <b>{w.pct}%</b> of sales.{' '}
+            {w.over ? <span className="chip rose">Over your {l.targetPct}% target</span> : <span className="chip teal">Within your {l.targetPct}% target</span>}</>}
+      </div>
+      {(w.overtimeHours > 0 || w.premiumCents > 0) && (
+        <span className="muted" style={{ fontSize: 13 }}>
+          Includes {w.overtimeHours > 0 ? `${w.overtimeHours} overtime hours at time and a half (past ${l.overtimeAfter} hours a week)` : ''}{w.overtimeHours > 0 && w.premiumCents > 0 ? ' and ' : ''}{w.premiumCents > 0 ? `${money(w.premiumCents, cur)} of premium day pay` : ''}.
+        </span>
+      )}
+      {l.noRate.length > 0 && (
+        <span className="muted" style={{ fontSize: 13 }}>
+          <span className="chip amber" style={{ marginRight: 6 }}>No pay rate</span>
+          {l.noRate.map((p: any) => `${p.name} (${hrsText(p.hours)})`).join(', ')}: counted in the hours but not the cost. Add a pay rate in Team to include them.
+        </span>
+      )}
+      <div style={{ overflowX: 'auto' }}>
+        <table className="list" style={{ fontSize: 13.5 }}>
+          <thead><tr><th>Day</th><th className="num">Hours</th><th className="num">Labor cost</th><th className="num">Usual sales</th><th className="num">Labor %</th></tr></thead>
+          <tbody>
+            {l.days.map((x: any) => (
+              <tr key={x.date}><td>{short(x.date)}</td><td className="num">{x.hours}</td><td className="num">{money(x.laborCents, cur)}</td><td className="num">{money(x.salesCents, cur)}</td>
+                <td className="num">{x.over ? <span className="chip rose">{pctText(x.pct)}</span> : pctText(x.pct)}</td></tr>
+            ))}
+            <tr><td><b>Week</b></td><td className="num"><b>{w.hours}</b></td><td className="num"><b>{money(w.laborCents, cur)}</b></td><td className="num"><b>{money(w.salesCents, cur)}</b></td>
+              <td className="num"><b>{pctText(w.pct)}</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

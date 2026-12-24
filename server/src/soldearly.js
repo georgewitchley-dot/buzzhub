@@ -5,7 +5,9 @@
 // estimate, h.usualIn86 in floorlog.js) and a suggestion: "Make about N more", where N = what it sells in an average open
 // hour x the hours it was gone before close (or, without opening hours, how long it stayed sold out), rounded up. A dish
 // with a prep par gets "Raise par from X to Y". Monday mornings managers get the top 3 (autopilot job "sold out early"),
-// only when there are any.
+// only when there are any. Managers can raise the par in one tap: POST /eighty-six/too-early/:itemId/raise-par {par}
+// (same update as the par editor in flow.js, h.setPrepPar; 404 when the dish is gone, 409 when the new par isn't higher).
+import { z } from 'zod';
 import { db, getSettings, audit, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
@@ -25,6 +27,7 @@ const nowSql = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const hoursOf = (hm) => Number(hm.slice(0, 2)) + Number(hm.slice(3, 5)) / 60;
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const avg = (xs) => xs.reduce((a, x) => a + x, 0) / xs.length;
+const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const once = (key) => db.prepare('INSERT OR IGNORE INTO owner_alerts (key) VALUES (?)').run(key).changes > 0;
 
 const fmts = new Map();
@@ -98,7 +101,7 @@ export function soldEarlyTell(usualIn) {
 }
 
 export function registerSoldEarly({ staff, h }) {
-  const { clientIp, requireAuth } = h;
+  const { clientIp, requireAuth, parse } = h;
   const mgr = requireAuth('manager');
   const usualIn = (...a) => h.usualIn86(...a);
   staff.get('/eighty-six/too-early', mgr, (req, res) => { h.sync86?.(); res.json(soldEarly(usualIn)); });
@@ -107,6 +110,18 @@ export function registerSoldEarly({ staff, h }) {
     const top = soldEarlyTell(usualIn);
     if (top.length) audit(req.user, 'eightysix.early_sent', `${top.length} dish${top.length === 1 ? '' : 'es'}`, clientIp(req));
     res.json({ sent: top.length, names: top.map((i) => i.name) });
+  });
+  staff.post('/eighty-six/too-early/:itemId/raise-par', mgr, (req, res) => {
+    const { par } = parse(z.object({ par: z.number().int().min(1).max(999) }), req.body);
+    const id = Number(req.params.itemId);
+    const m = Number.isInteger(id) && id > 0 ? db.prepare('SELECT id, name, prep_par FROM menu_items WHERE id = ?').get(id) : null;
+    if (!m) throw err('That dish is gone', 404);
+    const from = m.prep_par > 0 ? m.prep_par : 0;
+    if (par <= from) throw err(`The par for ${m.name} is already ${from}. Pick a higher number.`, 409);
+    h.setPrepPar(m.id, par);
+    audit(req.user, 'prep.par_raised', `Raised par for ${m.name} from ${from} to ${par} (sold out too early)`, clientIp(req));
+    h.notifyStaff?.('menu');
+    res.json({ ok: true, itemId: m.id, name: m.name, from, par });
   });
   // Monday from 8am, once a day per location.
   every('sold out early', 60 * 60_000, () => forEachLocation(() => {

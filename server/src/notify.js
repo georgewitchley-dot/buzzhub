@@ -3,6 +3,7 @@ import * as webpush from 'web-push';
 import nodemailer from 'nodemailer';
 import { db, getVapidKeys, forEachLocation } from './db.js';
 import { every } from './autopilot.js';
+import { pushKindOf, pushKindAlways } from './pushchoices.js';
 
 const vapid = getVapidKeys(() => webpush.generateVAPIDKeys());
 webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:alerts@buzzhub.app', vapid.publicKey, vapid.privateKey);
@@ -41,10 +42,16 @@ export const pushToGuest = (guestId, payload) => sendTo(devicesForGuest(guestId)
 export const pushToCustomer = (customerId, payload) => sendTo(db.prepare('SELECT * FROM push_subs WHERE customer_id = ?').all(customerId), payload);
 
 /** Security alerts to staff phones. roles: which roles get it; onlyUser: limit to one person. */
-export const pushToUsers = (roles, payload, onlyUser = null) => sendTo(
-  db.prepare(`SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.active = 1 AND u.role IN (${roles.map(() => '?').join(',')}) ${onlyUser ? 'AND u.id = ?' : ''}`).all(...roles, ...(onlyUser ? [onlyUser] : [])),
-  payload,
-);
+// Managers and owners who turned this kind of alert off (pushchoices.js) are skipped, unless the kind is always on.
+export const pushToUsers = (roles, payload, onlyUser = null) => {
+  const kind = pushKindOf(payload?.tag); const skip = !pushKindAlways(kind);
+  return sendTo(
+    db.prepare(`SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.active = 1 AND u.role IN (${roles.map(() => '?').join(',')}) ${onlyUser ? 'AND u.id = ?' : ''}
+      ${skip ? "AND NOT (u.role IN ('manager','owner') AND EXISTS (SELECT 1 FROM push_choices_off o WHERE o.user_id = u.id AND o.kind = ?))" : ''}`)
+      .all(...roles, ...(onlyUser ? [onlyUser] : []), ...(skip ? [kind] : [])),
+    payload,
+  );
+};
 
 export function forgetGuestDevices(guestId) {
   db.prepare('DELETE FROM push_subs WHERE guest_id = ? AND customer_id IS NULL').run(guestId);
