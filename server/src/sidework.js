@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentSlug, currentTz } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, localDateOf, currentSlug, currentTz } from './db.js';
 import { pushToUsers, pushToGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 
@@ -255,7 +255,7 @@ export function registerSidework({ app, staff, h }) {
     const wq = Number(req.query.weeks);
     const days = req.query.weeks !== undefined && Number.isInteger(wq) && wq >= 1 && wq <= 8 ? wq * 7 : daysQ(req.query.days, 14, 62);
     const from = addDays(localToday(), -(days - 1)); const since = dayBounds(from).start;
-    const ws0 = Number(s.payroll_week_start); const wsDow = Number.isInteger(ws0) && ws0 >= 0 && ws0 <= 6 ? ws0 : 1;
+    const wsDow = payWeekStartDow(s);
     const weekOf = (d) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() - wsDow + 7) % 7));
     const hm = new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     const clockOf = (ts) => hm.format(new Date(`${String(ts).replace(' ', 'T')}Z`));

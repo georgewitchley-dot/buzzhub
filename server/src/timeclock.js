@@ -2,7 +2,7 @@
 // take breaks, and see their own hours; plus "who's on now" for the command center.
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { db, getSettings, setSettings, audit, registerSchema, localToday, currentSlug, currentTz, getJwtSecret } from './db.js';
+import { db, getSettings, payWeekStartDow, setSettings, audit, registerSchema, localToday, currentSlug, currentTz, getJwtSecret } from './db.js';
 import { findUserByPin, loginBlocked, recordLoginFail, clearLoginFails } from './security.js';
 import { dayBounds } from './ops.js';
 import { availabilityDays, timeOffSchema, swapOfferSchema } from './people.js';
@@ -26,20 +26,46 @@ const breakMin = (s) => (s.break_minutes || 0) + (s.break_started ? hoursBetween
 const endsNextDay = (x) => x.end_local.slice(11, 16) <= x.start_local.slice(11, 16);
 const worked = (s) => Math.max(0, hoursBetween(s.clock_in, s.clock_out) - breakMin(s) / 60);
 
+/** Local 'YYYY-MM-DD HH:MM' now, in the business time zone. */
+const localStampNow = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`; };
+const wallMin = (stamp) => Date.parse(`${stamp.replace(' ', 'T')}:00Z`) / 60000; // minutes on the wall clock (no DST shift)
+/**
+ * The scheduled shift someone on the clock is working now: today's shifts plus yesterday's shifts that run past
+ * midnight (an end at or before the start is the next morning). The one covering now wins (the latest-starting one if
+ * two overlap); otherwise the nearest one (closest start or end, the earlier start on a tie). Null when none.
+ * endAt is the local 'YYYY-MM-DD HH:MM' the shift ends; nextDay is true when that is the day after the shift's date.
+ */
+export function shiftNow(uid, today = localToday(), now = localStampNow()) {
+  const rows = db.prepare('SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local, id').all(uid, addDays(today, -1), today);
+  const n = wallMin(now); let best = null;
+  for (const x of rows) {
+    if (!x.start_local || x.start_local.length < 16 || !x.end_local || x.end_local.length < 16) continue;
+    const day = x.start_local.slice(0, 10); const nextDay = endsNextDay(x);
+    if (day < today && !nextDay) continue; // yesterday's shift that ended yesterday
+    const endAt = nextDay ? `${addDays(day, 1)} ${x.end_local.slice(11, 16)}` : x.end_local.slice(0, 16);
+    const a = wallMin(x.start_local.slice(0, 16)); const b = wallMin(endAt);
+    if (Number.isNaN(a) || Number.isNaN(b)) continue;
+    const covers = a <= n && n < b; const dist = covers ? 0 : Math.min(Math.abs(n - a), Math.abs(n - b));
+    const c = { ...x, nextDay, endAt, covers, dist, a };
+    if (!best || (covers && !best.covers) || (covers && best.covers && a >= best.a) || (!covers && !best.covers && dist < best.dist)) best = c;
+  }
+  return best;
+}
+
 /** Everyone on the clock right now, with today's hours and break state. */
 export function whosOn() {
-  const { start } = dayBounds(localToday());
+  const today = localToday(); const { start } = dayBounds(today); const now = localStampNow();
   return db.prepare('SELECT s.*, u.name, u.role, u.tip_role FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL ORDER BY s.clock_in').all().map((s) => {
-    const sched = db.prepare('SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1').get(s.user_id, localToday());
+    const sched = shiftNow(s.user_id, today, now);
     return { userId: s.user_id, name: s.name, role: s.role, position: sched?.role_note || s.tip_role || '', since: s.clock_in, onBreak: Boolean(s.break_started), breakSince: s.break_started,
-      hours: r2(worked(s)), scheduledEnd: sched?.end_local?.slice(11) || null, overnight: s.clock_in < start };
+      hours: r2(worked(s)), scheduledEnd: sched ? sched.endAt.slice(11) : null, nextDay: sched ? sched.nextDay : false, scheduledEndAt: sched ? sched.endAt : null, overnight: s.clock_in < start };
   });
 }
 
 /** One person's time card: today, this week, their schedule and their next shift. */
 export function timeCard(uid) {
   const s = getSettings(); const today = localToday();
-  const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); const weekStartDow = Number(s.payroll_week_start ?? 1);
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); const weekStartDow = payWeekStartDow(s);
   const weekStart = addDays(today, -((dow - weekStartDow + 7) % 7));
   const a = dayBounds(weekStart).start; const t0 = dayBounds(today).start;
   const rows = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND (clock_out IS NULL OR clock_out >= ?) ORDER BY clock_in').all(uid, a);

@@ -35,24 +35,27 @@ func (c *C) passWhosOn() ([]M, error) {
 	if err != nil {
 		return nil, err
 	}
+	today := c.kdsLocalToday()
+	now := time.Now().In(c.kdsTZ()).Format("2006-01-02 15:04")
 	out := []M{}
 	for _, s := range rows {
-		sched, err := c.One(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1`, s["user_id"], c.kdsLocalToday())
+		sched, err := c.timeclockShiftNow(s["user_id"], today, now)
 		if err != nil {
 			return nil, err
 		}
 		pos := ""
-		var end any
-		if sched != nil && truthy(sched["role_note"]) {
-			pos = str(sched["role_note"])
+		var end, endAt any
+		nextDay := false
+		if sched != nil && truthy(sched.row["role_note"]) {
+			pos = str(sched.row["role_note"])
 		} else if truthy(s["tip_role"]) {
 			pos = str(s["tip_role"])
 		}
-		if sched != nil && len(str(sched["end_local"])) > 11 {
-			end = str(sched["end_local"])[11:]
+		if sched != nil {
+			end, endAt, nextDay = sched.endAt[11:], sched.endAt, sched.nextDay
 		}
 		out = append(out, M{"userId": s["user_id"], "name": s["name"], "role": s["role"], "position": pos, "since": s["clock_in"], "onBreak": truthy(s["break_started"]),
-			"breakSince": s["break_started"], "scheduledEnd": end, "overnight": str(s["clock_in"]) < start})
+			"breakSince": s["break_started"], "scheduledEnd": end, "nextDay": nextDay, "scheduledEndAt": endAt, "overnight": str(s["clock_in"]) < start})
 	}
 	return out, nil
 }

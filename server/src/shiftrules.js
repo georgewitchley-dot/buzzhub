@@ -2,7 +2,7 @@
 // predictability pay it owes), pay rate history and raise reviews, the hours each person wants per week, and the
 // responsible alcohol service log.
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds, wageHooks } from './ops.js';
 import { hireHooks } from './teamcycle.js';
@@ -38,7 +38,7 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const r2 = (x) => Math.round(x * 100) / 100;
 const isMgr = (u) => u.role === 'manager' || u.role === 'owner';
 const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || null : null);
-const weekStartOf = (d) => { const s = Number(getSettings().payroll_week_start); const start = Number.isInteger(s) && s >= 0 && s <= 6 ? s : 1; return addDays(d, -((dowOf(d) - start + 7) % 7)); };
+const weekStartOf = (d) => { const start = payWeekStartDow(); return addDays(d, -((dowOf(d) - start + 7) % 7)); };
 const hoursOf = (start, end) => Math.max(0, (Date.parse(`${end.replace(' ', 'T')}:00Z`) - Date.parse(`${start.replace(' ', 'T')}:00Z`)) / 3600000);
 const weekRows = (ws) => db.prepare('SELECT id, user_id, start_local, end_local FROM schedule WHERE start_local >= ? AND start_local < ? ORDER BY id').all(`${ws} 00:00`, `${addDays(ws, 7)} 00:00`)
   .map((r) => ({ id: r.id, userId: r.user_id, start: r.start_local, end: r.end_local }));

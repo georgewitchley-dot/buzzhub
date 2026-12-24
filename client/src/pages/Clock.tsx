@@ -8,6 +8,8 @@ import { Checkouts, MyCheckout, MyDriverCheckout } from './Station';
 const since = (sql) => Math.max(0, Math.round((Date.now() - Date.parse(`${sql.replace(' ', 'T')}Z`)) / 60000));
 const dur = (min) => (min >= 60 ? `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m` : `${min}m`);
 const hhmm = (h) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
+/** This device's local 'YYYY-MM-DD HH:MM', to compare with a scheduled end (scheduledEndAt). */
+const nowStamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const t12 = (hm) => new Date(`2000-01-01T${hm}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const at = (sql) => new Date(`${sql.replace(' ', 'T')}Z`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -157,7 +159,7 @@ export function WhosOn({ compact = false }: { compact?: any; }) {
     <section className="panel" style={{ marginBottom: 18 }}>
       <div className="panel-h"><h3 className="grow">On the clock now</h3><span className="chip teal">{d.count} working</span>{d.onBreak > 0 && <span className="chip amber">{d.onBreak} on break</span>}{can('manager') && !compact && <button className="btn sm" onClick={startScreen}>Make this a time clock screen</button>}</div>
       {d.on.length === 0 ? <div className="panel-b muted">Nobody is clocked in. Staff clock in with their PIN on the lock screen or the time clock screen.</div> : (
-        <div className="whos-on">{d.on.map((p) => { const m = since(p.since); const late = p.scheduledEnd && !p.onBreak && new Date().toTimeString().slice(0, 5) > p.scheduledEnd; const noBreak = brk && !p.onBreak && m >= brk * 60; return (
+        <div className="whos-on">{d.on.map((p) => { const m = since(p.since); const late = !p.onBreak && (p.scheduledEndAt ? nowStamp() > p.scheduledEndAt : p.scheduledEnd && !p.nextDay && new Date().toTimeString().slice(0, 5) > p.scheduledEnd); const noBreak = brk && !p.onBreak && m >= brk * 60; return (
           <div key={p.userId || p.name} className={`who ${p.onBreak ? 'brk' : ''}`}>
             <div className="row"><span className={`dot ${p.onBreak ? 'amber' : 'teal'}`} /><b className="grow">{p.name}</b><span className="num">{p.onBreak ? `break ${dur(since(p.breakSince || p.since))}` : dur(m)}</span></div>
             <div className="row dim" style={{ fontSize: 12.5 }}><span className="grow">{p.position || p.role || ''}{p.since ? ` · in at ${at(p.since)}` : ''}</span>{late && <span className="chip rose">past {t12(p.scheduledEnd)}</span>}{noBreak && <span className="chip amber">no break yet</span>}</div>

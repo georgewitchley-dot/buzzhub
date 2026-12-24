@@ -341,6 +341,20 @@ export const currentTz = () => tzOf.get(current())?.tz || 'America/New_York';
 export const localDateOf = (ts) => (ts ? tzOf.get(current()).fmt.format(new Date(`${String(ts).replace(' ', 'T')}Z`)) : null);
 export const localToday = () => tzOf.get(current()).fmt.format(new Date());
 
+/**
+ * The day the pay week starts (payroll_week_start): 0 = Sunday … 6 = Saturday, Monday (1) when it is missing or not a
+ * whole number from 0 to 6. Every part of the app that splits time into pay weeks (payroll and its exports, overtime by
+ * week, scheduled vs worked, labor by location, the weekly owner report, the time card, overtime heads-up, timesheet
+ * sign-off, the tip-credit check, under-18 week limits, schedule checks) reads the setting through this, so they all agree.
+ * Before round 52 payroll read 0 as Monday, so a business on Sunday weeks saw payroll overtime split Monday–Sunday while
+ * the time card split Sunday–Saturday; payroll for those businesses now splits overtime Sunday–Saturday, including any
+ * past pay period exported again.
+ */
+export function payWeekStartDow(s = getSettings()) {
+  const raw = String(s.payroll_week_start ?? '').trim(); if (raw === '') return 1;
+  const n = Number(raw); return Number.isInteger(n) && n >= 0 && n <= 6 ? n : 1;
+}
+
 export function getSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const out = { ...DEFAULTS };
