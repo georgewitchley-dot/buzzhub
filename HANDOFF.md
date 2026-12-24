@@ -759,3 +759,4 @@ Dev: `npm run dev:server` (8080) + `npm run dev:client` (Vite 5173, proxies the 
 - **Weekly owner report:** adds `overtime`, `watch`, `menuMix` (7 days vs the 7 before) and `locations` (2+ locations), each null when empty, plus up to four lines at the end of the text and email.
 - **Command Center (client):** Sales → Locations adds Labor by location (owners), Menu → Keep the margin (owners schedule the price for 6 am tomorrow), Menu → Waste.
 - **Known, not changed:** payroll reads `payroll_week_start` 0 (Sunday) as Monday while the time clock and overtime heads-up read it as Sunday; fixing it changes payroll figures, so it needs its own change.
+- **Known flaky test:** `contract_sidework.py` steps 79–80 (`/breaks/compliance`) sometimes differ between Node and Go, then pass on a rerun; seen in rounds 49–51, also on unchanged main. It depends on the time of day the suite runs; cause not found yet.
