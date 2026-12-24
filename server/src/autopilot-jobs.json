@@ -441,6 +441,15 @@
   "scope": "account"
  },
  {
+  "run": "catering deposits",
+  "key": "catering-deposits",
+  "name": "Catering deposit check",
+  "desc": "Tells owners and managers once when a catering event in the next few days has a price but no deposit paid yet.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "price sweep",
   "key": "price-changes",
   "name": "Price change log",

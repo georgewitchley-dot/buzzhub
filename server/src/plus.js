@@ -320,8 +320,11 @@ export function registerPlus({ app, staff, io, h }) {
       const up = last.new_cents > 0 ? ((g.cost_cents - last.new_cents) / last.new_cents) * 100 : 0;
       db.prepare('INSERT INTO ingredient_costs (ingredient_id, old_cents, new_cents, alerted) VALUES (?, ?, ?, ?)').run(g.id, last.new_cents, g.cost_cents, up >= pct ? 1 : 0);
       if (up >= pct) {
+        // "Chicken thighs went up 12%: $3.10 → $3.47 per lb. Affects: Wings (now $2.15 a plate), Chicken sandwich (now $3.40 a plate)."
         const hit = dishesFor(g.id, last.new_cents, g.cost_cents);
-        tellManagers(`${getSettings().business_name}: ${g.name} costs ${Math.round(up)}% more`, `${hit.length ? `${hit.length} dish${hit.length === 1 ? '' : 'es'} lost profit: ${hit.slice(0, 3).map((d) => d.name).join(', ')}.` : 'No recipes use it yet.'} Check Price watch.`, '/purchasing', `cost-${g.id}`);
+        const usd = (c) => `$${(c / 100).toFixed(2)}`;
+        const affects = hit.length ? `Affects: ${hit.slice(0, 3).map((d) => `${d.name} (now ${usd(d.costNow)} a plate)`).join(', ')}${hit.length > 3 ? ` and ${hit.length - 3} more` : ''}.` : 'No dishes use it yet.';
+        tellManagers(`${getSettings().business_name}: ${g.name} went up ${Math.round(up)}%`, `${usd(last.new_cents)} → ${usd(g.cost_cents)} per ${g.unit}. ${affects} See Price watch in Purchasing.`, '/purchasing', `cost-${g.id}`);
       }
     }
   }
@@ -329,8 +332,9 @@ export function registerPlus({ app, staff, io, h }) {
   staff.get('/price-watch', mgr, (req, res) => {
     scanCosts();
     const days = Math.min(365, Math.max(7, Number(req.query.days) || 90));
-    const rows = db.prepare(`SELECT c.*, g.name, g.unit FROM ingredient_costs c JOIN ingredients g ON g.id = c.ingredient_id WHERE c.old_cents IS NOT NULL AND c.at > datetime('now', ?) ORDER BY c.id DESC`).all(`-${days} days`);
-    res.json({ thresholdPct: Number(getSettings().price_watch_pct || 5), changes: rows.map((r) => ({ id: r.id, ingredientId: r.ingredient_id, name: r.name, unit: r.unit, oldCents: r.old_cents, newCents: r.new_cents, pct: r.old_cents ? Math.round(((r.new_cents - r.old_cents) / r.old_cents) * 1000) / 10 : null, at: r.at, dishes: r.new_cents > r.old_cents ? dishesFor(r.ingredient_id, r.old_cents, r.new_cents) : [] })) });
+    const rows = db.prepare(`SELECT c.*, g.name, g.unit, s.name supplier FROM ingredient_costs c JOIN ingredients g ON g.id = c.ingredient_id LEFT JOIN suppliers s ON s.id = g.supplier_id
+      WHERE c.old_cents IS NOT NULL AND c.at > datetime('now', ?) ORDER BY c.id DESC`).all(`-${days} days`);
+    res.json({ thresholdPct: Number(getSettings().price_watch_pct || 5), changes: rows.map((r) => ({ id: r.id, ingredientId: r.ingredient_id, name: r.name, unit: r.unit, supplier: r.supplier || null, oldCents: r.old_cents, newCents: r.new_cents, pct: r.old_cents ? Math.round(((r.new_cents - r.old_cents) / r.old_cents) * 1000) / 10 : null, at: r.at, alerted: r.alerted === 1, dishes: r.new_cents > r.old_cents ? dishesFor(r.ingredient_id, r.old_cents, r.new_cents) : [] })) });
   });
 
   /* ===== table timers + course firing ===== */
