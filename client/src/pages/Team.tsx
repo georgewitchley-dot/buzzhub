@@ -86,6 +86,37 @@ function CampaignModal({ data, promos, onClose }: { data?: any; promos?: any; on
   );
 }
 
+/* How each promo code did over a period: orders, sales, discount, average check, new guests and who came back. */
+function PromoResults({ cur }: { cur: string }) {
+  const [days, setDays] = useState(30);
+  const [d] = useLive(['promos', 'orders'], () => api(`/staff/promos/results?days=${days}`), [days]);
+  if (!d) return null;
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '');
+  return (
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">How your promo codes did</h3>
+        <select className="input" style={{ width: 'auto' }} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          {[7, 30, 60, 90, 180, 365].map((n) => <option key={n} value={n}>Last {n} days</option>)}</select></div>
+      {d.codes.length === 0 ? <div className="panel-b muted">No orders used a promo code from {d.from} to {d.to}.</div> : <>
+        <table className="list"><thead><tr><th>Code</th><th>Orders</th><th>Sales</th><th>Discount given</th><th>Average check</th><th>New guests</th><th>Came back within {d.repeatDays} days</th></tr></thead>
+          <tbody>{d.codes.map((c) => (
+            <tr key={c.code} style={{ opacity: c.active ? 1 : 0.7 }}>
+              <td className="num"><b>{c.code}</b>{c.kind && <div className="dim" style={{ fontSize: 12.5 }}>{offText(c, cur)}{c.active ? '' : ', turned off'}</div>}</td>
+              <td className="num">{c.orders}</td><td className="num">{money(c.salesCents, cur)}</td><td className="num muted">{money(c.discountCents, cur)}</td>
+              <td className="num">{money(c.avgCheckCents, cur)}</td>
+              <td className="num">{c.newGuests}<span className="dim" style={{ fontSize: 12 }}> of {c.guests}</span></td>
+              <td className="num">{c.repeatGuests} <span className="dim" style={{ fontSize: 12 }}>{pct(c.repeatGuests, c.guests)}</span>
+                {c.repeatWaiting > 0 && <div className="dim" style={{ fontSize: 12 }}>{c.repeatWaiting} still within {d.repeatDays} days</div>}</td>
+            </tr>
+          ))}</tbody>
+          <tfoot><tr><td><b>All codes</b></td><td className="num">{d.totals.orders}</td><td className="num">{money(d.totals.salesCents, cur)}</td><td className="num muted">{money(d.totals.discountCents, cur)}</td>
+            <td className="num">{money(d.totals.avgCheckCents, cur)}</td><td className="num">{d.totals.newGuests}<span className="dim" style={{ fontSize: 12 }}> of {d.totals.guests}</span></td><td className="num">{d.totals.repeatGuests}</td></tr></tfoot></table>
+        <div className="panel-b dim" style={{ fontSize: 12.5 }}>Orders made {d.from} to {d.to}, not counting voided ones. A new guest is someone whose very first order used the code. Came back means they ordered again within {d.repeatDays} days of using it. Guests are only counted when the order is linked to a customer account{d.totals.unknownOrders ? ` (${d.totals.unknownOrders} order${d.totals.unknownOrders === 1 ? ' was' : 's were'} not)` : ''}.</div>
+      </>}
+    </section>
+  );
+}
+
 export function Marketing() {
   const { settings } = useCC();
   const cur = settings.currency;
@@ -115,6 +146,7 @@ export function Marketing() {
             ))}</tbody></table>
         )}
       </section>
+      <PromoResults cur={cur} />
       <section className="panel" style={{ marginTop: 18 }}><div className="panel-h"><h3>Sent offers</h3></div>
         {data.campaigns.length === 0 ? <div className="panel-b muted">Nothing sent yet. Customers opt in when they create an account, and can turn offers off at any time.</div> : (
           <table className="list"><thead><tr><th>Sent</th><th>Offer</th><th>Group</th><th>Reached</th><th>Code used</th><th>Sales from code</th></tr></thead>

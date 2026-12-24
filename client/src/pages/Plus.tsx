@@ -327,14 +327,17 @@ export function Training() {
 export function PriceWatch() {
   const { settings } = useCC(); const cur = settings.currency;
   const [d] = useLive(['menu'], () => api('/staff/price-watch'));
+  const [upOnly, setUpOnly] = useState(false);
   if (!d) return null;
   const c2 = (c) => money(Math.round(c), cur);
+  const changes = upOnly ? d.changes.filter((x) => x.newCents > x.oldCents) : d.changes;
   return (
     <>
-      <p className="muted" style={{ marginTop: 0 }}>Every change to an ingredient's cost in the last 90 days. Managers get an alert when a cost goes up {d.thresholdPct}% or more.</p>
-      {d.changes.length === 0 ? <div className="panel empty"><b>No cost changes yet</b><span>When you update a cost or receive a supplier order at a new price, it shows here with the dishes it affects.</span></div> : (
-        <div className="stack">{d.changes.map((x) => (
-          <section key={x.id} className="panel"><div className="panel-h"><h3 className="grow">{x.name}</h3><span className="muted num">{c2(x.oldCents)} → {c2(x.newCents)} per {x.unit}</span>{x.pct !== null && <span className={`chip ${x.pct > 0 ? 'rose' : 'teal'}`}>{x.pct > 0 ? '+' : ''}{x.pct}%</span>}<span className="dim" style={{ fontSize: 12 }}>{new Date(`${x.at.replace(' ', 'T')}Z`).toLocaleDateString()}</span></div>
+      <p className="muted" style={{ marginTop: 0 }}>Every change to an ingredient's cost in the last 90 days, from editing the cost or receiving a supplier order at a new price. Owners and managers get an alert when a cost goes up {d.thresholdPct}% or more, with the dishes it affects.</p>
+      {d.changes.length > 0 && <label className="row" style={{ fontSize: 14, marginBottom: 10 }}><input type="checkbox" checked={upOnly} onChange={(e) => setUpOnly(e.target.checked)} />Only costs that went up</label>}
+      {changes.length === 0 ? <div className="panel empty"><b>No cost changes yet</b><span>When you update a cost or receive a supplier order at a new price, it shows here with the dishes it affects.</span></div> : (
+        <div className="stack">{changes.map((x) => (
+          <section key={x.id} className="panel"><div className="panel-h"><h3 className="grow">{x.name}{x.supplier && <span className="dim" style={{ fontSize: 12.5, fontWeight: 400 }}> from {x.supplier}</span>}</h3>{x.alerted && x.newCents > x.oldCents && <span className="chip amber" title="Owners and managers were sent an alert">Alert sent</span>}<span className="muted num">{c2(x.oldCents)} → {c2(x.newCents)} per {x.unit}</span>{x.pct !== null && <span className={`chip ${x.pct > 0 ? 'rose' : 'teal'}`}>{x.pct > 0 ? '+' : ''}{x.pct}%</span>}<span className="dim" style={{ fontSize: 12 }}>{new Date(`${x.at.replace(' ', 'T')}Z`).toLocaleDateString()}</span></div>
             {x.dishes.length > 0 && <table className="list"><thead><tr><th>Dish</th><th>Price</th><th>Cost before</th><th>Cost now</th><th>Profit lost each</th><th>Margin</th></tr></thead><tbody>{x.dishes.map((d2) => (
               <tr key={d2.id}><td>{d2.name}</td><td className="num">{money(d2.priceCents, cur)}</td><td className="num muted">{c2(d2.costBefore)}</td><td className="num">{c2(d2.costNow)}</td><td className="num">{c2(d2.lostCents)}</td><td className="num">{d2.marginPctBefore}% → <b style={{ color: d2.marginPctNow < 65 ? 'var(--dirty)' : undefined }}>{d2.marginPctNow}%</b></td></tr>
             ))}</tbody></table>}

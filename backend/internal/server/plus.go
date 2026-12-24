@@ -622,6 +622,42 @@ func (c *C) plusTellManagers(title, body, url, tag string) {
 	c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": title, "body": body, "tag": tag, "url": url}, 0)
 }
 
+// plusFixed2 is JavaScript's x.toFixed(2): the exact value of x rounded to 2 decimals, ties away from zero.
+func plusFixed2(x float64) string {
+	neg := x < 0
+	if neg {
+		x = -x
+	}
+	e := strconv.FormatFloat(x, 'f', 1100, 64) // exact decimal expansion of the double
+	dot := strings.IndexByte(e, '.')
+	whole, frac := e[:dot], e[dot+1:]
+	keep := whole + frac[:2]
+	if frac[2] >= '5' {
+		b := []byte(keep)
+		i := len(b) - 1
+		for ; i >= 0; i-- {
+			if b[i] == '9' {
+				b[i] = '0'
+				continue
+			}
+			b[i]++
+			break
+		}
+		keep = string(b)
+		if i < 0 {
+			keep = "1" + keep
+		}
+	}
+	out := keep[:len(keep)-2] + "." + keep[len(keep)-2:]
+	if neg && strings.Trim(out, "0.") != "" {
+		out = "-" + out
+	}
+	return out
+}
+
+// plusUSD: "$" + (cents / 100).toFixed(2).
+func plusUSD(cents float64) string { return "$" + plusFixed2(cents/100) }
+
 func (c *C) plusScanCosts() error {
 	s := c.S()
 	pct := plusNumOr(s["price_watch_pct"], 5)
@@ -654,25 +690,27 @@ func (c *C) plusScanCosts() error {
 			return err
 		}
 		if hit {
+			// "Chicken thighs went up 12%: $3.10 → $3.47 per lb. Affects: Wings (now $2.15 a plate), Chicken sandwich (now $3.40 a plate)."
 			dishes, err := c.plusDishesFor(g["id"], lc, cost)
 			if err != nil {
 				return err
 			}
-			body := "No recipes use it yet."
+			affects := "No dishes use it yet."
 			if len(dishes) > 0 {
 				names := []string{}
 				for i, d := range dishes {
 					if i < 3 {
-						names = append(names, str(d["name"]))
+						names = append(names, fmt.Sprintf("%s (now %s a plate)", str(d["name"]), plusUSD(float64(i64(d["costNow"])))))
 					}
 				}
-				es := "es"
-				if len(dishes) == 1 {
-					es = ""
+				more := ""
+				if len(dishes) > 3 {
+					more = fmt.Sprintf(" and %d more", len(dishes)-3)
 				}
-				body = fmt.Sprintf("%d dish%s lost profit: %s.", len(dishes), es, strings.Join(names, ", "))
+				affects = "Affects: " + strings.Join(names, ", ") + more + "."
 			}
-			c.plusTellManagers(fmt.Sprintf("%s: %s costs %d%% more", s["business_name"], str(g["name"]), roundJS(up)), body+" Check Price watch.", "/purchasing", "cost-"+str(g["id"]))
+			c.plusTellManagers(fmt.Sprintf("%s: %s went up %d%%", s["business_name"], str(g["name"]), roundJS(up)),
+				fmt.Sprintf("%s → %s per %s. %s See Price watch in Purchasing.", plusUSD(lc), plusUSD(cost), str(g["unit"]), affects), "/purchasing", "cost-"+str(g["id"]))
 		}
 	}
 	return nil
@@ -1519,7 +1557,8 @@ func (a *App) registerPlus(rt *router) {
 			days = 90
 		}
 		days = math.Min(365, math.Max(7, days))
-		rows, err := c.All(`SELECT c.*, g.name, g.unit FROM ingredient_costs c JOIN ingredients g ON g.id = c.ingredient_id WHERE c.old_cents IS NOT NULL AND c.at > datetime('now', ?) ORDER BY c.id DESC`, "-"+fmtJSNum(days)+" days")
+		rows, err := c.All(`SELECT c.*, g.name, g.unit, s.name supplier FROM ingredient_costs c JOIN ingredients g ON g.id = c.ingredient_id LEFT JOIN suppliers s ON s.id = g.supplier_id
+      WHERE c.old_cents IS NOT NULL AND c.at > datetime('now', ?) ORDER BY c.id DESC`, "-"+fmtJSNum(days)+" days")
 		if err != nil {
 			return err
 		}
@@ -1536,7 +1575,7 @@ func (a *App) registerPlus(rt *router) {
 					return err
 				}
 			}
-			out = append(out, M{"id": r["id"], "ingredientId": r["ingredient_id"], "name": r["name"], "unit": r["unit"], "oldCents": r["old_cents"], "newCents": r["new_cents"], "pct": p, "at": r["at"], "dishes": dishes})
+			out = append(out, M{"id": r["id"], "ingredientId": r["ingredient_id"], "name": r["name"], "unit": r["unit"], "supplier": orNil(r["supplier"]), "oldCents": r["old_cents"], "newCents": r["new_cents"], "pct": p, "at": r["at"], "alerted": i64(r["alerted"]) == 1, "dishes": dishes})
 		}
 		return c.JSON(M{"thresholdPct": plusNum(plusNumOr(c.S()["price_watch_pct"], 5)), "changes": out})
 	})

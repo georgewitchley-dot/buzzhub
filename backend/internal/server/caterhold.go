@@ -13,8 +13,11 @@ package server
 // (catering_hold_payments: amount, date, how it was paid). The first payment is the deposit. Balance owed = price less
 // all payments. A payment can't go over the balance, and the price can't go under what is already paid. Events whose
 // day has passed with a balance still owed show in Needs you as "Balance owed for <event>" (caterholdOwed).
+// No deposit yet: an active event (held, today or later) within the next catering_deposit_days days (setting, default 3,
+// 0 = off) that has a price but no payment shows in Needs you as "No deposit yet for <event>" (caterholdNoDeposit), and
+// owners and managers get one phone alert per event (autopilot job "catering deposits", deposit_warned_at remembers it).
 // (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040, the price and
-// payments by 0044.)
+// payments by 0044, deposit_warned_at by 0047.)
 
 import (
 	"fmt"
@@ -151,6 +154,78 @@ func (c *C) caterholdOwed() ([]M, error) {
 	return out, nil
 }
 
+// caterholdDepositDays: how many days before an event to warn that no deposit is in yet (0 = off).
+func (c *C) caterholdDepositDays() int {
+	v := strings.TrimSpace(c.S()["catering_deposit_days"])
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 3
+	}
+	return n
+}
+
+var caterholdDow = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+var caterholdMon = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+// caterholdDayLabel: "Saturday, Dec 26".
+func caterholdDayLabel(d string) string {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return d
+	}
+	return fmt.Sprintf("%s, %s %d", caterholdDow[t.Weekday()], caterholdMon[t.Month()-1], t.Day())
+}
+
+// caterholdNoDeposit: active events within the next caterholdDepositDays days that have a price but no payment yet,
+// soonest first (h.cateringNoDeposit).
+func (c *C) caterholdNoDeposit() ([]M, error) {
+	n := c.caterholdDepositDays()
+	out := []M{}
+	if n == 0 {
+		return out, nil
+	}
+	today := opsToday(c)
+	rows, err := c.All(`SELECT * FROM catering_holds h WHERE h.status = 'held' AND h.event_date >= ? AND h.event_date <= ? AND h.price_cents IS NOT NULL AND h.price_cents > 0
+    AND NOT EXISTS (SELECT 1 FROM catering_hold_payments p WHERE p.hold_id = h.id) ORDER BY h.event_date, h.id`, today, addDays(today, n))
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range rows {
+		out = append(out, M{"id": h["id"], "name": h["name"], "eventDate": h["event_date"], "priceCents": i64(h["price_cents"]), "warnedAt": orNil(h["deposit_warned_at"])})
+	}
+	return out, nil
+}
+
+// caterholdDepositSweep tells owners and managers, once per event, that an event coming up has a price but no deposit yet.
+func (c *C) caterholdDepositSweep() (int, error) {
+	list, err := c.caterholdNoDeposit()
+	if err != nil {
+		return 0, err
+	}
+	biz := c.S()["business_name"]
+	n := 0
+	for _, x := range list {
+		if x["warnedAt"] != nil {
+			continue
+		}
+		n++
+		name, ev, price := str(x["name"]), str(x["eventDate"]), i64(x["priceCents"])
+		if _, err := c.Run(`UPDATE catering_holds SET deposit_warned_at = datetime('now') WHERE id = ?`, x["id"]); err != nil {
+			return 0, err
+		}
+		if err := c.AuditAs(nil, "catering.no_deposit", fmt.Sprintf("%s (%s): %s quoted", name, ev, watchMoney(price)), ""); err != nil {
+			return 0, err
+		}
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": biz + ": no deposit yet",
+			"body": fmt.Sprintf("No deposit yet for %s on %s: %s quoted. Record it on the Scale for catering page.", name, caterholdDayLabel(ev), watchMoney(price)),
+			"tag":  fmt.Sprintf("catering-deposit-%d", i64(x["id"])), "url": "/catering-scale"}, 0)
+	}
+	return n, nil
+}
+
 func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	lines, err := c.All(`SELECT l.*, g.stock, g.active FROM catering_hold_lines l LEFT JOIN ingredients g ON g.id = l.ingredient_id WHERE l.hold_id = ? ORDER BY l.id`, h["id"])
 	if err != nil {
@@ -189,6 +264,9 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	for k, x := range m {
 		v[k] = x
 	}
+	n := c.caterholdDepositDays()
+	v["noDeposit"] = held && n > 0 && ev >= today && ev <= addDays(today, n) && m["priceCents"] != nil && i64(m["priceCents"]) > 0 && len(m["payments"].([]M)) == 0
+	v["depositWarnedAt"] = orNil(h["deposit_warned_at"])
 	return v, nil
 }
 
@@ -225,7 +303,7 @@ func (c *C) caterholdList() (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	return M{"today": today, "releaseDays": caterholdReleaseDays, "holds": open, "done": done}, nil
+	return M{"today": today, "releaseDays": caterholdReleaseDays, "depositDays": c.caterholdDepositDays(), "holds": open, "done": done}, nil
 }
 
 // caterholdSweep lets go of holds still waiting caterholdReleaseDays after their event, and tells managers.
@@ -389,6 +467,21 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
+		return c.JSON(v)
+	})
+	rt.staff("POST /catering-holds/deposit-check", "manager", func(c *C) error {
+		n, err := c.caterholdDepositSweep()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			c.Notify("menu")
+		}
+		v, err := c.caterholdList()
+		if err != nil {
+			return err
+		}
+		v["warned"] = n
 		return c.JSON(v)
 	})
 	rt.staff("POST /catering-holds/check", "manager", func(c *C) error {
@@ -636,6 +729,13 @@ func (a *App) registerCaterHold(rt *router) {
 		}
 		v["taken"], v["untracked"] = taken, untracked
 		return c.JSON(v)
+	})
+	a.every("catering deposits", time.Hour, func(c *C) error {
+		n, err := c.caterholdDepositSweep()
+		if err == nil && n > 0 {
+			c.Notify("menu")
+		}
+		return err
 	})
 	a.every("catering holds", time.Hour, func(c *C) error {
 		n, err := c.caterholdSweep()
