@@ -160,6 +160,13 @@ func (a *App) registerWasteWatch(rt *router) {
 		}
 		return c.JSON(v)
 	})
+	rt.staff("GET /waste/people", "manager", func(c *C) error {
+		v, err := c.wastePeople()
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
 	rt.staff("POST /waste/watch/check", "manager", func(c *C) error {
 		n, err := c.wasteSweep()
 		if err != nil {

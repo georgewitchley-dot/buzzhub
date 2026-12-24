@@ -8,7 +8,7 @@
 // "Waste is at 4.2% of sales in the last 7 days ($310): mostly Salmon ($120, expired) and Fries ($60, dropped)."
 // While over the line it also shows in the Command Center's Needs you. Job "waste watch" every hour;
 // GET /waste/watch shows the status, POST /waste/watch/check runs the check now.
-import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 import { dayBounds } from './ops.js';
@@ -64,10 +64,96 @@ export function wasteSweep() {
   return 1;
 }
 
+/* ---------- waste by person and by shift (lane C round 11) ----------
+ * GET /waste/people?days=7|30|90 (managers and up; anything else means 30). For each person who logged waste in the
+ * period (today and the days before it, business time zone, the same days the Waste log page shows): what it cost,
+ * how many entries, their share of all waste logged, their top reasons and items, and the shifts (weekday and daypart,
+ * the dayparts from menuplus.js: breakfast before 11, lunch 11-15, afternoon 15-17, dinner 17-22, late after 22) when
+ * most of it was logged.
+ * The fair measure is waste per hour worked: the person's waste cost divided by their clocked hours in the same days
+ * (finished shifts that started in the period, minus breaks), against the team's (all waste logged by people divided by
+ * all hours everyone worked). Someone who works twice the hours will log about twice the waste, so the plain total would
+ * single out the busiest people. Someone is flagged only when their waste per hour is at least twice the team's and
+ * they logged at least 3 times (the "stood out" rule of watchreports.js), so one bad night does not count. People with
+ * no clock-in hours in the period get no per-hour figure and are never flagged. Logging waste honestly is good: the
+ * page reads this as a training aid. */
+const PEOPLE_DAYS = [7, 30, 90];
+const PEOPLE_MIN_ENTRIES = 3;
+const PARTS = [['breakfast', 0, 11], ['lunch', 11, 15], ['afternoon', 15, 17], ['dinner', 17, 22], ['late', 22, 24]];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const hourFmt = new Map();
+const localHourOf = (ts) => {
+  const tz = currentTz();
+  if (!hourFmt.has(tz)) hourFmt.set(tz, new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' }));
+  return Number(hourFmt.get(tz).format(new Date(`${ts.replace(' ', 'T')}Z`))) % 24;
+};
+const msOf = (ts) => Date.parse(`${String(ts).replace(' ', 'T')}Z`);
+const cmpS = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const pct1 = (a, b) => (b > 0 ? Math.round((a * 1000) / b) / 10 : 0);
+const hours1 = (secs) => Math.round(secs / 360) / 10;
+const perHour = (cents, secs) => (secs > 0 ? Math.round((cents * 3600) / secs) : null);
+/** Waste per hour always shows cents ("$12.00", "$3.24"). */
+const hourDollars = (c) => '$' + (c / 100).toFixed(2);
+
+export function wastePeople(daysQ) {
+  const n = Number(daysQ); const days = PEOPLE_DAYS.includes(n) ? n : 30;
+  const today = localToday(); const from = addDays(today, -(days - 1)); const since = dayBounds(from).start;
+  const rows = db.prepare('SELECT w.user_id, w.name, w.reason, w.cost_cents, w.at, u.name user_name, u.role FROM waste_log w LEFT JOIN users u ON u.id = w.user_id WHERE w.at >= ? ORDER BY w.id').all(since);
+  const shifts = db.prepare('SELECT user_id, clock_in, clock_out, break_minutes FROM shifts WHERE clock_in >= ? AND clock_out IS NOT NULL ORDER BY id').all(since);
+  const secsBy = new Map(); let teamSecs = 0;
+  for (const s of shifts) {
+    const secs = Math.max(0, Math.round((msOf(s.clock_out) - msOf(s.clock_in)) / 1000) - Math.round((Number(s.break_minutes) || 0) * 60));
+    if (!Number.isFinite(secs)) continue;
+    teamSecs += secs; secsBy.set(s.user_id, (secsBy.get(s.user_id) || 0) + secs);
+  }
+  let total = 0; let count = 0; const unassigned = { cents: 0, count: 0 }; const people = new Map();
+  const add = (m, key, mk, cents) => { const x = m.get(key) || mk(); m.set(key, x); x.cents += cents; x.count += 1; return x; };
+  for (const r of rows) {
+    total += r.cost_cents; count += 1;
+    if (r.user_id === null || r.user_id === undefined) { unassigned.cents += r.cost_cents; unassigned.count += 1; continue; }
+    const p = people.get(r.user_id) || { userId: r.user_id, name: r.user_name || 'Unknown', role: r.role || null, cents: 0, count: 0, reasons: new Map(), items: new Map(), shifts: new Map() };
+    people.set(r.user_id, p); p.cents += r.cost_cents; p.count += 1;
+    add(p.reasons, r.reason, () => ({ reason: r.reason, cents: 0, count: 0 }), r.cost_cents);
+    const it = add(p.items, r.name, () => ({ name: r.name, cents: 0, count: 0, by: new Map() }), r.cost_cents);
+    it.by.set(r.reason, (it.by.get(r.reason) || 0) + r.cost_cents);
+    const day = localDateOf(r.at); const dw = new Date(`${day}T12:00:00Z`).getUTCDay();
+    const pi = PARTS.findIndex(([, a, b]) => { const hr = localHourOf(r.at); return hr >= a && hr < b; });
+    add(p.shifts, `${dw}-${pi}`, () => ({ dow: dw, part: pi, weekday: WEEKDAYS[dw], daypart: PARTS[pi][0], label: `${WEEKDAYS[dw]} ${PARTS[pi][0]}`, cents: 0, count: 0 }), r.cost_cents);
+  }
+  const all = [...people.values()];
+  const teamCents = all.reduce((a, p) => a + p.cents, 0);
+  const teamRate = perHour(teamCents, teamSecs);
+  const list = all.map((p) => {
+    const secs = secsBy.get(p.userId) || 0;
+    const reasons = [...p.reasons.values()].sort((a, b) => b.cents - a.cents || b.count - a.count || cmpS(a.reason, b.reason)).slice(0, 3);
+    const items = [...p.items.values()].sort((a, b) => b.cents - a.cents || b.count - a.count || cmpS(a.name, b.name)).slice(0, 3)
+      .map((x) => ({ name: x.name, cents: x.cents, count: x.count, reason: [...x.by.entries()].sort((a, b) => b[1] - a[1] || cmpS(a[0], b[0]))[0][0] }));
+    const shiftsTop = [...p.shifts.values()].sort((a, b) => b.cents - a.cents || b.count - a.count || a.dow - b.dow || a.part - b.part).slice(0, 3)
+      .map(({ weekday, daypart, label, cents, count: c }) => ({ weekday, daypart, label, cents, count: c }));
+    const rate = perHour(p.cents, secs);
+    const flag = p.count >= PEOPLE_MIN_ENTRIES && secs > 0 && teamSecs > 0 && teamCents > 0 && p.cents / secs >= 2 * (teamCents / teamSecs);
+    let text = `${p.name} logged ${wasteDollars(p.cents)} of waste in the last ${days} days (${p.count} ${p.count === 1 ? 'entry' : 'entries'}, ${pct1(p.cents, total)}% of all waste)`;
+    if (items.length) text += `, mostly ${items[0].name} (${items[0].reason})`;
+    text += `. Most of it was logged on ${shiftsTop[0].label} shifts.`;
+    text += secs > 0 ? ` That is ${hourDollars(rate)} for every hour worked (${hours1(secs)} hours).` : ' No clock-in hours in these days, so there is no per-hour figure.';
+    const flagText = flag ? `Worth a friendly check-in: ${hourDollars(rate)} per hour worked is at least twice the team's ${hourDollars(teamRate)}, over ${p.count} entries. It often points to a training need (storage, prep amounts, handling), not carelessness.` : null;
+    return { userId: p.userId, name: p.name, role: p.role, totalCents: p.cents, count: p.count, sharePct: pct1(p.cents, total), hours: secs > 0 ? hours1(secs) : null, centsPerHour: rate,
+      topReasons: reasons, topItems: items, shifts: shiftsTop, flag, text, flagText };
+  }).sort((a, b) => b.totalCents - a.totalCents || cmpS(a.name, b.name) || a.userId - b.userId);
+  return {
+    days, from, to: today,
+    team: { totalCents: total, count, peopleCents: teamCents, people: list.length, hours: hours1(teamSecs), centsPerHour: teamRate, flagged: list.filter((p) => p.flag).length },
+    unassigned, people: list,
+    measure: 'Waste per hour worked is the waste someone logged divided by the hours they clocked in these days. People who work more hours handle more food and will log more, so this is fairer than the plain total. Someone is only marked when their waste per hour is at least twice the team\'s and they logged at least 3 times.',
+    note: 'Logging waste is a good habit: an honest log is how you find what to fix. Use this to spot where a little training or a change in prep or storage would help, not to blame anyone.',
+  };
+}
+
 export function registerWasteWatch({ staff, h }) {
   const mgr = h.requireAuth('manager');
   h.wasteWatch = wasteWatch;
   staff.get('/waste/watch', mgr, (req, res) => res.json(wasteWatch()));
+  staff.get('/waste/people', mgr, (req, res) => res.json(wastePeople(req.query.days)));
   staff.post('/waste/watch/check', mgr, (req, res) => {
     const sent = wasteSweep();
     if (sent) h.notifyStaff('waste');
