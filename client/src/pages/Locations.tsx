@@ -33,6 +33,56 @@ function AddLocation({ onClose }: { onClose?: any; }) {
   );
 }
 
+const pctText = (p) => (p === null || p === undefined ? '–' : `${p}%`);
+function LaborCell({ x, cur }: { x: any; cur: string; }) {
+  if (!x) return <td className="dim">–</td>;
+  const tone = x.pct === null ? '' : x.over ? 'rose' : 'teal';
+  return (
+    <td>
+      <span className={`chip ${tone}`}>{pctText(x.pct)}</span>
+      <div className="dim" style={{ fontSize: 12.5, marginTop: 4 }}>{money(x.laborCents, cur)} labor of {money(x.salesCents, cur)}</div>
+    </td>
+  );
+}
+
+/** Labor % side by side for owners with 2 or more locations, worst first. */
+function LaborByLocation() {
+  const [d] = useLive(['shifts', 'orders', 'settings'], () => api('/staff/locations/labor'));
+  if (!d || d.locations.length < 2) return null;
+  return (
+    <section className="panel" style={{ marginTop: 18, padding: 18 }}>
+      <header className="row" style={{ marginBottom: 6 }}><h3 className="grow" style={{ margin: 0 }}>Labor by location</h3></header>
+      <p style={{ margin: '0 0 10px' }}>{d.summary}</p>
+      <ul className="stack" style={{ margin: '0 0 12px', paddingLeft: 18, gap: 4 }}>
+        {d.locations.map((l) => <li key={l.slug}>{l.line}{l.forecast ? ` ${l.forecast}` : ''}</li>)}
+      </ul>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="list">
+          <thead><tr><th>Location</th><th>Target</th><th>Today</th><th>This week so far</th><th>Last week</th><th>Rest of this week (schedule)</th></tr></thead>
+          <tbody>
+            {d.locations.map((l) => (
+              <tr key={l.slug}>
+                <td><b>{l.name}</b>{l.current && <span className="chip amber" style={{ marginLeft: 6 }}>You're here</span>}</td>
+                <td>{l.targetPct}%</td>
+                <LaborCell x={l.today} cur={l.currency} />
+                <LaborCell x={l.week} cur={l.currency} />
+                <LaborCell x={l.lastWeek} cur={l.currency} />
+                {l.rest ? <LaborCell x={{ ...l.rest, over: l.rest.pct !== null && l.rest.pct > l.targetPct }} cur={l.currency} /> : <td className="dim">Week ends today</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {d.locations.some((l) => l.week.noRate.length > 0) && (
+        <p className="dim" style={{ margin: '10px 0 0', fontSize: 13 }}>
+          Some people have no pay rate, so their hours are not in the labor cost: {d.locations.filter((l) => l.week.noRate.length).map((l) => `${l.name}: ${l.week.noRate.join(', ')}`).join('; ')}. Add their pay rate on the Shifts page at that location.
+        </p>
+      )}
+      <p className="dim" style={{ margin: '8px 0 0', fontSize: 13 }}>Labor is hours worked times each person's pay rate, with overtime at time and a half. Sales are after discounts. The rest of the week uses the posted schedule and what those days usually sell.</p>
+    </section>
+  );
+}
+
 export default function Locations() {
   const toast = useToast();
   const [d, reload] = useLive(['guests', 'orders'], () => api('/staff/locations'));
@@ -68,6 +118,7 @@ export default function Locations() {
           </article>
         ))}
       </div>
+      {d.canAdd && d.locations.length >= 2 && <LaborByLocation />}
       {adding && <AddLocation onClose={(slug) => { setAdding(false); reload(); if (slug && confirm('Open the new location now?')) go(slug); }} />}
     </>
   );
