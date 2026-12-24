@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
@@ -72,6 +73,38 @@ func (c *C) teamdeskWeekShifts(uid any, week string) (teamdeskWeek, error) {
 	return w, nil
 }
 
+var teamdeskDow = []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+var teamdeskMon = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+// teamdeskDayLabel is dayLabel(d): 'Mon Dec 15'.
+func teamdeskDayLabel(d string) string {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return d
+	}
+	return fmt.Sprintf("%s %s %d", teamdeskDow[t.Weekday()], teamdeskMon[t.Month()-1], t.Day())
+}
+
+// teamdeskOldWeekNote is oldWeekNote(uid, week, who): with Sunday pay weeks, a sign-off saved when 0 was still read as
+// Monday has a Monday week (the day after this week's Sunday); a one-line note says why the week is asked again.
+// who "" is the person themselves ("You signed"), else their name (the manager's view). Nil when it does not apply.
+func (c *C) teamdeskOldWeekNote(uid any, week, who string) (any, error) {
+	if c.teamdeskWeekStartDow() != 0 {
+		return nil, nil
+	}
+	old := addDays(week, 1)
+	r, err := c.One(`SELECT 1 x FROM timesheet_signoffs WHERE week = ? AND user_id = ?`, old, uid)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	span := teamdeskDayLabel(old) + "–" + teamdeskDayLabel(addDays(old, 6))
+	text := "Your pay week now starts on Sunday, so this week is counted Sunday to Saturday. You signed " + span + " before the change."
+	if who != "" {
+		text = "Pay weeks now start on Sunday, so this week is counted Sunday to Saturday. " + who + " signed " + span + " before the change."
+	}
+	return M{"week": old, "text": text}, nil
+}
+
 // teamdeskTimesheetFor is h.timesheetFor: last week's hours on the clock-in screen until the person confirms or
 // questions them (nil when there is nothing to sign).
 func (c *C) teamdeskTimesheetFor(uid int64) (M, error) {
@@ -90,7 +123,11 @@ func (c *C) teamdeskTimesheetFor(uid int64) (M, error) {
 	if len(w.shifts) == 0 {
 		return nil, nil
 	}
-	return M{"week": week, "to": addDays(week, 6), "shifts": w.shifts, "hours": w.hours, "stillOpen": w.stillOpen}, nil
+	note, err := c.teamdeskOldWeekNote(uid, week, "")
+	if err != nil {
+		return nil, err
+	}
+	return M{"week": week, "to": addDays(week, 6), "shifts": w.shifts, "hours": w.hours, "stillOpen": w.stillOpen, "overlapsOldWeek": note}, nil
 }
 
 func teamdeskSignSchema() *valid.ObjectS {
@@ -460,9 +497,15 @@ func (a *App) registerTeamDesk(rt *router) {
 				signedAt, signedHours, resolvedBy = orNil(s["at"]), s["hours"], orNil(s["resolver"])
 				changed = teamdeskR2(f64(s["hours"])) != w.hours
 			}
+			var oldNote any
+			if s == nil {
+				if oldNote, err = c.teamdeskOldWeekNote(p["id"], week, str(p["name"])); err != nil {
+					return err
+				}
+			}
 			counts[status]++
 			list = append(list, M{"userId": p["id"], "name": p["name"], "hours": w.hours, "shifts": w.shifts, "stillOpen": w.stillOpen, "status": status, "note": note,
-				"signedAt": signedAt, "signedHours": signedHours, "changed": changed, "resolvedBy": resolvedBy, "resolveNote": resolveNote})
+				"signedAt": signedAt, "signedHours": signedHours, "changed": changed, "resolvedBy": resolvedBy, "resolveNote": resolveNote, "overlapsOldWeek": oldNote})
 		}
 		return c.JSON(M{"week": week, "to": addDays(week, 6), "on": c.S()["timesheet_signoff"] == "1",
 			"counts": M{"signed": counts["signed"], "questioned": counts["questioned"], "resolved": counts["resolved"], "waiting": counts["waiting"]}, "list": list})

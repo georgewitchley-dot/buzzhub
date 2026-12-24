@@ -46,7 +46,7 @@ export function Timesheets() {
                   <td><button className="btn ghost sm" onClick={() => setOpen(open === p.userId ? null : p.userId)}>{p.name}</button></td>
                   <td className="num">{hrs(p.hours)}{p.stillOpen > 0 && <div className="dim" style={{ fontSize: 12 }}>{p.stillOpen} still open</div>}{p.changed && <div><span className="chip amber">Changed since signing ({hrs(p.signedHours)})</span></div>}</td>
                   <td><span className={`chip ${tone}`}>{label}</span></td>
-                  <td>{p.note && <div>“{p.note}”</div>}{p.resolveNote && <div className="dim" style={{ fontSize: 12.5 }}>{p.resolvedBy}: {p.resolveNote}</div>}</td>
+                  <td>{p.overlapsOldWeek && <div className="dim" style={{ fontSize: 12.5 }}>{p.overlapsOldWeek.text}</div>}{p.note && <div>“{p.note}”</div>}{p.resolveNote && <div className="dim" style={{ fontSize: 12.5 }}>{p.resolvedBy}: {p.resolveNote}</div>}</td>
                   <td className="num">{p.status === 'questioned' && <button className="btn sm primary" onClick={() => setFix({ userId: p.userId, name: p.name, issue: p.note, note: '' })}>Sorted out</button>}</td>
                 </tr>,
                 open === p.userId && <tr key={`${p.userId}x`}><td colSpan={5}>
@@ -73,6 +73,7 @@ export function LockTimesheet({ sheet, onSend }: { sheet: any; onSend: (body: an
     <div className="stack" style={{ gap: 8 }}>
       <h3>Check last week's hours</h3>
       <span className="dim" style={{ fontSize: 13 }}>{nice(sheet.week)} to {nice(sheet.to)}: <b>{hrs(sheet.hours)}</b>{sheet.stillOpen ? `, plus ${sheet.stillOpen} shift still open` : ''}</span>
+      {sheet.overlapsOldWeek && <span className="muted" style={{ fontSize: 13 }}>{sheet.overlapsOldWeek.text}</span>}
       <table className="list tc-table"><tbody>{sheet.shifts.map((s: any, i: number) => <tr key={i}><td>{nice(s.day)}</td><td>{clock(s.in)} to {clock(s.out)}</td><td className="num">{hrs(s.hours)}</td></tr>)}</tbody></table>
       {asking ? (
         <>

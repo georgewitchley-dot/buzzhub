@@ -188,7 +188,7 @@ check('next shift carries nextDay', TC[0] == 200 and TC[1]['nextDay'] is True an
 check('upcoming: overnight marked, day shift not', [(x['day'], x['nextDay']) for x in TC[2]] == [(add_days(TODAY, 2), True), (add_days(TODAY, 5), False)], TC)
 check('swap offered', R[10] == (200, {'ok': True}), R[10])
 check('shift up for grabs carries nextDay', R[11][0] == 200 and [(x['start'], x['end'], x['nextDay']) for x in R[11][1]] == [('18:00', '02:00', True)], R[11])
-check("today's overnight shift carries nextDay", R[12] == [200, [{'start': '23:00', 'end': '03:00', 'nextDay': True, 'position': 'Night'}]], R[12])
+check("today's overnight shift carries nextDay", R[12] == [200, [{'start': '23:00', 'end': '03:00', 'nextDay': True, 'position': 'Night', 'lastNight': False}]], R[12])
 check('my schedule lists the overnight shift', R[13][0] == 200 and len(R[13][1]) == 2, R[13])
 check('removal ok', R[14][0] == 200, R[14])
 check('removal audit says next day', R[15][-1].startswith("Removed Lee Example's ") and '11 pm–3 am (next day) shift' in R[15][-1], R[15])
