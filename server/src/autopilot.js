@@ -207,6 +207,8 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.overtimeHeadsUp ? h.overtimeHeadsUp().people.filter((p) => !p.covered) : []) {
       add(`overtime-${x.userId}`, 'soon', x.already ? `${x.name} is in overtime` : `${x.name} goes into overtime at ${x.crossLabel}`, x.text, now, 'store');
     }
+    const waste = h.wasteWatch ? h.wasteWatch() : null;
+    if (waste?.over) add('waste', 'soon', `Waste is at ${waste.pct}% of sales`, `${waste.text} Your line is ${waste.alertPct}%. See the Waste log.`, now, 'store');
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

@@ -79,6 +79,7 @@ import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
 import { registerSchedWorked } from './schedworked.js';
 import { registerOtHeads } from './otheads.js';
+import { registerWasteWatch } from './wastewatch.js';
 import { registerPromoResults } from './promoresults.js';
 import { registerMenuMix } from './menumix.js';
 import { registerSoldEarly } from './soldearly.js';
@@ -758,6 +759,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     noshow_flag_count: z.coerce.number().int().min(0).max(10),
     catering_deposit_days: z.coerce.number().int().min(0).max(30),
     catering_repeat_days: z.coerce.number().int().min(0).max(90),
+    waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
     noshow_block: z.enum(['0', '1']),
@@ -775,6 +777,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
   }).partial(), req.body);
   const before = getSettings();
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
+  if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
@@ -1480,6 +1483,7 @@ registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
 registerSchedWorked({ app, staff, io, h: G });
 registerOtHeads({ app, staff, h: G });
+registerWasteWatch({ staff, h: G });
 registerPromoResults({ app, staff, h: G });
 registerMenuMix({ staff, h: G });
 registerSoldEarly({ app, staff, h: G });
