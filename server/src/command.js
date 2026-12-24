@@ -344,14 +344,22 @@ export function registerCommand({ app, staff, h }) {
     const weeks = /^\d{1,2}$/.test(rw) && Number(rw) >= 1 ? Math.min(26, Number(rw)) : 8;
     const pct = /^-?\d{1,2}$/.test(rp) ? Math.max(-50, Math.min(50, Number(rp))) : 5;
     const today = localToday();
+    // from=lastyear: the same weeks a year ago (52 weeks back, from today on), counting only days that had sales then.
+    const lastYear = req.query.from === 'lastyear';
+    const first = lastYear ? shift(today, -364) : shift(today, -weeks * 7);
+    const last = shift(first, weeks * 7 - 1);
     const goals = WD.map((name, wd) => {
       let sum = 0; let n = 0;
-      for (let k = 1; k <= weeks * 7; k += 1) { const d = shift(today, -k); if (wdOf(d) !== wd) continue; sum += salesOn(d).c; n += 1; }
+      for (let k = 0; k < weeks * 7; k += 1) {
+        const d = shift(first, k); if (wdOf(d) !== wd) continue;
+        const x = salesOn(d); if (lastYear && x.n === 0) continue;
+        sum += x.c; n += 1;
+      }
       const avg = n ? Math.floor(sum / n + 0.5) : 0;
       const cents = avg > 0 ? Math.floor((avg * (100 + pct)) / 10000 + 0.5) * 100 : 0;
-      return { wd, name, avgCents: avg, cents, nowCents: goalFor(wd) };
+      return { wd, name, avgCents: avg, cents, nowCents: goalFor(wd), days: n };
     });
-    res.json({ weeks, pct, goals });
+    res.json({ weeks, pct, from: lastYear ? 'lastyear' : 'recent', firstDay: first, lastDay: last, goals });
   });
   staff.get('/command/goals/results', mgr, (req, res) => res.json(goalView(req)));
   staff.post('/command/goals/results/check', mgr, (req, res) => { const sent = h.goalResultSweep(); res.json({ sent, ...goalView(req) }); });

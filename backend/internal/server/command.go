@@ -791,17 +791,27 @@ func (a *App) registerCommandMore(rt *router) {
 			pct = max(-50, min(50, v))
 		}
 		today := c.commandToday()
+		// from=lastyear: the same weeks a year ago (52 weeks back, from today on), counting only days that had sales then.
+		lastYear := c.Q("from") == "lastyear"
+		first := addDays(today, -weeks*7)
+		if lastYear {
+			first = addDays(today, -364)
+		}
+		last := addDays(first, weeks*7-1)
 		goals := []M{}
 		for wd, name := range commandWeekdays {
 			var sum, n int64
-			for k := 1; k <= weeks*7; k++ {
-				d := addDays(today, -k)
+			for k := 0; k < weeks*7; k++ {
+				d := addDays(first, k)
 				if commandWdOf(d) != wd {
 					continue
 				}
-				s, _, err := c.commandSalesOn(d)
+				s, checks, err := c.commandSalesOn(d)
 				if err != nil {
 					return err
+				}
+				if lastYear && checks == 0 {
+					continue
 				}
 				sum += s
 				n++
@@ -817,9 +827,13 @@ func (a *App) registerCommandMore(rt *router) {
 			if err != nil {
 				return err
 			}
-			goals = append(goals, M{"wd": wd, "name": name, "avgCents": avg, "cents": cents, "nowCents": now})
+			goals = append(goals, M{"wd": wd, "name": name, "avgCents": avg, "cents": cents, "nowCents": now, "days": n})
 		}
-		return c.JSON(M{"weeks": weeks, "pct": pct, "goals": goals})
+		from := "recent"
+		if lastYear {
+			from = "lastyear"
+		}
+		return c.JSON(M{"weeks": weeks, "pct": pct, "from": from, "firstDay": first, "lastDay": last, "goals": goals})
 	})
 	rt.staff("GET /command/goals/results", "manager", func(c *C) error {
 		v, err := goalView(c)
