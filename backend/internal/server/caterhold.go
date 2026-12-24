@@ -9,7 +9,7 @@ package server
 // "catering holds") and managers are told. On the prep day (the event day, or the day before when "Prep the day before"
 // is ticked) the hold shows on that day's prep list as its own group "For <event>" (caterholdPrep), ticked off like
 // other prep (prep_log kind 'catering'). Released and expired holds drop off the list.
-// Money for the event (record-keeping only, no card is charged): the price quoted (price_cents) and the payments taken
+// Money for the event (recorded by hand, or paid online with the pay link below): the price quoted (price_cents) and the payments taken
 // (catering_hold_payments: amount, date, how it was paid). The first payment is the deposit. Balance owed = price less
 // all payments. A payment can't go over the balance, and the price can't go under what is already paid. Events whose
 // day has passed with a balance still owed show in Needs you as "Balance owed for <event>" (caterholdOwed).
@@ -482,7 +482,8 @@ func (c *C) caterholdDepositPct() float64 {
 }
 
 // caterholdInvoice: everything for a printable quote or invoice for one event.
-func (c *C) caterholdInvoice(h store.Row) (M, error) {
+// base "" leaves the online pay link out (payLink null).
+func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 	s := c.S()
 	today := opsToday(c)
 	m, err := c.caterholdMoney(h)
@@ -527,13 +528,27 @@ func (c *C) caterholdInvoice(h store.Row) (M, error) {
 	if m["addTax"] == true {
 		rate = c.caterholdTaxRate()
 	}
-	return M{"kind": kind, "number": fmt.Sprintf("C-%d", i64(h["id"])), "issuedOn": today,
+	out := M{"kind": kind, "number": fmt.Sprintf("C-%d", i64(h["id"])), "issuedOn": today,
 		"business": M{"name": s["business_name"], "address": s["business_address"], "phone": s["business_phone"]},
 		"event":    M{"id": h["id"], "name": h["name"], "eventDate": ev, "day": caterholdDayLabel(ev), "status": h["status"]},
 		"client":   M{"name": str(h["client_name"]), "email": str(h["client_email"]), "phone": str(h["client_phone"]), "note": str(h["client_note"])},
 		"hasPrice": m["priceCents"] != nil, "lines": lines, "subtotalCents": subtotal, "addTax": m["addTax"], "taxRate": rate, "taxCents": m["taxCents"], "totalCents": total,
 		"payments": ps, "paidCents": paid, "deposit": M{"pct": pct, "dueCents": dueCents, "dueOn": dueOn, "paidCents": m["depositCents"]},
-		"balanceCents": balance, "emailEnabled": emailEnabled()}, nil
+		"balanceCents": balance, "emailEnabled": emailEnabled(), "payLink": nil, "payPart": nil, "payCents": 0}
+	if base != "" {
+		link, err := c.caterholdPayLink(h, base)
+		if err != nil {
+			return nil, err
+		}
+		if link != "" {
+			due, err := c.caterholdPayDue(h)
+			if err != nil {
+				return nil, err
+			}
+			out["payLink"], out["payPart"], out["payCents"] = link, due.part, due.cents
+		}
+	}
+	return out, nil
 }
 
 func (c *C) caterholdViewID(id any) (M, error) {
@@ -940,7 +955,7 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
-		v, err := c.caterholdInvoice(x)
+		v, err := c.caterholdInvoice(x, c.PublicBase())
 		if err != nil {
 			return err
 		}
@@ -951,7 +966,7 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
-		v, err := c.caterholdInvoice(x)
+		v, err := c.caterholdInvoice(x, c.PublicBase())
 		if err != nil {
 			return err
 		}
@@ -989,6 +1004,11 @@ func (a *App) registerCaterHold(rt *router) {
 		} else {
 			lines = append(lines, "Paid in full. Thank you!")
 		}
+		link, button := c.PublicBase(), "Visit us"
+		if v["payLink"] != nil {
+			lines = append(lines, "", fmt.Sprintf("Pay the %s of %s online with the button below.", str(v["payPart"]), watchMoney(i64(v["payCents"]))))
+			link, button = str(v["payLink"]), "Pay the "+str(v["payPart"])
+		}
 		hi := str(cl["name"])
 		if hi == "" {
 			hi = "there"
@@ -1000,7 +1020,7 @@ func (a *App) registerCaterHold(rt *router) {
 		name, ev := str(x["name"]), str(x["event_date"])
 		msg := fmt.Sprintf("Hi %s,\n\nHere is your %s %s for %s on %s.\n\n%s\n\nQuestions? Just reply%s.", hi, word, number, name, caterholdDayLabel(ev), strings.Join(lines, "\n"), call)
 		ok, _ := emailGuest(str(cl["email"]), emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("%s%s %s: %s", strings.ToUpper(word[:1]), word[1:], number, name),
-			Message: msg, Link: c.PublicBase(), Accent: s["accent"], Button: "Visit us"})
+			Message: msg, Link: link, Accent: s["accent"], Button: button})
 		if !ok {
 			return fail(502, "The email couldn't be sent. Try again in a minute.")
 		}

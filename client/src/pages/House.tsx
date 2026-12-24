@@ -7,6 +7,7 @@ import { PageHead, useCC, useLive } from './CommandCenter';
 import { TempOverdue } from './Upkeep';
 import { LangSwitch, useLang } from '../i18n';
 import { printPage } from '../printing';
+import { CateringNeeds } from './CateringPrep';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
 const whenLocal = (sl) => { const [d, t] = sl.split(' '); return `${new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
@@ -393,6 +394,7 @@ export function Prep() {
           {d.ingredients.length === 0 ? <div className="panel-b muted">Add recipes in Purchasing to see ingredients here.</div> : <table className="list"><thead><tr><th>Ingredient</th><th>Need</th><th>Have</th><th /></tr></thead><tbody>{d.ingredients.map((g) => <tr key={g.id}><td>{g.name}</td><td className="num">{g.need} {g.unit}</td><td className="num muted">{g.have === null ? 'Not tracked' : `${g.have} ${g.unit}`}</td><td>{g.short > 0 && <span className="chip rose">Short {g.short}</span>}</td></tr>)}</tbody></table>}
         </section>
       </div>
+      {d.cateringNeeds?.events.length > 0 && <CateringNeeds n={d.cateringNeeds} />}
       {(d.catering || []).map((g: any) => <section key={g.holdId} className="panel" style={{ marginTop: 16 }}><div className="panel-h"><h3 className="grow">{g.title}</h3><span className="chip blue">{g.dayBefore ? 'Event is the next day' : 'Event day'}</span></div>
         <table className="list"><thead><tr><th>Ingredient</th><th>Amount</th><th>Done</th></tr></thead><tbody>{g.lines.map((l: any) => <tr key={l.id}><td>{l.name}</td><td className="num">{l.qty} {l.unit}</td><td>{l.doneBy ? <span className="chip teal">Done · {l.doneBy}</span> : <input type="checkbox" aria-label={`${l.name} for ${g.name} prepped`} />}</td></tr>)}</tbody></table></section>)}
     </>

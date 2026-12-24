@@ -56,6 +56,7 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
       <div className="invoice-bar no-print">
         <button className="btn primary" onClick={() => window.print()}>Print or save as PDF</button>
         {v.emailEnabled && <button className="btn" disabled={sending || !c.email || !v.hasPrice} title={!c.email ? "Add the client's email first" : undefined} onClick={email}>{sending ? 'Sending…' : 'Email to client'}</button>}
+        {v.payLink && <button className="btn" title="A link the client opens to pay by card" onClick={() => navigator.clipboard?.writeText(v.payLink).then(() => toast(`Pay link copied. Send it to the client to pay the ${v.payPart} online.`, 'ok')).catch(() => toast(v.payLink, 'ok'))}>Copy pay link</button>}
         <button className="btn ghost" onClick={onEditClient}>Client details</button>
         <span className="grow" />
         <button className="btn ghost" onClick={onClose}>Close</button>
@@ -95,6 +96,7 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
         </table>
         {v.deposit.dueCents > 0 && <p><b>Deposit to confirm the booking: {m(v.deposit.dueCents)}</b> ({v.deposit.pct}%), due by {longDay(v.deposit.dueOn)}.</p>}
         {v.kind === 'paid' && <p><b>Paid in full. Thank you!</b></p>}
+        {v.payLink && <p className="invoice-pay">Pay the {v.payPart} of <b>{m(v.payCents)}</b> online: <a href={v.payLink}>{v.payLink}</a></p>}
         {v.kind === 'quote' && <p className="dim">This quote is for the event above. Pay the deposit to confirm the date.</p>}
         <p className="dim" style={{ marginTop: 24 }}>Thank you for choosing {v.business.name}.{v.business.phone ? ` Questions? Call us at ${v.business.phone}.` : ''}</p>
       </div>
