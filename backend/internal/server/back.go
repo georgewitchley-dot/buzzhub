@@ -22,6 +22,23 @@ func init() { modules = append(modules, (*App).registerBack) }
 /* ---------- small helpers shared by back.go, club.go, crm.go and reach.go ---------- */
 
 // backNum is JS `Number(v) || def`.
+// payWeekStartDow is db.js payWeekStartDow(s): the day the pay week starts, 0 = Sunday … 6 = Saturday, Monday (1)
+// when payroll_week_start is missing or not a whole number from 0 to 6. Every pay-week reader goes through it so
+// payroll, overtime by week, scheduled vs worked, labor by location, the weekly owner report, the time card and the
+// rest agree. Before round 52 payroll read 0 as Monday; a business on Sunday weeks now gets payroll overtime split
+// Sunday–Saturday, including any past pay period exported again.
+func payWeekStartDow(s map[string]string) int {
+	raw, ok := s["payroll_week_start"]
+	if !ok || strings.TrimSpace(raw) == "" {
+		return 1
+	}
+	f, ok := huddleJSNumber(raw)
+	if !ok || f != math.Trunc(f) || f < 0 || f > 6 {
+		return 1
+	}
+	return int(f)
+}
+
 func backNum(v string, def float64) float64 {
 	t := strings.TrimSpace(v)
 	if t == "" {
@@ -186,7 +203,7 @@ func (c *C) backPayroll(from, to string) (M, error) {
 	s := c.S()
 	tz := s["timezone"]
 	otAt := backNum(s["ot_weekly_hours"], 40)
-	startDow := int(backNum(s["payroll_week_start"], 1))
+	startDow := payWeekStartDow(s) // 0 = Sunday (it used to count as Monday here)
 	wkFrom := backWeekStartOf(from, startDow)
 	a, _ := backDayBounds(wkFrom, tz)
 	_, z := backDayBounds(to, tz)

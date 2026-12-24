@@ -37,10 +37,7 @@ func shiftrulesDow(d string) int {
 
 // shiftrulesWeekStart is weekStartOf(d): the first day of the payroll week holding d.
 func (c *C) shiftrulesWeekStart(d string) string {
-	start := 1
-	if f, ok := huddleJSNumber(c.S()["payroll_week_start"]); ok && f == math.Trunc(f) && f >= 0 && f <= 6 {
-		start = int(f)
-	}
+	start := payWeekStartDow(c.S())
 	return addDays(d, -((shiftrulesDow(d) - start + 7) % 7))
 }
 

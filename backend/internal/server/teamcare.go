@@ -886,7 +886,7 @@ func (a *App) registerTeamCare(rt *router) {
 		if !ok || math.IsNaN(minWage) {
 			minWage = 0
 		}
-		startDow := int(backNum(s["payroll_week_start"], 1))
+		startDow := payWeekStartDow(s)
 		day := opsToday(c)
 		if w, ok := safetyQ(c, "week"); ok && backbarValidDay(w) {
 			day = w

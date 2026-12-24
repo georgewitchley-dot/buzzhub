@@ -1,7 +1,7 @@
 // Round 33 (team desk): weekly timesheet sign-off on the clock-in screen, open shifts anyone can pick up, the staff
 // handbook with sign-off per version, and a checklist for when someone leaves.
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentTz } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, localDateOf, currentTz } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 
@@ -38,7 +38,7 @@ export function registerTeamDesk({ staff, h }) {
   const tellManagers = (title, body, url, tag) => pushToUsers(['manager', 'owner'], { title, body, tag, url }).catch(() => {});
 
   /* ================= timesheet sign-off ================= */
-  const lastWeek = () => addDays(weekStartOf(localToday(), Number(getSettings().payroll_week_start) || 1), -7);
+  const lastWeek = () => addDays(weekStartOf(localToday(), payWeekStartDow()), -7);
   const weekShifts = (uid, week) => {
     const rows = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND clock_in >= ? AND clock_in < ? ORDER BY clock_in, id').all(uid, dayBounds(week).start, dayBounds(addDays(week, 6)).end);
     const done = rows.filter((s) => s.clock_out);
@@ -62,7 +62,7 @@ export function registerTeamDesk({ staff, h }) {
     if (!b.ok) tellManagers(`${biz()}: ${user.name} questioned their hours`, b.note, '/timesheets', `ts-${t.week}-${user.id}`);
   };
   staff.get('/timesheets', mgr, (req, res) => {
-    const week = validDay(req.query.week) ? weekStartOf(req.query.week, Number(getSettings().payroll_week_start) || 1) : lastWeek();
+    const week = validDay(req.query.week) ? weekStartOf(req.query.week, payWeekStartDow()) : lastWeek();
     const people = db.prepare('SELECT DISTINCT u.id, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_in >= ? AND s.clock_in < ? AND s.clock_out IS NOT NULL')
       .all(dayBounds(week).start, dayBounds(addDays(week, 6)).end);
     const list = people.map((p) => {

@@ -2,7 +2,7 @@
 // CO2 and propane tanks, rules for staff under 18, standing supplier orders, event order sheets for private
 // rooms and catering, and the manager on duty.
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 import { heldQty } from './caterhold.js';
@@ -246,7 +246,7 @@ export function registerBackbar({ app, staff, h }) {
 
   /* ================= staff under 18 ================= */
   const rules = () => { const s = getSettings(); return { dayHours: Number(s.minor_day_hours) || 8, weekHours: Number(s.minor_week_hours) || 40, latestEnd: HM.test(s.minor_latest_end) ? s.minor_latest_end : '22:00' }; };
-  const weekStart = (d) => { const s = Number(getSettings().payroll_week_start) || 1; return addDays(d, -((dowOf(d) - s + 7) % 7)); };
+  const weekStart = (d) => { const s = payWeekStartDow(); return addDays(d, -((dowOf(d) - s + 7) % 7)); };
   const minorOn = (uid, day) => { const m = db.prepare('SELECT birth_date FROM minor_staff WHERE user_id = ?').get(uid); return m && ageOn(m.birth_date, day) < 18 ? m : null; };
   const spanH = (s, e) => (hmMin(e) - hmMin(s) + (e <= s ? 1440 : 0)) / 60; // an end not after the start is the next morning
   const shiftsOf = (uid, from, to) => db.prepare('SELECT id, start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local, id').all(uid, from, to);

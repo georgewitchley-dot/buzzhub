@@ -46,32 +46,100 @@ func (c *C) timeclockOpenShift(uid int64) (store.Row, error) {
 	return c.One(`SELECT * FROM shifts WHERE user_id = ? AND clock_out IS NULL ORDER BY id DESC LIMIT 1`, uid)
 }
 
+// timeclockShift is the shift shiftNow() picks: the schedule row, its end as local 'YYYY-MM-DD HH:MM' and whether
+// that end is the day after the shift's date.
+type timeclockShift struct {
+	row     store.Row
+	endAt   string
+	nextDay bool
+}
+
+// timeclockWallMin is wallMin(stamp): minutes on the wall clock of a local 'YYYY-MM-DD HH:MM'.
+func timeclockWallMin(stamp string) (int64, bool) {
+	t, err := time.Parse("2006-01-02 15:04", stamp)
+	if err != nil {
+		return 0, false
+	}
+	return t.Unix() / 60, true
+}
+
+// timeclockShiftNow is Node's shiftNow(uid, today, now): today's shifts plus yesterday's shifts that run past
+// midnight (an end at or before the start is the next morning); the one covering now wins (the latest-starting one
+// if two overlap), otherwise the nearest (closest start or end, the earlier start on a tie). Nil when none.
+func (c *C) timeclockShiftNow(uid any, today, now string) (*timeclockShift, error) {
+	rows, err := c.All(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ? ORDER BY start_local, id`, uid, addDays(today, -1), today)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := timeclockWallMin(now)
+	var best *timeclockShift
+	var bestCovers bool
+	var bestDist, bestA int64
+	for _, x := range rows {
+		st, en := str(x["start_local"]), str(x["end_local"])
+		if len(st) < 16 || len(en) < 16 {
+			continue
+		}
+		day := st[:10]
+		nextDay := en[11:16] <= st[11:16]
+		if day < today && !nextDay {
+			continue
+		}
+		endAt := en[:16]
+		if nextDay {
+			endAt = addDays(day, 1) + " " + en[11:16]
+		}
+		a, ok1 := timeclockWallMin(st[:16])
+		b, ok2 := timeclockWallMin(endAt)
+		if !ok1 || !ok2 {
+			continue
+		}
+		covers := a <= n && n < b
+		var dist int64
+		if !covers {
+			da, db := n-a, n-b
+			if da < 0 {
+				da = -da
+			}
+			if db < 0 {
+				db = -db
+			}
+			dist = min(da, db)
+		}
+		if best == nil || (covers && !bestCovers) || (covers && bestCovers && a >= bestA) || (!covers && !bestCovers && dist < bestDist) {
+			best = &timeclockShift{row: x, endAt: endAt, nextDay: nextDay}
+			bestCovers, bestDist, bestA = covers, dist, a
+		}
+	}
+	return best, nil
+}
+
 // timeclockWhosOn is Node's whosOn(): everyone on the clock now.
 func (c *C) timeclockWhosOn() ([]M, error) {
 	today := c.teamToday()
 	start, _ := teamDayBounds(today, c.teamTZ())
+	now := time.Now().In(loadTZ(c.teamTZ())).Format("2006-01-02 15:04")
 	rows, err := c.All(`SELECT s.*, u.name, u.role, u.tip_role FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL ORDER BY s.clock_in`)
 	if err != nil {
 		return nil, err
 	}
 	out := []M{}
 	for _, s := range rows {
-		sched, err := c.One(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY start_local LIMIT 1`, s["user_id"], today)
+		sched, err := c.timeclockShiftNow(s["user_id"], today, now)
 		if err != nil {
 			return nil, err
 		}
 		pos := str(s["tip_role"])
-		var end any
+		var end, endAt any
+		nextDay := false
 		if sched != nil {
-			if rn := str(sched["role_note"]); rn != "" {
+			if rn := str(sched.row["role_note"]); rn != "" {
 				pos = rn
 			}
-			if e := teamSlice(str(sched["end_local"]), 11, 99); e != "" {
-				end = e
-			}
+			end, endAt, nextDay = sched.endAt[11:], sched.endAt, sched.nextDay
 		}
 		out = append(out, M{"userId": s["user_id"], "name": s["name"], "role": s["role"], "position": pos, "since": s["clock_in"], "onBreak": truthy(s["break_started"]), "breakSince": s["break_started"],
-			"hours": teamR(timeclockWorked(s), 100), "scheduledEnd": end, "overnight": str(s["clock_in"]) < start})
+			"hours": teamR(timeclockWorked(s), 100), "scheduledEnd": end, "nextDay": nextDay, "scheduledEndAt": endAt, "overnight": str(s["clock_in"]) < start})
 	}
 	return out, nil
 }
@@ -81,10 +149,7 @@ func (c *C) timeclockCard(uid int64) (M, error) {
 	s := c.S()
 	tz := c.teamTZ()
 	today := c.teamToday()
-	wsd := 1
-	if v, ok := s["payroll_week_start"]; ok {
-		wsd = int(teamJSNumber(v))
-	}
+	wsd := payWeekStartDow(s)
 	weekStart := addDays(today, -(((dow(today)-wsd)%7 + 7) % 7))
 	a0, _ := teamDayBounds(weekStart, tz)
 	t0, _ := teamDayBounds(today, tz)

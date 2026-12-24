@@ -12,7 +12,7 @@
 // Managers and owners get one phone alert per person per week (labor_alerts key and tag `ot:<userId>:<week start>`,
 // the same key the old "overtime soon" alert in back.js used, which this replaces), only while Settings' overtime
 // alerts (ot_alerts) are on. Job "overtime heads-up" every 15 minutes; POST /overtime-heads-up/check runs it now.
-import { db, getSettings, audit, localToday, forEachLocation, currentTz } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, localToday, forEachLocation, currentTz } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 import { dayBounds } from './ops.js';
@@ -42,7 +42,7 @@ const otText = (h) => `${r1(h)} overtime ${r1(h) === 1 ? 'hour' : 'hours'}`;
 export function overtimeHeadsUp() {
   const s = getSettings(); const today = localToday(); const now = Date.now();
   const ot = Number(s.ot_weekly_hours) || 40;
-  const startDow = Number(s.payroll_week_start ?? 1);
+  const startDow = payWeekStartDow(s);
   const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
   const weekStart = addDays(today, -((dow - startDow + 7) % 7));
   const a = dayBounds(weekStart).start;

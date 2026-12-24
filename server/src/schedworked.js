@@ -4,7 +4,7 @@
 // For each person: missed shifts (scheduled and over, never clocked in), shifts worked with nothing on the schedule,
 // late clock-ins (more than 5 minutes after the start, like the time clock's own "late" note) and early clock-outs
 // (more than 15 minutes before the end). A shift whose end is not after its start ends the next morning.
-import { db, getSettings, localToday, currentTz } from './db.js';
+import { db, getSettings, payWeekStartDow, localToday, currentTz } from './db.js';
 import { dayBounds } from './ops.js';
 import { payroll } from './back.js';
 
@@ -14,8 +14,6 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const r2 = (x) => Math.round(x * 100) / 100;
 const LATE_MIN = 5; const EARLY_MIN = 15;
 
-/** The week start day exactly as payroll() reads it, so overtime lands in the same weeks. */
-const payWeekStartDow = (s) => Number(s.payroll_week_start) || 1;
 const weekStartOf = (d, startDow) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() - startDow + 7) % 7));
 /** Local 'YYYY-MM-DD HH:MM' of a stored UTC 'YYYY-MM-DD HH:MM:SS' (or of now). */
 function localOf(ts) {

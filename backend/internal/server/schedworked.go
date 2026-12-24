@@ -137,7 +137,7 @@ type schedworkedRow struct {
 func (c *C) schedworkedReport(week string) (M, error) {
 	s := c.S()
 	tz := opsTZ(c)
-	startDow := int(backNum(s["payroll_week_start"], 1)) // read exactly as payroll reads it
+	startDow := payWeekStartDow(s) // read exactly as payroll reads it
 	otAt := backNum(s["ot_weekly_hours"], 40)
 	today := opsToday(c)
 	lastWs := addDays(backWeekStartOf(today, startDow), -7)

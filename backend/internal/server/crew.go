@@ -188,11 +188,7 @@ func (c *C) crewTimeCard(uid int64) (crewCard, error) {
 	today := opsToday(c)
 	t, _ := time.Parse("2006-01-02", today)
 	dow := int(t.Weekday())
-	wsd := 1
-	if v, ok := s["payroll_week_start"]; ok {
-		f, _ := jsNumber(v)
-		wsd = int(f)
-	}
+	wsd := payWeekStartDow(s)
 	weekStart := addDays(today, -(((dow-wsd)%7 + 7) % 7))
 	a, _ := opsDayBounds(weekStart, tz)
 	rows, err := c.All(`SELECT * FROM shifts WHERE user_id = ? AND (clock_out IS NULL OR clock_out >= ?) ORDER BY clock_in`, uid, a)

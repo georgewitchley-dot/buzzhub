@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { db, getSettings, audit, registerSchema, localToday, localDateOf, currentTz, currentSlug, forEachLocation } from './db.js';
+import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, localDateOf, currentTz, currentSlug, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { payroll } from './back.js';
@@ -246,7 +246,7 @@ export function registerTeamCare({ app, staff, h }) {
   /* ================= tip credit check ================= */
   staff.get('/tip-credit', requireAuth('owner'), (req, res) => {
     const s = getSettings(); const minWage = Number(s.min_wage_cents) || 0;
-    const startDow = Number(s.payroll_week_start) || 1;
+    const startDow = payWeekStartDow(s);
     const from = weekStartOf(validDay(req.query.week) ? req.query.week : localToday(), startDow); const to = addDays(from, 6);
     if (!minWage) return res.json({ from, to, minWageCents: 0, people: [], totalTopUpCents: 0 });
     const people = payroll(from, to).people.filter((p) => p.rateCents < minWage && p.regular + p.overtime > 0).map((p) => {

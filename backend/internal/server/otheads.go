@@ -53,10 +53,7 @@ func (c *C) otheadsList() (M, error) {
 	today := c.teamToday()
 	now := float64(time.Now().UnixMilli())
 	ot := teamOr(s["ot_weekly_hours"], 40)
-	startDow := 1
-	if v, ok := s["payroll_week_start"]; ok {
-		startDow = int(teamJSNumber(v))
-	}
+	startDow := payWeekStartDow(s)
 	weekStart := addDays(today, -(((dow(today)-startDow)%7 + 7) % 7))
 	a0, _ := teamDayBounds(weekStart, tz)
 	stamp := func(ms float64) string { return time.UnixMilli(int64(ms)).In(loc).Format("2006-01-02 15:04") }

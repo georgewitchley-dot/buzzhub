@@ -996,10 +996,7 @@ func (a *App) registerSidework(rt *router) {
 		today := officeToday(c)
 		from := addDays(today, -(days - 1))
 		since, _ := opsDayBounds(from, tz)
-		wsDow := 1
-		if f, ok := huddleJSNumber(s["payroll_week_start"]); ok && f == math.Trunc(f) && f >= 0 && f <= 6 {
-			wsDow = int(f)
-		}
+		wsDow := payWeekStartDow(s)
 		weekOf := func(d string) string { return addDays(d, -((dow(d) - wsDow + 7) % 7)) }
 		clockOf := func(ts any) string {
 			t, ok := upkeepParseTS(str(ts))

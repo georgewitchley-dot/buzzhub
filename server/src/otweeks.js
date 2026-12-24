@@ -3,8 +3,8 @@
 // Overtime (GET /api/staff/overtime/weeks?weeks=1..12, default 4):
 //  - Hours, overtime and pay come from payroll (back.js payroll(), the same rules as the payroll export): overtime is
 //    the hours past ot_weekly_hours in a payroll week, paid at time and a half.
-//  - Weeks start on payroll_week_start exactly the way payroll reads it: Number(x) || 1, so 0 (Sunday) counts as
-//    Monday, like the payroll export. The answer says which day was used (weekStartsOn).
+//  - Weeks start on payroll_week_start exactly the way payroll reads it (db.js payWeekStartDow: 0 = Sunday … 6 =
+//    Saturday, Monday when unset), like the payroll export. The answer says which day was used (weekStartsOn).
 //  - overtimeCostCents is the full time-and-a-half pay for the overtime hours (payroll's overtimePayCents);
 //    extraCents is only the extra half on top of the normal rate. The share of labor is overtimeCostCents against
 //    labor cost (regular + overtime + premium-day pay, no tips, like Labor by location).
@@ -19,7 +19,7 @@
 //  - menuMix: the top 3 dishes that gained and lost share of sales, that week against the week before (menumix.js
 //    with a 7-day period instead of this month or the last 4 weeks).
 //  - locations: labor % at each location an owner of this location runs (2 or more), that week (loclabor.js).
-import { db, getSettings, localToday, runIn, allSlugs, currentSlug } from './db.js';
+import { db, getSettings, payWeekStartDow, localToday, runIn, allSlugs, currentSlug } from './db.js';
 import { ROLE_RANK } from './security.js';
 import { payroll } from './back.js';
 import { staffWatch } from './watchreports.js';
@@ -56,7 +56,7 @@ export function overtimeRange(from, to) {
 
 export function overtimeWeeks(n) {
   const t = localToday();
-  const startDow = Number(getSettings().payroll_week_start) || 1; // payroll's reading: 0 (Sunday) counts as Monday
+  const startDow = payWeekStartDow(); // the same reading as payroll, so overtime lands in the same weeks
   const dow = new Date(`${t}T12:00:00Z`).getUTCDay();
   const cur = addDays(t, -((dow - startDow + 7) % 7));
   const weeks = [];

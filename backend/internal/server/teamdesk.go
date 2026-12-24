@@ -29,7 +29,7 @@ func teamdeskHoursOf(s store.Row) float64 {
 	return math.Max(0, float64(opsMs(str(s["clock_out"]))-opsMs(str(s["clock_in"])))/3600000-float64(i64(s["break_minutes"]))/60)
 }
 
-func (c *C) teamdeskWeekStartDow() int { return int(backNum(c.S()["payroll_week_start"], 1)) }
+func (c *C) teamdeskWeekStartDow() int { return payWeekStartDow(c.S()) }
 
 // teamdeskLastWeek is lastWeek(): the start of the payroll week before this one.
 func (c *C) teamdeskLastWeek() string {
