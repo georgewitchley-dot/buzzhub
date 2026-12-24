@@ -19,12 +19,22 @@ package server
 // Book again: POST /catering-holds/:id/copy makes a new held event on another date with the same ingredients, price
 // (no payments) and prep day, named "<name> (again)" unless a name is given. The list says how many times each event
 // was booked (timesBooked), counting "<name> (again)" with "<name>".
+// Client and paperwork: an event can carry the client's name, email, phone and a note (all optional; set on create,
+// carried over by Book again, changed with PUT /catering-holds/{id}/client), and whether sales tax (the tax_rate setting,
+// worked out like orders) is added on top of the price (add_tax, off unless ticked). GET /catering-holds/{id}/invoice
+// gives everything for a printable quote or invoice (number "C-<id>"; kind "quote" until a payment is in, "invoice" once
+// one is, "paid" when nothing is owed), and POST /catering-holds/{id}/invoice/email sends it to the client by email.
+// Book again reminder: catering_repeat_days (setting, default 30, 0 = off) days before the one-year anniversary of a
+// past event (used or held, not released) that nobody booked again, owners and managers get one phone alert per event
+// (autopilot job "catering repeats", repeat_warned_at remembers it). The list shows those anniversaries (repeats).
 // (The tables are created by migrations/0036_catering_holds_price_schedules.sql, prep_day_before by 0040, the price and
-// payments by 0044, deposit_warned_at by 0047.)
+// payments by 0044, deposit_warned_at by 0047, the client, add_tax and repeat_warned_at by 0057.)
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -130,12 +140,33 @@ func (c *C) caterholdMoney(h store.Row) (M, error) {
 		}
 		list = append(list, M{"id": p["id"], "amountCents": i64(p["amount_cents"]), "paidOn": p["paid_on"], "method": p["method"], "deposit": i == 0, "by": by})
 	}
-	var price, owed any
+	var price, owed, total any
+	tax := int64(0)
 	if h["price_cents"] != nil {
 		price = i64(h["price_cents"])
-		owed = i64(h["price_cents"]) - paid
+		tax = c.caterholdTaxOn(h, i64(h["price_cents"]))
+		total = i64(h["price_cents"]) + tax
+		owed = i64(h["price_cents"]) + tax - paid
 	}
-	return M{"priceCents": price, "depositCents": deposit, "paidCents": paid, "owedCents": owed, "payments": list}, nil
+	return M{"priceCents": price, "addTax": i64(h["add_tax"]) == 1, "taxCents": tax, "totalCents": total,
+		"depositCents": deposit, "paidCents": paid, "owedCents": owed, "payments": list}, nil
+}
+
+// caterholdTaxRate: the sales tax rate used for orders (percent), 0 when it isn't a number.
+func (c *C) caterholdTaxRate() float64 {
+	n := ownerNum(c.S()["tax_rate"])
+	if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// caterholdTaxOn: sales tax on a price, worked out like orders do (only when the event adds tax).
+func (c *C) caterholdTaxOn(h store.Row, price int64) int64 {
+	if i64(h["add_tax"]) != 1 || price == 0 {
+		return 0
+	}
+	return roundJS(float64(price) * c.caterholdTaxRate() / 100)
 }
 
 // caterholdOwed: events whose day has passed with a balance still owed, oldest first (h.cateringOwed).
@@ -270,7 +301,239 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	n := c.caterholdDepositDays()
 	v["noDeposit"] = held && n > 0 && ev >= today && ev <= addDays(today, n) && m["priceCents"] != nil && i64(m["priceCents"]) > 0 && len(m["payments"].([]M)) == 0
 	v["depositWarnedAt"] = orNil(h["deposit_warned_at"])
+	v["clientName"], v["clientEmail"], v["clientPhone"], v["clientNote"] = str(h["client_name"]), str(h["client_email"]), str(h["client_phone"]), str(h["client_note"])
+	v["repeatWarnedAt"] = orNil(h["repeat_warned_at"])
 	return v, nil
+}
+
+// caterholdClientShape: the client fields a create, a copy or PUT /client may send.
+func caterholdClientShape() []any {
+	return []any{"clientName", valid.String().Max(500).Optional(), "clientEmail", valid.String().Max(500).Optional(),
+		"clientPhone", valid.String().Max(500).Optional(), "clientNote", valid.String().Max(2000).Optional()}
+}
+
+var caterholdEmailRE = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+var caterholdPhoneRE = regexp.MustCompile(`^[0-9+()\-.\s]*$`)
+
+// caterholdClientFields checks and trims the client fields sent. Missing fields are left out. Keys are column names,
+// in a fixed order.
+func caterholdClientFields(b valid.M) ([][2]string, error) {
+	out := [][2]string{}
+	vals := map[string]string{}
+	for _, f := range []struct {
+		k, col string
+		max    int
+		what   string
+	}{{"clientName", "client_name", 80, "name"}, {"clientEmail", "client_email", 120, "email"}, {"clientPhone", "client_phone", 30, "phone number"}, {"clientNote", "client_note", 500, "note"}} {
+		raw, ok := b[f.k]
+		if !ok || raw == nil {
+			continue
+		}
+		v := strings.TrimSpace(str(raw))
+		if len(utf16.Encode([]rune(v))) > f.max {
+			return nil, bad(fmt.Sprintf("Keep the client's %s under %d characters", f.what, f.max))
+		}
+		out = append(out, [2]string{f.col, v})
+		vals[f.col] = v
+	}
+	if e := vals["client_email"]; e != "" && !caterholdEmailRE.MatchString(e) {
+		return nil, bad("That email address doesn't look right")
+	}
+	if p := vals["client_phone"]; p != "" && !caterholdPhoneRE.MatchString(p) {
+		return nil, bad("Use only numbers, spaces and + ( ) - . in the phone number")
+	}
+	return out, nil
+}
+
+func caterholdField(f [][2]string, col string) string {
+	for _, x := range f {
+		if x[0] == col {
+			return x[1]
+		}
+	}
+	return ""
+}
+
+// caterholdNextYear: "2025-01-20" -> "2026-01-20" (Feb 29 -> Feb 28).
+func caterholdNextYear(d string) string {
+	y, _ := strconv.Atoi(d[:4])
+	out := fmt.Sprintf("%d%s", y+1, d[4:])
+	if strings.HasSuffix(out, "-02-29") {
+		out = out[:8] + "28"
+	}
+	return out
+}
+
+// caterholdRepeatDays: how many days before the one-year mark to suggest booking again (0 = off).
+func (c *C) caterholdRepeatDays() int {
+	v, ok := c.S()["catering_repeat_days"]
+	if !ok {
+		return 30
+	}
+	n := ownerNum(v)
+	if math.IsNaN(n) || n != math.Trunc(n) || n < 0 {
+		return 30
+	}
+	return int(n)
+}
+
+// caterholdRepeats: past events (used or still held, not released) whose one-year mark is today or within
+// caterholdRepeatDays days, that nobody booked again (no other event with the same name, "(again)" ignored, on or after
+// 30 days ago), soonest first.
+func (c *C) caterholdRepeats(today string) ([]M, error) {
+	out := []M{}
+	n := c.caterholdRepeatDays()
+	if n == 0 {
+		return out, nil
+	}
+	names, err := c.All(`SELECT name FROM catering_holds WHERE status <> 'released' AND event_date >= ?`, addDays(today, -30))
+	if err != nil {
+		return nil, err
+	}
+	later := map[string]bool{}
+	for _, r := range names {
+		later[caterholdBaseName(str(r["name"]))] = true
+	}
+	rows, err := c.All(`SELECT * FROM catering_holds WHERE status IN ('used','held') AND event_date < ? AND event_date >= ? ORDER BY event_date, id`, today, addDays(today, -370))
+	if err != nil {
+		return nil, err
+	}
+	type item struct {
+		h  store.Row
+		on string
+	}
+	items := []item{}
+	for _, h := range rows {
+		on := caterholdNextYear(str(h["event_date"]))
+		if on >= today && on <= addDays(today, n) && !later[caterholdBaseName(str(h["name"]))] {
+			items = append(items, item{h, on})
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].on != items[j].on {
+			return items[i].on < items[j].on
+		}
+		return i64(items[i].h["id"]) < i64(items[j].h["id"])
+	})
+	for _, x := range items {
+		var price any
+		if x.h["price_cents"] != nil {
+			price = i64(x.h["price_cents"])
+		}
+		out = append(out, M{"id": x.h["id"], "name": x.h["name"], "eventDate": x.h["event_date"], "yearOn": x.on, "clientName": str(x.h["client_name"]),
+			"clientEmail": str(x.h["client_email"]), "clientPhone": str(x.h["client_phone"]), "priceCents": price, "remindedAt": orNil(x.h["repeat_warned_at"])})
+	}
+	return out, nil
+}
+
+// caterholdRepeatText: "Smith wedding was on Jan 20 last year. Ask Ann Sample if they want to book again: ann@example.com"
+func caterholdRepeatText(x M) string {
+	ev := str(x["eventDate"])
+	m, _ := strconv.Atoi(ev[5:7])
+	d, _ := strconv.Atoi(ev[8:10])
+	who := str(x["clientName"])
+	if who == "" {
+		who = "the client"
+	}
+	contact := str(x["clientEmail"])
+	if contact == "" {
+		contact = str(x["clientPhone"])
+	}
+	end := "."
+	if contact != "" {
+		end = ": " + contact
+	}
+	return fmt.Sprintf("%s was on %s %d last year. Ask %s if they want to book again%s", str(x["name"]), caterholdMon[m-1], d, who, end)
+}
+
+// caterholdRepeatSweep tells owners and managers, once per event, that a past event's one-year mark is coming up.
+func (c *C) caterholdRepeatSweep() (int, error) {
+	list, err := c.caterholdRepeats(opsToday(c))
+	if err != nil {
+		return 0, err
+	}
+	biz := c.S()["business_name"]
+	n := 0
+	for _, x := range list {
+		if x["remindedAt"] != nil {
+			continue
+		}
+		n++
+		if _, err := c.Run(`UPDATE catering_holds SET repeat_warned_at = datetime('now') WHERE id = ?`, x["id"]); err != nil {
+			return 0, err
+		}
+		if err := c.AuditAs(nil, "catering.repeat_reminder", fmt.Sprintf("%s (%s): a year on %s", str(x["name"]), str(x["eventDate"]), str(x["yearOn"])), ""); err != nil {
+			return 0, err
+		}
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": biz + ": book again?", "body": caterholdRepeatText(x),
+			"tag": fmt.Sprintf("catering-repeat-%d", i64(x["id"])), "url": "/catering-scale"}, 0)
+	}
+	return n, nil
+}
+
+// caterholdDepositPct: how much deposit to ask for (percent of the total), from the catering deposit setting.
+func (c *C) caterholdDepositPct() float64 {
+	v := strings.TrimSpace(c.S()["catering_deposit_pct"])
+	n := ownerNum(v)
+	if v == "" || math.IsNaN(n) || math.IsInf(n, 0) {
+		return 50
+	}
+	return math.Min(100, math.Max(0, n))
+}
+
+// caterholdInvoice: everything for a printable quote or invoice for one event.
+func (c *C) caterholdInvoice(h store.Row) (M, error) {
+	s := c.S()
+	today := opsToday(c)
+	m, err := c.caterholdMoney(h)
+	if err != nil {
+		return nil, err
+	}
+	n := c.caterholdDepositDays()
+	var total int64
+	if m["totalCents"] != nil {
+		total = i64(m["totalCents"])
+	}
+	paid := i64(m["paidCents"])
+	pays := m["payments"].([]M)
+	balance := total - paid
+	kind := "invoice"
+	if len(pays) == 0 {
+		kind = "quote"
+	} else if balance <= 0 {
+		kind = "paid"
+	}
+	ev := str(h["event_date"])
+	dueOn := ev
+	if n > 0 {
+		dueOn = addDays(ev, -n)
+	}
+	pct := c.caterholdDepositPct()
+	var dueCents int64
+	if len(pays) == 0 && total > 0 {
+		dueCents = roundJS(float64(total) * pct / 100)
+	}
+	lines := []M{}
+	var subtotal int64
+	if m["priceCents"] != nil {
+		subtotal = i64(m["priceCents"])
+		lines = append(lines, M{"label": fmt.Sprintf("Catering for %s, %s", str(h["name"]), caterholdDayLabel(ev)), "amountCents": subtotal})
+	}
+	ps := []M{}
+	for _, p := range pays {
+		ps = append(ps, M{"amountCents": p["amountCents"], "paidOn": p["paidOn"], "method": p["method"], "deposit": p["deposit"]})
+	}
+	rate := 0.0
+	if m["addTax"] == true {
+		rate = c.caterholdTaxRate()
+	}
+	return M{"kind": kind, "number": fmt.Sprintf("C-%d", i64(h["id"])), "issuedOn": today,
+		"business": M{"name": s["business_name"], "address": s["business_address"], "phone": s["business_phone"]},
+		"event":    M{"id": h["id"], "name": h["name"], "eventDate": ev, "day": caterholdDayLabel(ev), "status": h["status"]},
+		"client":   M{"name": str(h["client_name"]), "email": str(h["client_email"]), "phone": str(h["client_phone"]), "note": str(h["client_note"])},
+		"hasPrice": m["priceCents"] != nil, "lines": lines, "subtotalCents": subtotal, "addTax": m["addTax"], "taxRate": rate, "taxCents": m["taxCents"], "totalCents": total,
+		"payments": ps, "paidCents": paid, "deposit": M{"pct": pct, "dueCents": dueCents, "dueOn": dueOn, "paidCents": m["depositCents"]},
+		"balanceCents": balance, "emailEnabled": emailEnabled()}, nil
 }
 
 func (c *C) caterholdViewID(id any) (M, error) {
@@ -322,7 +585,12 @@ func (c *C) caterholdList() (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	return M{"today": today, "releaseDays": caterholdReleaseDays, "depositDays": c.caterholdDepositDays(), "holds": open, "done": done}, nil
+	repeats, err := c.caterholdRepeats(today)
+	if err != nil {
+		return nil, err
+	}
+	return M{"today": today, "releaseDays": caterholdReleaseDays, "depositDays": c.caterholdDepositDays(), "repeatDays": c.caterholdRepeatDays(), "repeats": repeats,
+		"emailEnabled": emailEnabled(), "holds": open, "done": done}, nil
 }
 
 // caterholdSweep lets go of holds still waiting caterholdReleaseDays after their event, and tells managers.
@@ -394,9 +662,11 @@ func (a *App) registerCaterHold(rt *router) {
 		return c.JSON(v)
 	})
 	rt.staff("POST /catering-holds", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered("name", valid.String().Max(200).Default(""), "eventDate", valid.String().Max(20).Default(""),
+		shape := []any{"name", valid.String().Max(200).Default(""), "eventDate", valid.String().Max(20).Default(""),
 			"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6))).Max(100).Default([]any{}),
-			"prepDayBefore", valid.Bool().Default(false)))
+			"prepDayBefore", valid.Bool().Default(false)}
+		shape = append(append(shape, caterholdClientShape()...), "addTax", valid.Bool().Default(false))
+		b, err := c.Body(valid.Ordered(shape...))
 		if err != nil {
 			return err
 		}
@@ -446,6 +716,10 @@ func (a *App) registerCaterHold(rt *router) {
 		if dup {
 			return bad("Each ingredient once")
 		}
+		cf, err := caterholdClientFields(b)
+		if err != nil {
+			return err
+		}
 		for _, l := range lines {
 			g, err := c.One(`SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1`, l.id)
 			if err != nil {
@@ -460,7 +734,12 @@ func (a *App) registerCaterHold(rt *router) {
 		if b["prepDayBefore"] == true {
 			prepDay = 1
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before) VALUES (?,?,?,?)`, name, ev, c.U.ID, prepDay)
+		addTax := 0
+		if b["addTax"] == true {
+			addTax = 1
+		}
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax) VALUES (?,?,?,?,?,?,?,?,?)`,
+			name, ev, c.U.ID, prepDay, caterholdField(cf, "client_name"), caterholdField(cf, "client_email"), caterholdField(cf, "client_phone"), caterholdField(cf, "client_note"), addTax)
 		if err != nil {
 			return err
 		}
@@ -552,7 +831,12 @@ func (a *App) registerCaterHold(rt *router) {
 		if x["price_cents"] != nil {
 			price = i64(x["price_cents"])
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents) VALUES (?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price)
+		addTax := 0
+		if i64(x["add_tax"]) == 1 {
+			addTax = 1
+		}
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price, str(x["client_name"]), str(x["client_email"]), str(x["client_phone"]), str(x["client_note"]), addTax)
 		if err != nil {
 			return err
 		}
@@ -580,6 +864,150 @@ func (a *App) registerCaterHold(rt *router) {
 		}
 		v["leftOut"] = leftOut
 		return c.JSON(v)
+	})
+	rt.staff("POST /catering-holds/repeat-check", "manager", func(c *C) error {
+		n, err := c.caterholdRepeatSweep()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			c.Notify("menu")
+		}
+		v, err := c.caterholdList()
+		if err != nil {
+			return err
+		}
+		v["reminded"] = n
+		return c.JSON(v)
+	})
+	// The client for the event and whether sales tax goes on top of the price. Only the fields sent change.
+	rt.staff("PUT /catering-holds/{id}/client", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered(append(caterholdClientShape(), "addTax", valid.Bool().Optional())...))
+		if err != nil {
+			return err
+		}
+		x, err := hold(c)
+		if err != nil {
+			return err
+		}
+		cf, err := caterholdClientFields(b)
+		if err != nil {
+			return err
+		}
+		sets, args := []string{}, []any{}
+		for _, f := range cf {
+			sets, args = append(sets, f[0]+" = ?"), append(args, f[1])
+		}
+		what := []string{}
+		if len(cf) > 0 {
+			what = append(what, "client details")
+		}
+		if at, ok := b["addTax"]; ok && at != nil {
+			on := at == true
+			m, err := c.caterholdMoney(x)
+			if err != nil {
+				return err
+			}
+			paid := i64(m["paidCents"])
+			if !on && x["price_cents"] != nil && i64(x["price_cents"]) < paid {
+				return conflict(fmt.Sprintf("%s is already paid for this event, which is more than the price without tax.", watchMoney(paid)))
+			}
+			v, word := 0, "no sales tax"
+			if on {
+				v, word = 1, "sales tax added"
+			}
+			sets, args = append(sets, "add_tax = ?"), append(args, v)
+			what = append(what, word)
+		}
+		if len(sets) == 0 {
+			return bad("Nothing to change")
+		}
+		if _, err := c.Run(`UPDATE catering_holds SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(args, x["id"])...); err != nil {
+			return err
+		}
+		if err := c.Audit("catering.client", fmt.Sprintf("%s (%s): %s", str(x["name"]), str(x["event_date"]), strings.Join(what, ", "))); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(x["id"])
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("GET /catering-holds/{id}/invoice", "manager", func(c *C) error {
+		x, err := hold(c)
+		if err != nil {
+			return err
+		}
+		v, err := c.caterholdInvoice(x)
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("POST /catering-holds/{id}/invoice/email", "manager", func(c *C) error {
+		x, err := hold(c)
+		if err != nil {
+			return err
+		}
+		v, err := c.caterholdInvoice(x)
+		if err != nil {
+			return err
+		}
+		cl := v["client"].(M)
+		if v["hasPrice"] != true {
+			return bad("Set the price for this event first")
+		}
+		if str(cl["email"]) == "" {
+			return bad("Add the client's email address first")
+		}
+		if !emailEnabled() {
+			return bad("Email isn't set up, so this can't be sent. Print it or save it as a PDF and send it yourself.")
+		}
+		s := c.S()
+		kind, number := str(v["kind"]), str(v["number"])
+		word := "invoice"
+		if kind == "quote" {
+			word = "quote"
+		} else if kind == "paid" {
+			word = "paid invoice"
+		}
+		dep := v["deposit"].(M)
+		lines := []string{"Price: " + watchMoney(i64(v["subtotalCents"]))}
+		if t := i64(v["taxCents"]); t != 0 {
+			lines = append(lines, fmt.Sprintf("Sales tax (%s%%): %s", strconv.FormatFloat(v["taxRate"].(float64), 'f', -1, 64), watchMoney(t)), "Total: "+watchMoney(i64(v["totalCents"])))
+		}
+		if p := i64(v["paidCents"]); p != 0 {
+			lines = append(lines, "Paid so far: "+watchMoney(p))
+		}
+		if d := i64(dep["dueCents"]); d != 0 {
+			lines = append(lines, fmt.Sprintf("Deposit to confirm, by %s: %s", caterholdDayLabel(str(dep["dueOn"])), watchMoney(d)))
+		}
+		if bal := i64(v["balanceCents"]); bal > 0 {
+			lines = append(lines, "Balance due: "+watchMoney(bal))
+		} else {
+			lines = append(lines, "Paid in full. Thank you!")
+		}
+		hi := str(cl["name"])
+		if hi == "" {
+			hi = "there"
+		}
+		call := ""
+		if p := s["business_phone"]; p != "" {
+			call = " or call us at " + p
+		}
+		name, ev := str(x["name"]), str(x["event_date"])
+		msg := fmt.Sprintf("Hi %s,\n\nHere is your %s %s for %s on %s.\n\n%s\n\nQuestions? Just reply%s.", hi, word, number, name, caterholdDayLabel(ev), strings.Join(lines, "\n"), call)
+		ok, _ := emailGuest(str(cl["email"]), emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("%s%s %s: %s", strings.ToUpper(word[:1]), word[1:], number, name),
+			Message: msg, Link: c.PublicBase(), Accent: s["accent"], Button: "Visit us"})
+		if !ok {
+			return fail(502, "The email couldn't be sent. Try again in a minute.")
+		}
+		if err := c.Audit("catering.invoice_email", fmt.Sprintf("%s (%s): %s %s emailed to the client", name, ev, word, number)); err != nil {
+			return err
+		}
+		return c.JSON(M{"ok": true, "emailed": true, "kind": kind, "number": number})
 	})
 	rt.staff("POST /catering-holds/deposit-check", "manager", func(c *C) error {
 		n, err := c.caterholdDepositSweep()
@@ -633,7 +1061,7 @@ func (a *App) registerCaterHold(rt *router) {
 		if price == nil && paid > 0 {
 			return conflict("Payments are recorded for this event. Remove them before clearing the price.")
 		}
-		if price != nil && i64(price) < paid {
+		if price != nil && i64(price)+c.caterholdTaxOn(h, i64(price)) < paid {
 			return conflict(fmt.Sprintf("%s is already paid for this event, so the price can't be less than that.", watchMoney(paid)))
 		}
 		if _, err := c.Run(`UPDATE catering_holds SET price_cents = ? WHERE id = ?`, price, h["id"]); err != nil {
@@ -844,6 +1272,13 @@ func (a *App) registerCaterHold(rt *router) {
 	})
 	a.every("catering deposits", time.Hour, func(c *C) error {
 		n, err := c.caterholdDepositSweep()
+		if err == nil && n > 0 {
+			c.Notify("menu")
+		}
+		return err
+	})
+	a.every("catering repeats", time.Hour, func(c *C) error {
+		n, err := c.caterholdRepeatSweep()
 		if err == nil && n > 0 {
 			c.Notify("menu")
 		}

@@ -291,7 +291,7 @@ func (c *C) deskCashFlow(days int) (M, error) {
 		return nil, err
 	}
 	laborPerDay := roundJS(f64(labor) / 28)
-	sched, err := c.All(`SELECT substr(s.start_local,1,10) d, SUM((julianday(replace(s.end_local,' ','T')) - julianday(replace(s.start_local,' ','T'))) * 24 * u.hourly_cents) c FROM schedule s JOIN users u ON u.id = s.user_id WHERE substr(s.start_local,1,10) BETWEEN ? AND ? GROUP BY substr(s.start_local,1,10)`, today, addDays(today, days))
+	sched, err := c.All(`SELECT substr(s.start_local,1,10) d, SUM((julianday(replace(s.end_local,' ','T')) - julianday(replace(s.start_local,' ','T')) + CASE WHEN s.end_local COLLATE "C" <= s.start_local COLLATE "C" THEN 1 ELSE 0 END) * 24 * u.hourly_cents) c FROM schedule s JOIN users u ON u.id = s.user_id WHERE substr(s.start_local,1,10) BETWEEN ? AND ? GROUP BY substr(s.start_local,1,10)`, today, addDays(today, days))
 	if err != nil {
 		return nil, err
 	}

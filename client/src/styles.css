@@ -1136,6 +1136,26 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .prep-print .scale-dish { break-inside: avoid; }
 }
 
+/* Catering quote / invoice: shown over the page; prints on its own, in black on white. */
+.invoice-page { position: fixed; inset: 0; z-index: 45; overflow: auto; background: var(--bg, #fff); padding: 20px; }
+.invoice-bar { display: flex; gap: 8px; align-items: center; max-width: 760px; margin: 0 auto 14px; flex-wrap: wrap; }
+.invoice-page > .claim { max-width: 760px; margin-left: auto; margin-right: auto; }
+.invoice-doc { max-width: 760px; margin: 0 auto; background: #fff; color: #111; padding: 32px; border-radius: 10px; border: 1px solid #ddd; }
+.invoice-doc .dim { color: #555; }
+.invoice-head { display: flex; justify-content: space-between; gap: 20px; border-bottom: 2px solid #111; padding-bottom: 14px; margin-bottom: 18px; }
+.invoice-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 14px; }
+.invoice-label { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #555; margin-bottom: 2px; }
+.invoice-table { width: 100%; border-collapse: collapse; margin: 14px 0; }
+.invoice-table th, .invoice-table td { padding: 8px 6px; border-bottom: 1px solid #ddd; text-align: left; }
+.invoice-table .num { text-align: right; }
+.invoice-table .invoice-total td { font-weight: 700; border-top: 2px solid #111; }
+@media print {
+  body.invoice-open > *:not(.invoice-page) { display: none !important; }
+  body.invoice-open .invoice-page { position: static; padding: 0; background: #fff; overflow: visible; }
+  body.invoice-open .no-print { display: none !important; }
+  body.invoice-open .invoice-doc { border: 0; padding: 0; max-width: none; }
+}
+
 /* Inspector binder: the page prints on its own, in black on white; out-of-range and overdue rows stay marked. */
 .binder-top h1 { margin: 0; }
 .binder-sum { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }

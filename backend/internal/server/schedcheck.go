@@ -669,10 +669,15 @@ func schedcheckRangeText(start, end string) string {
 	}
 	at, aap := p(start)
 	bt, bap := p(end)
-	if aap == bap {
+	// An end not after the start is the next morning: "6 pm–2 am (next day)".
+	nd := ""
+	if schedcheckSub(end, 0, 5) <= schedcheckSub(start, 0, 5) {
+		nd = " (next day)"
+	}
+	if aap == bap && nd == "" {
 		return fmt.Sprintf("%s–%s %s", at, bt, bap)
 	}
-	return fmt.Sprintf("%s %s–%s %s", at, aap, bt, bap)
+	return fmt.Sprintf("%s %s–%s %s", at, aap, bt, bap) + nd
 }
 
 // schedcheckDayText is shiftDayText(d): ('Monday', 'Dec 28').

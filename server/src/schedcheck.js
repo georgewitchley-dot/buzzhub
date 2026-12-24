@@ -276,7 +276,9 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export function shiftRangeText(start, end) {
   const p = (hm) => { const h = Number(hm.slice(0, 2)); const m = Number(hm.slice(3, 5)); return { t: `${h % 12 === 0 ? 12 : h % 12}${m ? `:${String(m).padStart(2, '0')}` : ''}`, ap: h % 24 < 12 ? 'am' : 'pm' }; };
   const a = p(start); const b = p(end);
-  return a.ap === b.ap ? `${a.t}–${b.t} ${b.ap}` : `${a.t} ${a.ap}–${b.t} ${b.ap}`;
+  // An end not after the start is the next morning: "6 pm–2 am (next day)".
+  const nd = end.slice(0, 5) <= start.slice(0, 5) ? ' (next day)' : '';
+  return (a.ap === b.ap && !nd ? `${a.t}–${b.t} ${b.ap}` : `${a.t} ${a.ap}–${b.t} ${b.ap}`) + nd;
 }
 /** 'YYYY-MM-DD' -> { wd: 'Monday', md: 'Dec 28' }. */
 export const shiftDayText = (d) => ({ wd: WD[dowOf(d)], md: `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}` });

@@ -97,14 +97,29 @@ func (c *C) otheadsList() (M, error) {
 			}
 			week += math.Max(0, math.Max(0, to-from)/3600000-brk/60)
 		}
-		sched, err := c.One(`SELECT end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY end_local DESC LIMIT 1`, uid, today)
+		// Today's shifts and yesterday's: after midnight, a 6 pm to 2 am shift started yesterday. A shift whose end
+		// is not after its start ends the next morning.
+		srows, err := c.All(`SELECT start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?`, uid, addDays(today, -1), today)
 		if err != nil {
 			return nil, err
 		}
-		hasEnd := sched != nil && str(sched["end_local"]) != ""
+		lastEnd := ""
+		for _, x := range srows {
+			sl, el := str(x["start_local"]), str(x["end_local"])
+			if el == "" {
+				continue
+			}
+			if len(sl) >= 16 && len(el) >= 16 && el[11:16] <= sl[11:16] {
+				el = addDays(sl[:10], 1) + " " + el[11:16]
+			}
+			if el > lastEnd {
+				lastEnd = el
+			}
+		}
+		hasEnd := lastEnd != ""
 		endMs := math.NaN()
 		if hasEnd {
-			endMs = localMs(str(sched["end_local"]))
+			endMs = localMs(lastEnd)
 		}
 		ahead := hasEnd && endMs > now
 		already := week >= ot

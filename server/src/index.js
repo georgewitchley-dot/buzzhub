@@ -75,7 +75,9 @@ import { registerCrewPath } from './crewpath.js';
 import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
+import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
+import { registerSchedWorked } from './schedworked.js';
 import { registerOtHeads } from './otheads.js';
 import { registerPromoResults } from './promoresults.js';
 import { registerMenuMix } from './menumix.js';
@@ -755,6 +757,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     pay_review_months: z.coerce.number().int().min(0).max(36),
     noshow_flag_count: z.coerce.number().int().min(0).max(10),
     catering_deposit_days: z.coerce.number().int().min(0).max(30),
+    catering_repeat_days: z.coerce.number().int().min(0).max(90),
     gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
     noshow_block: z.enum(['0', '1']),
@@ -1473,7 +1476,9 @@ registerCrewPath({ app, staff, io, h: G });
 registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
+registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
+registerSchedWorked({ app, staff, io, h: G });
 registerOtHeads({ app, staff, h: G });
 registerPromoResults({ app, staff, h: G });
 registerMenuMix({ staff, h: G });

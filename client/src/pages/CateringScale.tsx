@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
+import { CateringInvoice, ClientForm } from './CateringInvoice';
 
 type Row = { itemId: string; portions: string };
 const num = (v: number) => (v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -90,9 +91,11 @@ const todayLocal = () => { const t = new Date(); t.setMinutes(t.getMinutes() - t
 function moneyLine(h: any, cur: string) {
   if (h.priceCents === null) return h.paidCents > 0 ? `${money(h.paidCents, cur)} paid, no price set` : 'No price set';
   const parts: string[] = [];
-  if (!h.payments.length) parts.push(`${money(h.priceCents, cur)}, nothing paid yet`);
-  else if (h.payments.length === 1) parts.push(`Deposit ${money(h.depositCents, cur)} of ${money(h.priceCents, cur)}`);
-  else parts.push(`Deposit ${money(h.depositCents, cur)} + ${money(h.paidCents - h.depositCents, cur)} more of ${money(h.priceCents, cur)}`);
+  const total = h.totalCents ?? h.priceCents;
+  const of = `${money(total, cur)}${h.taxCents > 0 ? ' with tax' : ''}`;
+  if (!h.payments.length) parts.push(`${of}, nothing paid yet`);
+  else if (h.payments.length === 1) parts.push(`Deposit ${money(h.depositCents, cur)} of ${of}`);
+  else parts.push(`Deposit ${money(h.depositCents, cur)} + ${money(h.paidCents - h.depositCents, cur)} more of ${of}`);
   parts.push(h.owedCents > 0 ? `${money(h.owedCents, cur)} owed` : 'Paid in full');
   return parts.join(' · ');
 }
@@ -151,6 +154,44 @@ function DepositDays({ days, onSaved }: { days: number; onSaved: () => void }) {
     <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
 }
 
+/* How many days before a past event's one-year mark to suggest booking again (0 = off). */
+function RepeatDays({ days, onSaved }: { days: number; onSaved: () => void }) {
+  const toast = useToast();
+  const { reloadSettings } = useCC() as any;
+  const [v, setV] = useState<string | null>(null);
+  if (v === null) return <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={() => setV(String(days))}>Change</button>;
+  const save = async () => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_repeat_days: v } });
+      toast(Number(v) > 0 ? `You'll get a reminder ${v} day${v === '1' ? '' : 's'} before an event's one-year mark.` : 'Book-again reminders turned off.', 'ok');
+      setV(null); reloadSettings?.(); onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Remind this many days ahead (0 = off):
+    <input className="input" type="number" min={0} max={90} style={{ width: 70, height: 26 }} value={v} onChange={(e) => setV(e.target.value)} />
+    <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
+/** Past events coming up on a year that nobody booked again: a nudge to ask the client. */
+function Repeats({ d, cur, onBook, reload }: { d: any; cur: string; onBook: (x: any) => void; reload: () => void }) {
+  return (
+    <>
+      <div className="panel-h" style={{ borderTop: '1px solid var(--line)' }}><h3 className="grow">Coming up a year since</h3></div>
+      {d.repeats.length === 0 ? <div className="panel-b muted" style={{ fontSize: 13.5 }}>{d.repeatDays > 0 ? `No past event reaches its one-year mark in the next ${d.repeatDays} days.` : 'Book-again reminders are off.'}</div> : (
+        <table className="list"><tbody>{d.repeats.map((x: any) => (
+          <tr key={x.id}><td><b>{x.name}</b><div className="dim" style={{ fontSize: 12 }}>Was on {dayName(x.eventDate)}, a year on {dayName(x.yearOn)}</div></td>
+            <td className="muted" style={{ fontSize: 13.5 }}>{x.clientName || 'No client name'}{x.clientEmail && <> · <a href={`mailto:${x.clientEmail}`}>{x.clientEmail}</a></>}{x.clientPhone && <> · <a href={`tel:${x.clientPhone}`}>{x.clientPhone}</a></>}
+              {x.priceCents !== null && <div className="dim" style={{ fontSize: 12 }}>Last time {money(x.priceCents, cur)}</div>}</td>
+            <td>{x.remindedAt && <span className="chip" title="Owners and managers were sent a reminder.">Reminder sent</span>}</td>
+            <td className="num"><button className="btn sm" onClick={() => onBook(x)}>Book again</button></td></tr>
+        ))}</tbody></table>
+      )}
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>{d.repeatDays > 0 ? `Owners and managers get a reminder ${d.repeatDays} day${d.repeatDays === 1 ? '' : 's'} before a past event's one-year mark, unless it was already booked again.` : 'The book-again reminder is off.'}
+        {' '}<RepeatDays days={d.repeatDays} onSaved={reload} /></div>
+    </>
+  );
+}
+
 function Holds({ d, reload }: { d: any; reload: () => void }) {
   const toast = useToast();
   const { settings } = useCC();
@@ -158,6 +199,10 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const [showDone, setShowDone] = useState(false);
   const [moneyFor, setMoneyFor] = useState<any>(null);
   const [again, setAgain] = useState<any>(null);
+  const [invoiceFor, setInvoiceFor] = useState<number | null>(null);
+  const [clientFor, setClientFor] = useState<number | null>(null);
+  const taxRate = Number(settings.tax_rate) || 0;
+  const all = [...d.holds, ...d.done];
   const bookAgain = async () => {
     try {
       const r = await api(`/staff/catering-holds/${again.h.id}/copy`, { method: 'POST', body: { eventDate: again.date, name: again.name.trim() } });
@@ -191,6 +236,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   };
   const Row = ({ h, done }: { h: any; done?: boolean }) => (
     <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
+      {h.clientName && <div className="dim" style={{ fontSize: 12 }}>For {h.clientName}</div>}
       {h.timesBooked > 1 && <span className="chip" style={{ fontSize: 11.5 }} title="Counts this event and the times it was booked again">Booked {h.timesBooked} times</span>}
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
@@ -201,6 +247,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
         {h.canUse && <button className="btn sm" onClick={() => act(h, 'used')}>Used</button>}
         <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button></>}
+        <button className="btn sm ghost" title="A printable quote or invoice for the client" onClick={() => setInvoiceFor(h.id)}>Quote / invoice</button>
         <button className="btn sm ghost" title="A new event on another day with the same ingredients and price" onClick={() => setAgain({ h, date: '', name: h.name.endsWith(' (again)') ? h.name : `${h.name} (again)` })}>Book again</button></td></tr>
   );
   return (
@@ -216,6 +263,10 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
+      <Repeats d={d} cur={cur} reload={reload} onBook={(x) => setAgain({ h: x, date: '', name: x.name.endsWith(' (again)') ? x.name : `${x.name} (again)` })} />
+      {invoiceFor !== null && <CateringInvoice key={`${invoiceFor}-${clientFor === null}`} id={invoiceFor} cur={cur} onClose={() => setInvoiceFor(null)} onEditClient={() => setClientFor(invoiceFor)} />}
+      {clientFor !== null && all.some((h: any) => h.id === clientFor) && (
+        <ClientForm h={all.find((h: any) => h.id === clientFor)} taxRate={taxRate} onClose={() => setClientFor(null)} onSaved={() => reload()} />)}
       {again && (
         <Modal title={`Book ${again.h.name} again`} onClose={() => setAgain(null)} width={440}>
           <p className="muted" style={{ marginTop: 0 }}>A new event with the same ingredients set aside{again.h.priceCents !== null ? `, the same price (${money(again.h.priceCents, cur)}, no payments yet)` : ''} and the same prep day.</p>
@@ -252,6 +303,7 @@ export function CateringScale() {
   const [holdQty, setHoldQty] = useState<Record<number, string>>({});
   const [holdId, setHoldId] = useState<number | null>(null);
   const [holding, setHolding] = useState(false);
+  const [client, setClient] = useState({ clientName: '', clientEmail: '', clientPhone: '' });
   useEffect(() => {
     if (!printing) return;
     document.body.classList.add('printing-prep');
@@ -305,7 +357,7 @@ export function CateringScale() {
     if (hl.some((l: any) => Number.isNaN(l.qty))) { toast('Enter amounts as numbers.', 'err'); return; }
     setHolding(true);
     try {
-      const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl, prepDayBefore } });
+      const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl, prepDayBefore, ...client } });
       setHoldId(h.id); reloadHolds();
       toast(`Set aside for ${h.name}. These amounts won't be counted as available until the event.`, 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
@@ -350,7 +402,7 @@ export function CateringScale() {
           </div>
         </div>
       </section>
-      {holds && (holds.holds.length > 0 || holds.done.length > 0) && <Holds d={holds} reload={reloadHolds} />}
+      {holds && (holds.holds.length > 0 || holds.done.length > 0 || holds.repeats?.length > 0) && <Holds d={holds} reload={reloadHolds} />}
       {sheet && (
         <>
           <div className="grid-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 16 }}>
@@ -386,6 +438,9 @@ export function CateringScale() {
                 <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
                   <label className="field"><span>Event date</span><input className="input" type="date" value={holdDate} onChange={(e) => setHoldDate(e.target.value)} disabled={!!holdId} /></label>
                   <label className="row" style={{ fontSize: 14, gap: 6, paddingBottom: 8 }} title="It shows on the kitchen's prep list the day before the event instead of on the day."><input type="checkbox" checked={prepDayBefore} onChange={(e) => setPrepDayBefore(e.target.checked)} disabled={!!holdId} />Prep the day before</label>
+                  <label className="field"><span>Client (optional)</span><input className="input" style={{ width: 150 }} maxLength={80} value={client.clientName} onChange={(e) => setClient({ ...client, clientName: e.target.value })} placeholder="Name" disabled={!!holdId} /></label>
+                  <label className="field"><span>Client email</span><input className="input" type="email" style={{ width: 180 }} maxLength={120} value={client.clientEmail} onChange={(e) => setClient({ ...client, clientEmail: e.target.value })} disabled={!!holdId} /></label>
+                  <label className="field"><span>Client phone</span><input className="input" type="tel" style={{ width: 130 }} maxLength={30} value={client.clientPhone} onChange={(e) => setClient({ ...client, clientPhone: e.target.value })} disabled={!!holdId} /></label>
                   <span className="grow" />
                   {holdId ? <span className="dim" style={{ fontSize: 13 }}>Set aside. Supplier orders above still count it as on hand for this event.</span>
                     : <button className="btn primary" disabled={holding} onClick={setAside}>{holding ? 'Setting aside…' : 'Set aside'}</button>}

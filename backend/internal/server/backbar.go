@@ -581,18 +581,25 @@ func (c *C) backbarModDay(day string) (M, error) {
 		return nil, err
 	}
 	sp := c.backbarSplit()
+	// A shift whose end is not after its start ends the next morning, so it is the latest close.
+	endAt := func(m store.Row) string {
+		if backbarHM(m["end_local"]) <= backbarHM(m["start_local"]) {
+			return addDays(day, 1) + " " + backbarHM(m["end_local"])
+		}
+		return str(m["end_local"])
+	}
 	open, closeL := []store.Row{}, []store.Row{}
 	for _, m := range mgrs {
 		if backbarHM(m["start_local"]) < sp {
 			open = append(open, m)
 		}
-		if backbarHM(m["end_local"]) > sp {
+		if endAt(m) > day+" "+sp {
 			closeL = append(closeL, m)
 		}
 	}
 	sort.SliceStable(closeL, func(i, j int) bool {
 		a, b := closeL[i], closeL[j]
-		if x := upkeepCmp(str(b["end_local"]), str(a["end_local"])); x != 0 {
+		if x := upkeepCmp(endAt(b), endAt(a)); x != 0 {
 			return x < 0
 		}
 		return upkeepCmp(str(a["start_local"]), str(b["start_local"])) < 0

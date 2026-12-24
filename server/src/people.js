@@ -91,7 +91,7 @@ export function registerPeople({ app, staff, io, h }) {
       if (sh.start_local.slice(0, 10) < localToday()) throw err('That shift has passed');
       if (db.prepare("SELECT 1 FROM shift_swaps WHERE schedule_id = ? AND status IN ('open','claimed')").get(sh.id)) throw err('You already offered this shift', 409);
       db.prepare('INSERT INTO shift_swaps (schedule_id, from_user, to_user, note) VALUES (?,?,?,?)').run(sh.id, user.id, b.toUser || null, b.note || null);
-      const msg = `${user.name} wants someone to take ${nice(sh.start_local)}–${sh.end_local.slice(11)}.`;
+      const msg = `${user.name} wants someone to take ${nice(sh.start_local)}–${sh.end_local.slice(11)}${sh.end_local.slice(11, 16) <= sh.start_local.slice(11, 16) ? ' (next day)' : ''}.`;
       if (b.toUser) tellUser(b.toUser, 'Can you take a shift?', msg); else pushToUsers(['staff', 'manager'], { title: 'Shift up for grabs', body: msg, tag: 'swap', url: '/my-shifts' }).catch(() => {});
       audit(user, 'swap.offer', nice(sh.start_local), ip); notifyStaff('shifts');
     },
