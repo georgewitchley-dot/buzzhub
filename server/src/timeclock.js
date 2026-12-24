@@ -22,6 +22,8 @@ const localHM = () => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), 
 const r2 = (x) => Math.round(x * 100) / 100;
 const openShift = (uid) => db.prepare('SELECT * FROM shifts WHERE user_id = ? AND clock_out IS NULL ORDER BY id DESC LIMIT 1').get(uid);
 const breakMin = (s) => (s.break_minutes || 0) + (s.break_started ? hoursBetween(s.break_started) * 60 : 0);
+/** A shift whose end is not after its start ends the next morning (a 6 pm to 2 am close). */
+const endsNextDay = (x) => x.end_local.slice(11, 16) <= x.start_local.slice(11, 16);
 const worked = (s) => Math.max(0, hoursBetween(s.clock_in, s.clock_out) - breakMin(s) / 60);
 
 /** Everyone on the clock right now, with today's hours and break state. */
@@ -47,8 +49,8 @@ export function timeCard(uid) {
   const next = db.prepare("SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND start_local > ? ORDER BY start_local LIMIT 1").get(uid, `${today} ${localHM()}`);
   const cur = openShift(uid);
   const ot = Number(s.ot_weekly_hours) || 40;
-  return { todayHours: r2(todayH), weekHours: r2(weekH), weekStart, overtimeAt: ot, overtimeHours: r2(Math.max(0, weekH - ot)), scheduledToday: sched.map((x) => ({ start: x.start_local.slice(11), end: x.end_local.slice(11), position: x.role_note || '' })),
-    next: next ? { start: next.start_local, end: next.end_local.slice(11), position: next.role_note || '' } : null,
+  return { todayHours: r2(todayH), weekHours: r2(weekH), weekStart, overtimeAt: ot, overtimeHours: r2(Math.max(0, weekH - ot)), scheduledToday: sched.map((x) => ({ start: x.start_local.slice(11), end: x.end_local.slice(11), nextDay: endsNextDay(x), position: x.role_note || '' })),
+    next: next ? { start: next.start_local, end: next.end_local.slice(11), nextDay: endsNextDay(next), position: next.role_note || '' } : null,
     clockedIn: Boolean(cur), since: cur?.clock_in || null, onBreak: Boolean(cur?.break_started), breakMinutes: cur ? Math.round(breakMin(cur)) : 0,
     recent: db.prepare("SELECT clock_in, clock_out, break_minutes FROM shifts WHERE user_id = ? AND clock_out IS NOT NULL ORDER BY id DESC LIMIT 5").all(uid).map((x) => ({ in: x.clock_in, out: x.clock_out, hours: r2(worked(x)) })) };
 }
@@ -127,11 +129,11 @@ export function registerTimeClock({ app, staff, h }) {
   const lockExtras = (user) => {
     const today = localToday();
     const upcoming = db.prepare("SELECT s.id, s.start_local, s.end_local, s.role_note, (SELECT w.status FROM shift_swaps w WHERE w.schedule_id = s.id AND w.status IN ('open','claimed') LIMIT 1) swap, (SELECT w.id FROM shift_swaps w WHERE w.schedule_id = s.id AND w.status IN ('open','claimed') LIMIT 1) swap_id FROM schedule s WHERE s.user_id = ? AND substr(s.start_local,1,10) >= ? AND substr(s.start_local,1,10) <= ? ORDER BY s.start_local LIMIT 30")
-      .all(user.id, today, addDays(today, 13)).map((x) => ({ id: x.id, day: x.start_local.slice(0, 10), start: x.start_local.slice(11), end: x.end_local.slice(11), position: x.role_note || '', swap: x.swap || null, swapId: x.swap_id || null }));
+      .all(user.id, today, addDays(today, 13)).map((x) => ({ id: x.id, day: x.start_local.slice(0, 10), start: x.start_local.slice(11), end: x.end_local.slice(11), nextDay: endsNextDay(x), position: x.role_note || '', swap: x.swap || null, swapId: x.swap_id || null }));
     const timeOff = db.prepare("SELECT id, start_date, end_date, reason, status FROM time_off WHERE user_id = ? AND end_date >= ? AND status IN ('pending','approved') ORDER BY start_date LIMIT 10").all(user.id, today);
     const quizzes = db.prepare('SELECT q.id, q.title FROM quizzes q WHERE q.active = 1 AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = ? AND a.passed = 1) ORDER BY q.id').all(user.id);
     const u = db.prepare('SELECT hourly_cents FROM users WHERE id = ?').get(user.id);
-    const swaps = h.peopleAct ? h.peopleAct.openSwapsFor(user.id).map((w) => ({ id: w.id, day: w.start_local.slice(0, 10), start: w.start_local.slice(11), end: w.end_local.slice(11), position: w.role_note || '', from: w.from_name.split(' ')[0], note: w.note || '' })) : [];
+    const swaps = h.peopleAct ? h.peopleAct.openSwapsFor(user.id).map((w) => ({ id: w.id, day: w.start_local.slice(0, 10), start: w.start_local.slice(11), end: w.end_local.slice(11), nextDay: endsNextDay(w), position: w.role_note || '', from: w.from_name.split(' ')[0], note: w.note || '' })) : [];
     return { upcoming, timeOff, gear: h.gearHeldBy?.(user.id) || [], gearCheck: h.gearCheckFor?.(user.id) || [], quizzes, hourlyCents: u?.hourly_cents || 0, openSwaps: swaps,
       availability: h.peopleAct ? h.peopleAct.availabilityOf(user.id) : [], lineup: h.lineupFor?.(today) || null, sidework: h.sideworkFor?.(user.id) || [], survey: h.surveyFor?.(user.id) || null,
       timesheet: h.timesheetFor?.(user.id) || null, openShifts: h.openShiftsFor?.(user.id) || [], policies: h.policiesFor?.(user.id) || [], pto: h.ptoFor?.(user.id) || null, blackouts: h.upcomingBlackouts?.() || [] };

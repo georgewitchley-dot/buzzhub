@@ -12,6 +12,7 @@ import { BreakPlanner } from './Pace';
 import { PulsePanel } from './Line';
 import { ScheduleCheck } from './ScheduleCheck';
 import { OvertimeHeadsUp } from './OtHeads';
+import { ScheduledVsWorked } from './SchedWorked';
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const dayName = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -169,6 +170,7 @@ export default function Shifts() {
         </div>
       </div>
       {mgr && <ScheduleCheck />}
+      {mgr && <ScheduledVsWorked />}
       {mgr && <Forecast />}
       {adding && <AddSchedule people={(people || []).filter((p) => p.active)} date={adding} onClose={() => setAdding(null)} />}
       {changing && <EditSchedule shift={changing} people={(people || []).filter((p) => p.active)} onClose={() => setChanging(null)} />}

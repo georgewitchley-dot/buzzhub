@@ -161,7 +161,7 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
         <section className="tc-box">
           <h3>My schedule</h3>
           {x.upcoming?.length ? <table className="list tc-table"><tbody>{x.upcoming.map((s: any) => (
-            <tr key={s.id}><td>{dayName(s.day)}</td><td>{clockTime(s.start)} to {clockTime(s.end)}<div className="muted" style={{ fontSize: 12 }}>{s.position}</div></td>
+            <tr key={s.id}><td>{dayName(s.day)}</td><td>{clockTime(s.start)} to {clockTime(s.end)}{s.nextDay ? ' (next day)' : ''}<div className="muted" style={{ fontSize: 12 }}>{s.position}</div></td>
               <td className="num">{s.swap === 'open' ? <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ask('swap_cancel', { id: s.swapId }, 'Shift taken back')}>Take back</button>
                 : s.swap === 'claimed' ? <span className="chip amber">Picked up, waiting</span>
                 : <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ask('swap_offer', { scheduleId: s.id }, 'Shift posted for others to pick up')}>Give away</button>}</td></tr>
@@ -205,7 +205,7 @@ export function TimeCardPanel({ pin, first, onClose }: { pin: string; first: any
           <section className="tc-box">
             <h3>Shifts up for grabs</h3>
             <table className="list tc-table"><tbody>{x.openSwaps.map((w: any) => (
-              <tr key={w.id}><td>{dayName(w.day)}</td><td>{clockTime(w.start)} to {clockTime(w.end)}<div className="muted" style={{ fontSize: 12 }}>{w.from}{w.position ? `, ${w.position}` : ''}{w.note ? `: ${w.note}` : ''}</div></td>
+              <tr key={w.id}><td>{dayName(w.day)}</td><td>{clockTime(w.start)} to {clockTime(w.end)}{w.nextDay ? ' (next day)' : ''}<div className="muted" style={{ fontSize: 12 }}>{w.from}{w.position ? `, ${w.position}` : ''}{w.note ? `: ${w.note}` : ''}</div></td>
                 <td className="num"><button type="button" className="btn sm primary" disabled={busy} onClick={() => ask('swap_claim', { id: w.id }, 'Picked up. A manager will confirm it.')}>Pick up</button></td></tr>
             ))}</tbody></table>
           </section>

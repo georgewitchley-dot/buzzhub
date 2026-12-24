@@ -114,7 +114,7 @@ func (c *C) timeclockCard(uid int64) (M, error) {
 	}
 	schedOut := []M{}
 	for _, x := range sched {
-		schedOut = append(schedOut, M{"start": teamSlice(str(x["start_local"]), 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "position": str(x["role_note"])})
+		schedOut = append(schedOut, M{"start": teamSlice(str(x["start_local"]), 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "nextDay": timeclockEndsNextDay(x), "position": str(x["role_note"])})
 	}
 	next, err := c.One(`SELECT start_local, end_local, role_note FROM schedule WHERE user_id = ? AND start_local > ? ORDER BY start_local LIMIT 1`, uid, today+" "+c.timeclockLocalHM())
 	if err != nil {
@@ -122,7 +122,7 @@ func (c *C) timeclockCard(uid int64) (M, error) {
 	}
 	var nextOut any
 	if next != nil {
-		nextOut = M{"start": next["start_local"], "end": teamSlice(str(next["end_local"]), 11, 99), "position": str(next["role_note"])}
+		nextOut = M{"start": next["start_local"], "end": teamSlice(str(next["end_local"]), 11, 99), "nextDay": timeclockEndsNextDay(next), "position": str(next["role_note"])}
 	}
 	cur, err := c.timeclockOpenShift(uid)
 	if err != nil {
@@ -277,7 +277,7 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	upcoming := []M{}
 	for _, x := range rows {
 		st := str(x["start_local"])
-		upcoming = append(upcoming, M{"id": x["id"], "day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "position": str(x["role_note"]),
+		upcoming = append(upcoming, M{"id": x["id"], "day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(x["end_local"]), 11, 99), "nextDay": timeclockEndsNextDay(x), "position": str(x["role_note"]),
 			"swap": orNil(x["swap"]), "swapId": orNil(x["swap_id"])})
 	}
 	timeOff, err := c.All(`SELECT id, start_date, end_date, reason, status FROM time_off WHERE user_id = ? AND end_date >= ? AND status IN ('pending','approved') ORDER BY start_date LIMIT 10`, uid, today)
@@ -307,7 +307,7 @@ func (c *C) timeclockLockExtras(uid int64) (M, error) {
 	openSwaps := []M{}
 	for _, w := range swaps {
 		st := str(w["start_local"])
-		openSwaps = append(openSwaps, M{"id": w["id"], "day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(w["end_local"]), 11, 99), "position": str(w["role_note"]),
+		openSwaps = append(openSwaps, M{"id": w["id"], "day": teamSlice(st, 0, 10), "start": teamSlice(st, 11, 99), "end": teamSlice(str(w["end_local"]), 11, 99), "nextDay": timeclockEndsNextDay(w), "position": str(w["role_note"]),
 			"from": timeclockFirst(str(w["from_name"])), "note": str(w["note"])})
 	}
 	avail, err := c.peopleAvailabilityOf(uid)
@@ -864,4 +864,9 @@ func (a *App) registerTimeClock(rt *router) {
 		c.Notify("shifts")
 		return c.JSON(M{"result": r})
 	})
+}
+
+// timeclockEndsNextDay: a shift whose end is not after its start ends the next morning (a 6 pm to 2 am close).
+func timeclockEndsNextDay(x store.Row) bool {
+	return teamSlice(str(x["end_local"]), 11, 16) <= teamSlice(str(x["start_local"]), 11, 16)
 }

@@ -85,7 +85,17 @@ func (c *C) smartLocalStamp(offsetMin float64) string {
 func smartHrsOf(a, b string) float64 {
 	ta, _ := time.Parse("2006-01-02 15:04", a)
 	tb, _ := time.Parse("2006-01-02 15:04", b)
-	return tb.Sub(ta).Hours()
+	h := tb.Sub(ta).Hours()
+	if h <= 0 { // ends the next morning
+		h += 24
+	}
+	return h
+}
+
+// smartOvernight: a shift whose end is not after its start ends the next morning.
+func smartOvernight(e store.Row) bool {
+	sl, el := str(e["start_local"]), str(e["end_local"])
+	return len(sl) >= 16 && len(el) >= 16 && el[11:16] <= sl[11:16]
 }
 
 func smartAtoi(s string) int {
@@ -284,6 +294,16 @@ func (c *C) smartProposeSchedule(weekStart string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	nightRows, err := c.All(`SELECT user_id, start_local, end_local FROM schedule WHERE substr(start_local,1,10) = ?`, addDays(weekStart, -1))
+	if err != nil {
+		return nil, err
+	}
+	nightBefore := []store.Row{}
+	for _, e := range nightRows {
+		if smartOvernight(e) {
+			nightBefore = append(nightBefore, e)
+		}
+	}
 	weekHours := map[int64]float64{}
 	for _, u := range allStaff {
 		weekHours[i64(u["id"])] = 0
@@ -355,7 +375,24 @@ func (c *C) smartProposeSchedule(weekStart string) (M, error) {
 				}
 				el := str(e["end_local"])
 				top := int(math.Ceil(float64(smartAtoi(el[11:13])) + float64(smartAtoi(el[14:16]))/60))
+				if smartOvernight(e) {
+					top = 24
+				}
 				for h := smartAtoi(sl[11:13]); h < top; h++ {
+					if h < 24 {
+						already[h]++
+					}
+				}
+			}
+			// Overnight shifts from the day before still cover the early hours of this day.
+			prev := addDays(date, -1)
+			for _, e := range append(append([]store.Row{}, existing...), nightBefore...) {
+				if !strings.HasPrefix(str(e["start_local"]), prev) || !smartOvernight(e) || (grp.area != nil && !groupIDs[i64(e["user_id"])]) {
+					continue
+				}
+				el := str(e["end_local"])
+				top := int(math.Ceil(float64(smartAtoi(el[11:13])) + float64(smartAtoi(el[14:16]))/60))
+				for h := 0; h < top; h++ {
 					if h < 24 {
 						already[h]++
 					}

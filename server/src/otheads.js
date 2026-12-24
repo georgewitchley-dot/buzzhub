@@ -56,8 +56,11 @@ export function overtimeHeadsUp() {
       const brk = (x.break_minutes || 0) + (x.break_started ? Math.max(0, (now - ms(x.break_started)) / 60000) : 0);
       week += Math.max(0, Math.max(0, to - from) / 3600000 - brk / 60);
     }
-    const sched = db.prepare('SELECT end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) = ? ORDER BY end_local DESC LIMIT 1').get(p.user_id, today);
-    const endMs = sched?.end_local ? localMs(sched.end_local) : null;
+    // Today's shifts and yesterday's: after midnight, a 6 pm to 2 am shift started yesterday. A shift whose end
+    // is not after its start ends the next morning.
+    const ends = db.prepare('SELECT start_local, end_local FROM schedule WHERE user_id = ? AND substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?').all(p.user_id, addDays(today, -1), today)
+      .filter((x) => x.end_local).map((x) => (x.end_local.slice(11, 16) <= x.start_local.slice(11, 16) ? `${addDays(x.start_local.slice(0, 10), 1)} ${x.end_local.slice(11, 16)}` : x.end_local)).sort();
+    const endMs = ends.length ? localMs(ends[ends.length - 1]) : null;
     const ahead = endMs !== null && endMs > now;
     const already = week >= ot;
     const rate = p.hourly_cents || 0;

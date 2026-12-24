@@ -400,7 +400,9 @@ export function registerBackbar({ app, staff, h }) {
     const mgrs = db.prepare("SELECT s.user_id, s.start_local, s.end_local, u.name FROM schedule s JOIN users u ON u.id = s.user_id WHERE substr(s.start_local,1,10) = ? AND u.active = 1 AND u.role IN ('manager','owner') ORDER BY s.start_local, s.id").all(day);
     const sp = split();
     const open = mgrs.filter((m) => m.start_local.slice(11) < sp);
-    const close = mgrs.filter((m) => m.end_local.slice(11) > sp).sort((a, b) => cmp(b.end_local, a.end_local) || cmp(a.start_local, b.start_local));
+    // A shift whose end is not after its start ends the next morning, so it is the latest close.
+    const endAt = (m) => (m.end_local.slice(11) <= m.start_local.slice(11) ? `${addDays(day, 1)} ${m.end_local.slice(11)}` : m.end_local);
+    const close = mgrs.filter((m) => endAt(m) > `${day} ${sp}`).sort((a, b) => cmp(endAt(b), endAt(a)) || cmp(a.start_local, b.start_local));
     const auto = (m) => (m ? { userId: m.user_id, name: m.name, auto: true } : null);
     return { day, open: set.open || auto(open[0]), close: set.close || auto(close[0]) };
   };

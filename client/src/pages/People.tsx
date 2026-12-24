@@ -29,7 +29,7 @@ export function MyShifts() {
         <section className="panel"><div className="panel-h"><h3>Coming up</h3></div>
           {d.shifts.length === 0 ? <div className="panel-b muted">Nothing scheduled yet.</div> : (
             <table className="list"><tbody>{d.shifts.map((s) => (
-              <tr key={s.id}><td><b>{nice(s.start_local)}</b> to {tm(s.end_local.slice(11))}{s.role_note && <div className="dim" style={{ fontSize: 12.5 }}>{s.role_note}</div>}</td>
+              <tr key={s.id}><td><b>{nice(s.start_local)}</b> to {tm(s.end_local.slice(11))}{s.end_local.slice(11, 16) <= s.start_local.slice(11, 16) ? ' (next day)' : ''}{s.role_note && <div className="dim" style={{ fontSize: 12.5 }}>{s.role_note}</div>}</td>
                 <td style={{ textAlign: 'right' }}>{s.swap_status ? <span className="chip amber">{s.swap_status === 'claimed' ? 'Covered, waiting for approval' : 'Offered'}</span> : <button className="btn sm" onClick={() => setOffer({ shift: s, toUser: '', note: '' })}>Get it covered</button>}</td></tr>
             ))}</tbody></table>
           )}
@@ -38,7 +38,7 @@ export function MyShifts() {
           <section className="panel"><div className="panel-h"><h3>Shifts you can pick up</h3></div>
             {d.openSwaps.length === 0 ? <div className="panel-b muted">No open shifts right now. You'll get an alert when one comes up.</div> : (
               <table className="list"><tbody>{d.openSwaps.map((w) => (
-                <tr key={w.id}><td><b>{nice(w.start_local)}</b> to {tm(w.end_local.slice(11))}<div className="dim" style={{ fontSize: 12.5 }}>From {w.from_name}{w.note ? `: ${w.note}` : ''}</div></td>
+                <tr key={w.id}><td><b>{nice(w.start_local)}</b> to {tm(w.end_local.slice(11))}{w.end_local.slice(11, 16) <= w.start_local.slice(11, 16) ? ' (next day)' : ''}<div className="dim" style={{ fontSize: 12.5 }}>From {w.from_name}{w.note ? `: ${w.note}` : ''}</div></td>
                   <td style={{ textAlign: 'right' }}><button className="btn sm primary" onClick={() => act(`/staff/swaps/${w.id}/claim`, {}, 'Sent to your manager to approve')}>I'll take it</button></td></tr>
               ))}</tbody></table>
             )}

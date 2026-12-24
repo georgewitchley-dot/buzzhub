@@ -269,7 +269,10 @@ export function registerTeam({ app, staff, h }) {
       if (ratios.length >= 3) { rainEffect = Math.max(-0.6, Math.min(0.6, ratios.reduce((a, b) => a + b, 0) / ratios.length - 1)); rainLearned = true; }
     }
     const perStaff = Math.max(1000, Number(s.staff_sales_per_hour_cents) || 15000); const minStaff = Math.max(0, Number(s.staff_min) || 1);
-    const sched = db.prepare('SELECT start_local, end_local FROM schedule WHERE substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?').all(today, addDays(today, 6));
+    // From the day before: a shift that ends after midnight also covers the early hours of the next day.
+    const sched = db.prepare('SELECT start_local, end_local FROM schedule WHERE substr(start_local,1,10) >= ? AND substr(start_local,1,10) <= ?').all(addDays(today, -1), addDays(today, 6));
+    const overnight = (x) => x.end_local.slice(11, 16) <= x.start_local.slice(11, 16);
+    const prevOf = (date) => addDays(date, -1);
     const days = Array.from({ length: 7 }, (_, i) => {
       const date = addDays(today, i); const dow = dowOf(date); const n = weeksOf(dow);
       const w = weather?.days?.[date] || null;
@@ -281,7 +284,8 @@ export function registerTeam({ app, staff, h }) {
         for (let k = 1; k <= 8; k += 1) { const d = addDays(date, -7 * k); if (d < histFrom) break; const v = byDayHour.get(`${d}|${hr}`); if (v) { c += v.c; cnt += v.n; } }
         const sales = Math.round((c / n) * factor); const ordersN = Math.round((cnt / n) * factor * 10) / 10;
         const hh = String(hr).padStart(2, '0');
-        const onSched = sched.filter((x) => x.start_local.startsWith(date) && x.start_local.slice(11, 13) <= hh && x.end_local.slice(11, 16) > `${hh}:00`).length;
+        const onSched = sched.filter((x) => (x.start_local.startsWith(date) && x.start_local.slice(11, 13) <= hh && (overnight(x) || x.end_local.slice(11, 16) > `${hh}:00`))
+          || (x.start_local.startsWith(prevOf(date)) && overnight(x) && x.end_local.slice(11, 16) > `${hh}:00`)).length;
         if (sales === 0 && onSched === 0) continue;
         const need = sales ? Math.max(minStaff, Math.ceil(sales / perStaff)) : 0;
         hours.push({ hour: hr, salesCents: sales, orders: ordersN, need, scheduled: onSched, gap: onSched - need });

@@ -86,7 +86,7 @@ export function cashFlow(days = 30) {
   const feePct = (rates.card?.[0] ?? 2.6) / 100;
   const laborRow = db.prepare("SELECT COALESCE(SUM((julianday(COALESCE(s.clock_out, datetime('now'))) - julianday(s.clock_in)) * 24 * u.hourly_cents - s.break_minutes / 60.0 * u.hourly_cents),0) c FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_in >= ?").get(dayBounds(addDays(today, -28)).start);
   const laborPerDay = Math.round(laborRow.c / 28);
-  const sched = db.prepare("SELECT substr(s.start_local,1,10) d, SUM((julianday(replace(s.end_local,' ','T')) - julianday(replace(s.start_local,' ','T'))) * 24 * u.hourly_cents) c FROM schedule s JOIN users u ON u.id = s.user_id WHERE substr(s.start_local,1,10) BETWEEN ? AND ? GROUP BY d").all(today, addDays(today, days));
+  const sched = db.prepare("SELECT substr(s.start_local,1,10) d, SUM((julianday(replace(s.end_local,' ','T')) - julianday(replace(s.start_local,' ','T')) + CASE WHEN s.end_local <= s.start_local THEN 1 ELSE 0 END) * 24 * u.hourly_cents) c FROM schedule s JOIN users u ON u.id = s.user_id WHERE substr(s.start_local,1,10) BETWEEN ? AND ? GROUP BY d").all(today, addDays(today, days));
   const schedBy = Object.fromEntries(sched.map((r) => [r.d, Math.round(r.c)]));
   let bills = []; try { bills = db.prepare("SELECT b.id, b.due_date, b.amount_cents - COALESCE((SELECT SUM(amount_cents) FROM bill_payments p WHERE p.bill_id = b.id),0) owed, s.name FROM supplier_bills b JOIN suppliers s ON s.id = b.supplier_id WHERE b.status = 'open'").all().filter((b) => b.owed > 0); } catch { /* none */ }
   const fixed = parseJ(s.fixed_costs, []).filter((f) => f.name && Number(f.cents) > 0);

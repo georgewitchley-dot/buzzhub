@@ -90,7 +90,10 @@ export function proposeSchedule(weekStart) {
   const avail = db.prepare('SELECT * FROM availability').all();
   const off = db.prepare("SELECT * FROM time_off WHERE status IN ('approved','pending') AND end_date >= ? AND start_date <= ?").all(weekStart, addDays(weekStart, 6));
   const existing = db.prepare('SELECT user_id, start_local, end_local FROM schedule WHERE substr(start_local,1,10) BETWEEN ? AND ?').all(weekStart, addDays(weekStart, 6));
-  const hrsOf = (a, b) => (Date.parse(`${b.replace(' ', 'T')}:00Z`) - Date.parse(`${a.replace(' ', 'T')}:00Z`)) / 3600000;
+  // A shift whose end is not after its start ends the next morning (a 6 pm to 2 am close).
+  const overnight = (e) => e.end_local.slice(11, 16) <= e.start_local.slice(11, 16);
+  const nightBefore = db.prepare('SELECT user_id, start_local, end_local FROM schedule WHERE substr(start_local,1,10) = ?').all(addDays(weekStart, -1)).filter(overnight);
+  const hrsOf = (a, b) => { const x = (Date.parse(`${b.replace(' ', 'T')}:00Z`) - Date.parse(`${a.replace(' ', 'T')}:00Z`)) / 3600000; return x <= 0 ? x + 24 : x; };
   const weekHours = Object.fromEntries(staff.map((u) => [u.id, existing.filter((e) => e.user_id === u.id).reduce((a, e) => a + hrsOf(e.start_local, e.end_local), 0)]));
   const shifts = []; const gaps = [];
   const groups = byArea ? [...areaNames.map((a) => ({ area: a, people: allStaff.filter((u) => u.area === a), sales: byArea[a], per: Math.max(1000, Number(s.area_sales_per_hour_cents) || 20000), min: 1 })), { area: 'Front of house', people: allStaff.filter((u) => !areaNames.includes(u.area)), sales: byDow, per: perStaff, min: minStaff }]
@@ -100,7 +103,10 @@ export function proposeSchedule(weekStart) {
     const need = grp.sales[dw].map((c) => (c ? Math.max(grp.min, Math.ceil(c / n / grp.per)) : 0));
     const already = Array(24).fill(0);
     const groupIds = new Set(grp.people.map((u) => u.id));
-    for (const e of existing.filter((x) => x.start_local.startsWith(date) && (!grp.area || groupIds.has(x.user_id)))) for (let h = Number(e.start_local.slice(11, 13)); h < Math.ceil(Number(e.end_local.slice(11, 13)) + Number(e.end_local.slice(14, 16)) / 60); h += 1) if (h < 24) already[h] += 1;
+    const endH = (e) => Math.ceil(Number(e.end_local.slice(11, 13)) + Number(e.end_local.slice(14, 16)) / 60);
+    for (const e of existing.filter((x) => x.start_local.startsWith(date) && (!grp.area || groupIds.has(x.user_id)))) for (let h = Number(e.start_local.slice(11, 13)); h < (overnight(e) ? 24 : endH(e)); h += 1) if (h < 24) already[h] += 1;
+    // Overnight shifts from the day before still cover the early hours of this day.
+    for (const e of [...existing, ...nightBefore].filter((x) => x.start_local.startsWith(addDays(date, -1)) && overnight(x) && (!grp.area || groupIds.has(x.user_id)))) for (let h = 0; h < endH(e); h += 1) if (h < 24) already[h] += 1;
     const peak = Math.max(0, ...need);
     for (let k = 1; k <= peak; k += 1) {
       const hrs = need.map((x, h) => (x - already[h] >= k ? h : -1)).filter((h) => h >= 0);
