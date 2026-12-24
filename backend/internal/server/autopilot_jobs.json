@@ -549,6 +549,15 @@
   "scope": "account"
  },
  {
+  "run": "push quiet hours",
+  "key": "quiet-hours",
+  "name": "Quiet hours catch-up",
+  "desc": "When a manager's quiet hours end, sends them one summary of the alerts held while they were off.",
+  "every": "15m",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
   "run": "push-cleanup",
   "key": "push-cleanup",
   "name": "Clear old buzzer links",

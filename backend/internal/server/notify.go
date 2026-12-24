@@ -134,6 +134,10 @@ func (a *App) pushToUsers(ctx context.Context, tx *store.Tx, roles []string, pay
 	extra, extraArgs := pushChoicesFilter(payload)
 	q += extra
 	args = append(args, extraArgs...)
+	// managers and owners in their quiet hours get it kept for later instead (quiethours.go)
+	held, heldArgs := quietHold(ctx, tx, roles, payload, onlyUser)
+	q += held
+	args = append(args, heldArgs...)
 	subs, err := tx.All(ctx, q, args...)
 	if err != nil {
 		return pushResult{}

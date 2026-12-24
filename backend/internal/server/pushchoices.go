@@ -110,7 +110,11 @@ func (c *C) pushChoicesView(uid int64) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	return M{"kinds": kinds, "phones": phones}, nil
+	v := M{"kinds": kinds, "phones": phones}
+	if err := c.quietView(v, uid); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func (a *App) registerPushChoices(rt *router) {
@@ -124,6 +128,21 @@ func (a *App) registerPushChoices(rt *router) {
 
 	rt.staff("PUT /me/push-choices", "manager", func(c *C) error {
 		body, _ := c.Raw().(map[string]any)
+		// quiet hours (quiethours.go): checked first; with no "off", only quiet hours change
+		nextQuiet, curQuiet, err := c.quietParse(body)
+		if err != nil {
+			return err
+		}
+		if _, hasOff := body["off"]; nextQuiet != nil && !hasOff {
+			if err := c.quietSave(nextQuiet, curQuiet); err != nil {
+				return err
+			}
+			v, err := c.pushChoicesView(c.U.ID)
+			if err != nil {
+				return err
+			}
+			return c.JSON(v)
+		}
 		list, ok := body["off"].([]any)
 		if !ok || len(list) > 30 {
 			return bad("Send the kinds to turn off")
@@ -147,6 +166,11 @@ func (a *App) registerPushChoices(rt *router) {
 			}
 			if kind.Always {
 				return bad(kind.Label + " alerts are always on")
+			}
+		}
+		if nextQuiet != nil {
+			if err := c.quietSave(nextQuiet, curQuiet); err != nil {
+				return err
 			}
 		}
 		before, err := c.pushChoicesOff(c.U.ID)
