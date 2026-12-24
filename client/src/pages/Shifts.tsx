@@ -33,6 +33,36 @@ function AddSchedule({ people, date, onClose }: { people?: any; date?: any; onCl
   );
 }
 
+/** Change a scheduled shift: who, day, times and position. A posted week logs the change and tells the people on it. */
+function EditSchedule({ shift, people, onClose }: { shift?: any; people?: any; onClose?: any; }) {
+  const toast = useToast();
+  const [f, setF] = useState<any>({ userId: String(shift.user_id), date: shift.start_local.slice(0, 10), start: shift.start_local.slice(11, 16), end: shift.end_local.slice(11, 16), note: shift.role_note || '' });
+  const list = people.some((p) => p.id === shift.user_id) ? people : [{ id: shift.user_id, name: shift.name }, ...people];
+  const save = async (e) => {
+    e.preventDefault();
+    // a shift that ran past midnight keeps ending the next morning when the end time is before the start
+    const end = f.end <= f.start && shift.end_local.slice(0, 10) !== shift.start_local.slice(0, 10) ? `${addDays(f.date, 1)} ${f.end}` : f.end;
+    try {
+      const r = await api(`/staff/schedule/${shift.id}`, { method: 'PUT', body: { userId: Number(f.userId), date: f.date, start: f.start, end, note: f.note } });
+      if (r.warnings?.length) toast(`Saved, but check: ${r.warnings.join(', ')}`, 'err'); else toast('Shift changed', 'ok');
+      if (r.notice) toast(r.notice, 'ok');
+      onClose();
+    } catch (e2) { toast(e2.message, 'err'); }
+  };
+  return (
+    <Modal title={`Change ${shift.name}'s shift`} onClose={onClose}>
+      <form className="stack" onSubmit={save}>
+        <label className="field"><span>Who</span><select className="input" value={f.userId} onChange={(e) => setF({ ...f, userId: e.target.value })}>{list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="field"><span>Day</span><input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+        <div className="row"><label className="field grow"><span>Start</span><input className="input" type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></label><label className="field grow"><span>End</span><input className="input" type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></label></div>
+        <label className="field"><span>Position (optional)</span><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={40} placeholder="Host, bar, kitchen…" /></label>
+        <button className="btn primary block">Save changes</button>
+        <span className="dim" style={{ fontSize: 12.5 }}>If this week is already posted, the change is logged and the people on the shift get an alert.</span>
+      </form>
+    </Modal>
+  );
+}
+
 function EditShift({ shift, onClose }: { shift?: any; onClose?: any; }) {
   const toast = useToast();
   const toLocal = (ts) => (ts ? new Date(ts.replace(' ', 'T') + 'Z').toLocaleString('sv-SE').slice(0, 16).replace(' ', 'T') : '');
@@ -58,6 +88,7 @@ export default function Shifts() {
   const [people, reloadPeople] = useLive([], () => (can('manager') ? api('/staff/users') : Promise.resolve([])));
   const [adding, setAdding] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [changing, setChanging] = useState<any>(null);
   useTick(30000);
   if (!data) return null;
   const week = Array.from({ length: 7 }, (_, i) => addDays(data.from, i));
@@ -102,6 +133,7 @@ export default function Shifts() {
                   <div className="row wrap" style={{ gap: 6 }}>
                     {items.length === 0 ? <span className="dim" style={{ fontSize: 13 }}>Nobody scheduled</span> : items.map((s) => (
                       <span key={s.id} className={`chip ${s.user_id === user.id ? 'amber' : ''}`}>{s.name} {fmtSlot(s.start_local).time}–{fmtSlot(s.end_local).time}{s.role_note ? `, ${s.role_note}` : ''}
+                        {mgr && <button className="btn ghost sm" style={{ height: 20, padding: '0 4px' }} aria-label={`Change ${s.name}'s shift`} title="Change this shift" onClick={() => setChanging(s)}>✎</button>}
                         {mgr && <button className="btn ghost sm" style={{ height: 20, padding: '0 4px' }} aria-label="Remove" onClick={() => api(`/staff/schedule/${s.id}`, { method: 'DELETE' })}>×</button>}
                       </span>
                     ))}
@@ -137,6 +169,7 @@ export default function Shifts() {
       {mgr && <ScheduleCheck />}
       {mgr && <Forecast />}
       {adding && <AddSchedule people={(people || []).filter((p) => p.active)} date={adding} onClose={() => setAdding(null)} />}
+      {changing && <EditSchedule shift={changing} people={(people || []).filter((p) => p.active)} onClose={() => setChanging(null)} />}
       {editing && <EditShift shift={editing} onClose={() => setEditing(null)} />}
     </>
   );

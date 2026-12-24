@@ -457,12 +457,13 @@ func (a *App) registerShiftRules(rt *router) {
 			return bad("There are no shifts in that week yet")
 		}
 		// round 47: a week the schedule check flags needs a yes first
-		warnings, err := c.schedcheckWarnings(ws)
+		// round 48: when labor is over target, the suggested cuts come along so they can be applied from the warning
+		warnings, cuts, err := c.schedcheckWarningsFull(ws)
 		if err != nil {
 			return err
 		}
 		if len(warnings) > 0 && b["confirm"] != true {
-			return failX(409, "This week has some warnings. Look them over, then post it anyway if it is right.", M{"needsConfirm": true, "warnings": warnings})
+			return failX(409, "This week has some warnings. Look them over, then post it anyway if it is right.", M{"needsConfirm": true, "warnings": warnings, "cuts": cuts})
 		}
 		snap := crewpathJSON(rows)
 		r, err := c.Run(`INSERT INTO schedule_posts (week_start, posted_on, snapshot, baseline, posted_by, at) VALUES (?,?,?,?,?,?)`, ws, today, snap, snap, c.U.ID, store.Now())
