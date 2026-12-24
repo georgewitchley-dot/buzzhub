@@ -441,6 +441,15 @@
   "scope": "account"
  },
  {
+  "run": "catering deposits",
+  "key": "catering-deposits",
+  "name": "Catering deposit check",
+  "desc": "Tells owners and managers once when a catering event in the next few days has a price but no deposit paid yet.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "price sweep",
   "key": "price-changes",
   "name": "Price change log",
@@ -546,6 +555,15 @@
   "desc": "Re-sends failed print jobs to the backup printer and clears old ones.",
   "every": "10m",
   "group": "Housekeeping",
+  "scope": "account"
+ },
+ {
+  "run": "push quiet hours",
+  "key": "quiet-hours",
+  "name": "Quiet hours catch-up",
+  "desc": "When a manager's quiet hours end, sends them one summary of the alerts held while they were off.",
+  "every": "15m",
+  "group": "Team",
   "scope": "account"
  },
  {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, enablePush, isIOS, isStandalone, timeOf } from '../lib';
 import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -119,6 +119,7 @@ function Notifications({ owner }: { owner: boolean }) {
           {owner && <button type="button" className="btn sm ghost" onClick={(e) => { e.preventDefault(); show(k); }}>Who gets it</button>}
         </label>
       ))}
+      <QuietHours data={data} reload={reload} />
       {who && (
         <Modal title={`Who gets "${who.label}"`} onClose={() => setWho(null)}>
           <div className="stack" style={{ fontSize: 14 }}>
@@ -129,6 +130,55 @@ function Notifications({ owner }: { owner: boolean }) {
         </Modal>
       )}
     </div></section>
+  );
+}
+
+const heldWhen = (at: string) => { const d = new Date(`${String(at).replace(' ', 'T')}Z`); return Number.isNaN(d.getTime()) ? at : d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }); };
+
+/** Quiet hours: alerts wait until the morning (safety and security still come through), then arrive as one summary. */
+function QuietHours({ data, reload }) {
+  const toast = useToast();
+  const q = data.quietHours || { on: false, start: '23:00', end: '07:00' };
+  const [start, setStart] = useState(q.start);
+  const [end, setEnd] = useState(q.end);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setStart(q.start); setEnd(q.end); }, [q.start, q.end]);
+  const save = async (next) => {
+    setBusy(true);
+    try { await api('/staff/me/push-choices', { method: 'PUT', body: { quietHours: next } }); reload(); toast(next.on ? `Quiet hours ${next.start} to ${next.end}` : 'Quiet hours off', 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const clear = async () => {
+    try { await api('/staff/me/push-held', { method: 'DELETE' }); reload(); toast('Held list cleared', 'ok'); } catch (e) { toast(e.message, 'err'); }
+  };
+  const held = data.held || [];
+  const waiting = held.filter((h) => !h.sent).length;
+  return (
+    <div className="stack" style={{ borderTop: '1px solid var(--line, rgba(127,127,127,.25))', paddingTop: 12, marginTop: 4 }}>
+      <label className="row" style={{ alignItems: 'flex-start', gap: 10 }}>
+        <input type="checkbox" role="switch" checked={q.on} disabled={busy} onChange={(e) => save({ on: e.target.checked, start, end })} aria-label={`Quiet hours ${q.on ? 'on' : 'off'}`} style={{ marginTop: 3 }} />
+        <span className="grow"><span>Quiet hours</span>{q.on && data.quietNow && <span className="chip" style={{ marginLeft: 8 }}>Quiet now</span>}<br />
+          <span className="muted" style={{ fontSize: 13 }}>During these hours your alerts wait instead of buzzing your phone. When they end you get one message with what you missed. Safety and security alerts always come through.</span></span>
+      </label>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span>From</span><input type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-label="Quiet hours start" style={{ width: 120 }} />
+        <span>to</span><input type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="Quiet hours end" style={{ width: 120 }} />
+        {(start !== q.start || end !== q.end) && <button type="button" className="btn sm" disabled={busy} onClick={() => save({ on: q.on, start, end })}>Save times</button>}
+      </div>
+      <div className="row" style={{ alignItems: 'center' }}>
+        <b className="grow">Held overnight{waiting ? ` (${waiting} waiting)` : ''}</b>
+        {held.length > 0 && <button type="button" className="btn sm ghost" onClick={clear}>Clear list</button>}
+      </div>
+      {!held.length && <p className="dim" style={{ margin: 0, fontSize: 13 }}>Nothing held. Alerts that wait during your quiet hours show up here.</p>}
+      {held.map((h, i) => (
+        <div key={i} className="row" style={{ gap: 10, alignItems: 'flex-start', fontSize: 13 }}>
+          <span className="grow"><b>{h.title || h.label}</b>{h.body && <><br /><span className="muted">{h.body}</span></>}<br />
+            <span className="dim">{h.label} · {heldWhen(h.at)}{h.sent ? '' : ' · waiting'}</span></span>
+          {h.url && <a className="btn sm ghost" href={h.url}>Open</a>}
+        </div>
+      ))}
+    </div>
   );
 }
 

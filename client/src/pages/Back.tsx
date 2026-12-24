@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -284,7 +285,7 @@ export function Payroll() {
         {d.people.length === 0 ? <div className="panel-b muted">Nobody clocked in during these days.</div> : (
           <table className="list"><thead><tr><th>Person</th><th>Shifts</th><th>Regular</th><th>Overtime</th><th>Rate</th><th>Regular pay</th><th>Overtime pay</th><th>Tips</th><th>Gross</th></tr></thead>
             <tbody>{d.people.map((p) => (
-              <tr key={p.userId}><td>{p.name} <span className="dim" style={{ textTransform: 'capitalize' }}>{p.role}</span>{p.openShift && <span className="chip amber" style={{ marginLeft: 6 }}>On the clock</span>}{p.noBreak > 0 && <span className="chip rose" style={{ marginLeft: 6 }}>{p.noBreak} long shift{p.noBreak === 1 ? '' : 's'} without a break</span>}</td>
+              <tr key={p.userId}><td>{p.name} <span className="dim" style={{ textTransform: 'capitalize' }}>{p.role}</span>{p.openShift && <span className="chip amber" style={{ marginLeft: 6 }}>On the clock</span>}{p.noBreak > 0 && <Link to="/break-compliance" className="chip rose" style={{ marginLeft: 6 }} title="See the missed meal breaks report">{p.noBreak} long shift{p.noBreak === 1 ? '' : 's'} without a break</Link>}</td>
                 <td className="num">{p.shifts}</td><td className="num">{p.regular}</td><td className="num" style={{ color: p.overtime ? 'var(--dirty)' : undefined }}>{p.overtime}</td>
                 <td className="num muted">{money(p.rateCents, cur)}</td><td className="num">{money(p.regularPayCents, cur)}</td><td className="num">{money(p.overtimePayCents, cur)}</td><td className="num">{money(p.tipsCents, cur)}</td><td className="num"><b>{money(p.grossCents, cur)}</b></td></tr>
             ))}</tbody></table>

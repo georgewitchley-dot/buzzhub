@@ -347,7 +347,7 @@ func TestJobScopes(t *testing.T) {
 			t.Errorf("%s: scope %q", m.Key, m.Scope)
 		}
 	}
-	for _, k := range []string{"booking-reminders", "certificates-and-catering", "punch-photo-cleanup", "plate-photo-cleanup", "push-cleanup", "owner-reminders"} {
+	for _, k := range []string{"booking-reminders", "certificates-and-catering", "punch-photo-cleanup", "plate-photo-cleanup", "push-cleanup", "owner-reminders", "quiet-hours"} {
 		if !isAccountJob(k) {
 			t.Errorf("%s should be an account job", k)
 		}

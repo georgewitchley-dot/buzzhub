@@ -12,6 +12,9 @@
 // (catering_hold_payments: amount, date, how it was paid). The first payment is the deposit. Balance owed = price less
 // all payments. A payment can't go over the balance, and the price can't go under what is already paid. Events whose
 // day has passed with a balance still owed show in Needs you as "Balance owed for <event>" (h.cateringOwed).
+// No deposit yet: an active event (held, today or later) within the next catering_deposit_days days (setting, default 3,
+// 0 = off) that has a price but no payment shows in Needs you as "No deposit yet for <event>" (h.cateringNoDeposit), and
+// owners and managers get one phone alert per event (autopilot job "catering deposits", deposit_warned_at remembers it).
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
@@ -31,6 +34,8 @@ registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS catering_hold_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, hold_id INTEGER NOT NULL, amount_cents INTEGER NOT NULL, paid_on TEXT NOT NULL,
     method TEXT NOT NULL DEFAULT '', user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
   CREATE INDEX IF NOT EXISTS idx_catering_hold_payments ON catering_hold_payments (hold_id);`);
+  // When owners and managers were told the event has a price but no deposit yet (once per event).
+  if (!d.prepare('PRAGMA table_info(catering_holds)').all().some((c) => c.name === 'deposit_warned_at')) d.exec('ALTER TABLE catering_holds ADD COLUMN deposit_warned_at TEXT');
 });
 
 /** Holds still not marked used or released this many days after the event let go on their own. */
@@ -84,14 +89,47 @@ export function cateringOwed(today = localToday()) {
     .map((h) => ({ id: h.id, name: h.name, eventDate: h.event_date, owedCents: holdMoney(h).owedCents })).filter((x) => x.owedCents > 0);
 }
 
+/** How many days before an event to warn that no deposit is in yet (0 = off). */
+export function depositDays() {
+  const n = Number(getSettings().catering_deposit_days ?? 3);
+  return Number.isInteger(n) && n >= 0 ? n : 3;
+}
+const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "Saturday, Dec 26" */
+export const dayLabel = (d) => `${DOW[new Date(`${d}T12:00:00Z`).getUTCDay()]}, ${MON[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+/** Active events within the next depositDays() days that have a price but no payment yet, soonest first. */
+export function cateringNoDeposit(today = localToday()) {
+  const n = depositDays();
+  if (!n) return [];
+  return db.prepare(`SELECT * FROM catering_holds h WHERE h.status = 'held' AND h.event_date >= ? AND h.event_date <= ? AND h.price_cents IS NOT NULL AND h.price_cents > 0
+    AND NOT EXISTS (SELECT 1 FROM catering_hold_payments p WHERE p.hold_id = h.id) ORDER BY h.event_date, h.id`).all(today, addDays(today, n))
+    .map((h) => ({ id: h.id, name: h.name, eventDate: h.event_date, priceCents: h.price_cents, warnedAt: h.deposit_warned_at || null }));
+}
+/** Tells owners and managers, once per event, that an event coming up has a price but no deposit yet. Returns how many. */
+export function depositSweep() {
+  const due = cateringNoDeposit().filter((x) => !x.warnedAt);
+  const biz = getSettings().business_name;
+  for (const x of due) {
+    db.prepare("UPDATE catering_holds SET deposit_warned_at = datetime('now') WHERE id = ?").run(x.id);
+    audit(null, 'catering.no_deposit', `${x.name} (${x.eventDate}): ${usd(x.priceCents)} quoted`, null);
+    pushToUsers(['manager', 'owner'], { title: `${biz}: no deposit yet`, body: `No deposit yet for ${x.name} on ${dayLabel(x.eventDate)}: ${usd(x.priceCents)} quoted. Record it on the Scale for catering page.`,
+      tag: `catering-deposit-${x.id}`, url: '/catering-scale' }).catch(() => {});
+  }
+  return due.length;
+}
+
 function holdView(h, today = localToday()) {
   const lines = db.prepare('SELECT l.*, g.stock, g.active FROM catering_hold_lines l LEFT JOIN ingredients g ON g.id = l.ingredient_id WHERE l.hold_id = ? ORDER BY l.id').all(h.id);
   const held = h.status === 'held';
+  const money = holdMoney(h); const n = depositDays();
   return { id: h.id, name: h.name, eventDate: h.event_date, status: h.status, active: held && h.event_date >= today, canUse: held && today >= h.event_date,
     releaseOn: addDays(h.event_date, HOLD_RELEASE_DAYS),
     prepDayBefore: h.prep_day_before === 1, prepOn: h.prep_day_before === 1 ? addDays(h.event_date, -1) : h.event_date, by: nameOf(h.user_id), createdAt: h.created_at, doneAt: h.done_at || null, doneBy: nameOf(h.done_by),
     lines: lines.map((l) => ({ ingredientId: l.ingredient_id, name: l.name, unit: l.unit, qty: r2(l.qty), tracked: l.stock !== null && l.stock !== undefined && l.active === 1,
-      stock: l.stock === null || l.stock === undefined ? null : r2(l.stock) })), ...holdMoney(h) };
+      stock: l.stock === null || l.stock === undefined ? null : r2(l.stock) })), ...money,
+    noDeposit: held && n > 0 && h.event_date >= today && h.event_date <= addDays(today, n) && money.priceCents !== null && money.priceCents > 0 && money.payments.length === 0,
+    depositWarnedAt: h.deposit_warned_at || null };
 }
 
 /** Lets go of holds still waiting HOLD_RELEASE_DAYS after their event, and tells managers. Returns how many. */
@@ -116,12 +154,13 @@ export function registerCaterHold({ staff, h }) {
   const mgr = requireAuth('manager');
   const lowCheck = (ids) => { for (const id of ids) h.lowCheck?.(id); };
   h.cateringOwed = cateringOwed;
+  h.cateringNoDeposit = cateringNoDeposit;
 
   const list = () => {
     const today = localToday();
     const open = db.prepare("SELECT * FROM catering_holds WHERE status = 'held' ORDER BY event_date, id").all().map((x) => holdView(x, today));
     const done = db.prepare("SELECT * FROM catering_holds WHERE status <> 'held' ORDER BY id DESC LIMIT 20").all().map((x) => holdView(x, today));
-    return { today, releaseDays: HOLD_RELEASE_DAYS, holds: open, done };
+    return { today, releaseDays: HOLD_RELEASE_DAYS, depositDays: depositDays(), holds: open, done };
   };
   const hold = (req) => { const x = db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(idParam(req)); if (!x) throw err('Not found', 404); return x; };
 
@@ -157,6 +196,11 @@ export function registerCaterHold({ staff, h }) {
     const released = holdReleaseSweep();
     if (released) notifyStaff('menu');
     res.json({ released, ...list() });
+  });
+  staff.post('/catering-holds/deposit-check', mgr, (req, res) => {
+    const warned = depositSweep();
+    if (warned) notifyStaff('menu');
+    res.json({ warned, ...list() });
   });
   staff.post('/catering-holds/:id/release', mgr, (req, res) => {
     const x = hold(req);
@@ -228,5 +272,6 @@ export function registerCaterHold({ staff, h }) {
     audit(req.user, 'catering.payment_delete', `${x.name} (${x.event_date}): ${usd(p.amount_cents)} from ${p.paid_on}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
+  every('catering deposits', 60 * 60_000, () => forEachLocation(() => { if (depositSweep()) notifyStaff('menu'); }).catch(() => {}));
   every('catering holds', 60 * 60_000, () => forEachLocation(() => { if (holdReleaseSweep()) notifyStaff('menu'); }).catch(() => {}));
 }

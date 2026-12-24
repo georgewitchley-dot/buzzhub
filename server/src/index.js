@@ -74,6 +74,7 @@ import { registerCrewPath } from './crewpath.js';
 import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
+import { registerPromoResults } from './promoresults.js';
 import { registerSoldEarly } from './soldearly.js';
 import { registerTipHours } from './tiphours.js';
 import { registerPushChoices } from './pushchoices.js';
@@ -749,6 +750,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     fair_premium_cents: z.coerce.number().int().min(0).max(100_000),
     pay_review_months: z.coerce.number().int().min(0).max(36),
     noshow_flag_count: z.coerce.number().int().min(0).max(10),
+    catering_deposit_days: z.coerce.number().int().min(0).max(30),
     gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
     noshow_block: z.enum(['0', '1']),
@@ -1461,6 +1463,7 @@ registerCrewPath({ app, staff, io, h: G });
 registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
+registerPromoResults({ app, staff, h: G });
 registerSoldEarly({ app, staff, h: G });
 registerTipHours({ app, staff, h: G });
 registerPushChoices({ staff, h: G });

@@ -133,6 +133,24 @@ function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose
 }
 
 /** Ingredients set aside for catering events: release them, or mark them used on or after the event. */
+/* How many days before an event to warn that no deposit is in yet (0 = off). */
+function DepositDays({ days, onSaved }: { days: number; onSaved: () => void }) {
+  const toast = useToast();
+  const { reloadSettings } = useCC() as any;
+  const [v, setV] = useState<string | null>(null);
+  if (v === null) return <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={() => setV(String(days))}>Change</button>;
+  const save = async () => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_deposit_days: v } });
+      toast(Number(v) > 0 ? `You'll get an alert ${v} day${v === '1' ? '' : 's'} ahead when there's no deposit.` : 'No-deposit alert turned off.', 'ok');
+      setV(null); reloadSettings?.(); onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Warn this many days ahead (0 = off):
+    <input className="input" type="number" min={0} max={30} style={{ width: 70, height: 26 }} value={v} onChange={(e) => setV(e.target.value)} />
+    <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
 function Holds({ d, reload }: { d: any; reload: () => void }) {
   const toast = useToast();
   const { settings } = useCC();
@@ -168,6 +186,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
         <div style={{ fontSize: 12.5, marginTop: 4 }}>{h.owedCents > 0 && h.eventDate < d.today && <span className="chip amber">Balance owed</span>}
+          {h.noDeposit && <span className="chip rose" title={h.depositWarnedAt ? 'Owners and managers were sent an alert.' : undefined}>No deposit yet</span>}
           <button className="btn sm ghost" style={{ padding: '0 6px', height: 24 }} onClick={() => setMoneyFor(h.id)}>{moneyLine(h, cur)}</button></div></td>
       <td>{state(h)}</td>
       <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
@@ -181,7 +200,9 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {d.holds.length === 0 ? <div className="panel-b muted">Nothing set aside right now. Work out an event below and press "Set aside" so its ingredients are not used or counted for reorders.</div> : (
         <table className="list"><tbody>{d.holds.map((h: any) => <Row key={h.id} h={h} />)}</tbody></table>
       )}
-      {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.</div>}
+      {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.
+        {' '}{d.depositDays > 0 ? `Owners and managers get an alert when an event in the next ${d.depositDays} day${d.depositDays === 1 ? '' : 's'} has a price but no deposit yet.` : 'The no-deposit alert is off.'}
+        {' '}<DepositDays days={d.depositDays} onSaved={reload} /></div>}
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}

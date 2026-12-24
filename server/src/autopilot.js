@@ -201,6 +201,9 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.cateringOwed ? h.cateringOwed() : []) {
       add(`catering-owed-${x.id}`, 'soon', `Balance owed for ${x.name}`, `${money(x.owedCents)} still to collect. The event was on ${x.eventDate}. Record payments on the Scale for catering page.`, now, 'store');
     }
+    for (const x of h.cateringNoDeposit ? h.cateringNoDeposit() : []) {
+      add(`catering-deposit-${x.id}`, 'soon', `No deposit yet for ${x.name}`, `${money(x.priceCents)} quoted and nothing paid yet. The event is on ${x.eventDate}. Record the deposit on the Scale for catering page.`, now, 'store');
+    }
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

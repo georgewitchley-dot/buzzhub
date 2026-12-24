@@ -588,9 +588,8 @@ func (a *App) registerCommandMore(rt *router) {
 		if len(lyRows) > 0 {
 			lastYear = M{"day": lyDay, "cents": lyTotal, "soFar": lySoFar, "checks": len(lyRows)}
 		}
-		day, _ := time.Parse("2006-01-02", today)
-		// The owner's sales goal for this weekday, spread over the hours the way a normal day sells.
-		goalDay, err := c.commandGoal(int(day.Weekday()))
+		// The owner's sales goal for today (a goal set for this date, else the weekday's), spread over the hours the way a normal day sells.
+		goalDay, err := c.commandGoalDate(today)
 		if err != nil {
 			return err
 		}
@@ -605,7 +604,7 @@ func (a *App) registerCommandMore(rt *router) {
 				soFarGoal += g
 			}
 		}
-		return c.JSON(M{"today": today, "weekday": day.Weekday().String(), "hourNow": hourNow, "weeks": weeks, "hours": hours,
+		return c.JSON(M{"today": today, "weekday": commandWeekdays[commandWdOf(today)], "hourNow": hourNow, "weeks": weeks, "hours": hours,
 			"soFar": M{"cents": soFar, "usual": soFarUsual, "goal": soFarGoal}, "usualDay": usualDay, "peakHour": peak, "goalDay": goalDay, "lastYear": lastYear})
 	})
 
@@ -657,6 +656,101 @@ func (a *App) registerCommandMore(rt *router) {
 			return err
 		}
 		return c.JSON(out)
+	})
+
+	commandDayGoalView := func(c *C) error {
+		out, err := c.commandGoals()
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
+	}
+	rt.staff("PUT /command/goals/day", "owner", func(c *C) error {
+		b, err := c.Body(valid.Ordered("day", valid.String(), "cents", valid.Int().Min(0).Max(100_000_000), "note", valid.String().Trim().Max(80).Optional()))
+		if err != nil {
+			return err
+		}
+		day, cents, note := str(b["day"]), i64(b["cents"]), str(b["note"])
+		if !commandIsDay(day) {
+			return fail(400, "Pick a date")
+		}
+		today := c.commandToday()
+		if day < today {
+			return fail(409, "Pick today or a later day")
+		}
+		if day > addDays(today, 366) {
+			return fail(409, "Pick a day within the next year")
+		}
+		if _, err := c.Run(`INSERT INTO command_goal_days (day, cents, note) VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET cents = excluded.cents, note = excluded.note`, day, cents, note); err != nil {
+			return err
+		}
+		what := "no goal"
+		if cents > 0 {
+			what = commandUSD(cents)
+		}
+		detail := "Set the sales goal for " + day + " to " + what
+		if note != "" {
+			detail += " (" + note + ")"
+		}
+		if err := c.Audit("command.goal_day", detail); err != nil {
+			return err
+		}
+		return commandDayGoalView(c)
+	})
+	rt.staff("DELETE /command/goals/day/{day}", "owner", func(c *C) error {
+		day := c.Param("day")
+		if !commandIsDay(day) {
+			return fail(400, "Pick a date")
+		}
+		r, err := c.Run(`DELETE FROM command_goal_days WHERE day = ?`, day)
+		if err != nil {
+			return err
+		}
+		if r.Changes == 0 {
+			return fail(404, "No goal is set for that day")
+		}
+		if err := c.Audit("command.goal_day", "Removed the sales goal for "+day+"; the weekday goal applies again"); err != nil {
+			return err
+		}
+		return commandDayGoalView(c)
+	})
+
+	// A week (Monday to Sunday) against the same days a year ago (52 weeks back); ago=0 is this week.
+	rt.staff("GET /command/week-vs-last-year", "manager", func(c *C) error {
+		ago := 0
+		if raw := c.Q("ago"); commandHourRE.MatchString(raw) {
+			v, _ := strconv.Atoi(raw)
+			ago = min(52, v)
+		}
+		today := c.commandToday()
+		monday := addDays(today, -((commandWdOf(today)+6)%7)-7*ago)
+		days := []M{}
+		var cents, checks, lyCents, lyChecks int64
+		for i := 0; i < 7; i++ {
+			day := addDays(monday, i)
+			ly := addDays(day, -364)
+			future := day > today
+			var ac, an int64
+			if !future {
+				var err error
+				if ac, an, err = c.commandSalesOn(day); err != nil {
+					return err
+				}
+			}
+			bc, bn, err := c.commandSalesOn(ly)
+			if err != nil {
+				return err
+			}
+			days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "cents": ac, "checks": an, "lastYearDay": ly, "lastYearCents": bc, "lastYearChecks": bn, "future": future, "today": day == today})
+			if !future {
+				cents, checks, lyCents, lyChecks = cents+ac, checks+an, lyCents+bc, lyChecks+bn
+			}
+		}
+		var pct any
+		if lyCents > 0 {
+			pct = math.Floor(float64((cents-lyCents)*1000)/float64(lyCents)+0.5) / 10
+		}
+		return c.JSON(M{"ago": ago, "weekStart": monday, "days": days, "totals": M{"cents": cents, "checks": checks, "lastYearCents": lyCents, "lastYearChecks": lyChecks, "changePct": pct}})
 	})
 
 	// Goal results: the last days against their goals, and one push a day about yesterday.
@@ -1117,7 +1211,47 @@ func (c *C) commandGoals() (M, error) {
 		}
 		out = append(out, M{"wd": wd, "name": name, "cents": g})
 	}
-	return M{"goals": out}, nil
+	rows, err := c.All(`SELECT day, cents, note FROM command_goal_days WHERE day >= ? ORDER BY day`, addDays(c.commandToday(), -30))
+	if err != nil {
+		return nil, err
+	}
+	days := []M{}
+	for _, r := range rows {
+		day := str(r["day"])
+		usual, err := c.commandGoal(commandWdOf(day))
+		if err != nil {
+			return nil, err
+		}
+		days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "cents": i64(r["cents"]), "note": str(r["note"]), "usualCents": usual})
+	}
+	return M{"goals": out, "days": days}, nil
+}
+
+var commandDayRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+func commandIsDay(d string) bool {
+	if !commandDayRE.MatchString(d) {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", d)
+	return err == nil
+}
+
+// commandGoalDayRow is the goal set for one date, if any.
+func (c *C) commandGoalDayRow(day string) (M, error) {
+	return c.One(`SELECT cents, note FROM command_goal_days WHERE day = ?`, day)
+}
+
+// commandGoalDate is the goal for a date: a goal set for that date wins over the weekday's goal (0 there: no goal).
+func (c *C) commandGoalDate(day string) (int64, error) {
+	r, err := c.commandGoalDayRow(day)
+	if err != nil {
+		return 0, err
+	}
+	if r != nil {
+		return i64(r["cents"]), nil
+	}
+	return c.commandGoal(commandWdOf(day))
 }
 
 func commandWdOf(day string) int { t, _ := time.Parse("2006-01-02", day); return int(t.Weekday()) }
@@ -1153,7 +1287,7 @@ func (c *C) commandGoalOn(day string, kept map[string]int64) (int64, error) {
 	if g, ok := kept[day]; ok {
 		return g, nil
 	}
-	return c.commandGoal(commandWdOf(day))
+	return c.commandGoalDate(day)
 }
 
 // commandGoalStreak is the days in a row the goal was hit, counting back from yesterday (up to a year); days without a
@@ -1215,7 +1349,13 @@ func (c *C) commandGoalResults(n int) (M, error) {
 		if err != nil {
 			return nil, err
 		}
-		days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "goalCents": goal, "salesCents": sales, "checks": checks, "today": day == today, "hit": hit, "lastYearCents": ly})
+		note := ""
+		if r, err := c.commandGoalDayRow(day); err != nil {
+			return nil, err
+		} else if r != nil {
+			note = str(r["note"])
+		}
+		days = append(days, M{"day": day, "weekday": commandWeekdays[commandWdOf(day)], "note": note, "goalCents": goal, "salesCents": sales, "checks": checks, "today": day == today, "hit": hit, "lastYearCents": ly})
 	}
 	streak, err := c.commandGoalStreak(today, kept)
 	if err != nil {
@@ -1241,7 +1381,7 @@ func commandGoalText(day string, goal, sales int64, streak int) string {
 func (c *C) commandGoalSweep() (int, error) {
 	today := c.commandToday()
 	day := addDays(today, -1)
-	goal, err := c.commandGoal(commandWdOf(day))
+	goal, err := c.commandGoalDate(day)
 	if err != nil || goal <= 0 {
 		return 0, err
 	}

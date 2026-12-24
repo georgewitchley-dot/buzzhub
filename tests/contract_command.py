@@ -140,6 +140,27 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append([st, ly['lastYear'], sum(x['lastYear'] for x in ly['hours'])])
     st, gl = C('GET', '/command/goals/results')
     r.append([st, [x['lastYearCents'] for x in gl['days']]])
+    # Round 48: goals for one date, and a week against last year
+    import datetime as _d2
+    today = ly['today']; td = _d2.date.fromisoformat(today)
+    later = (td + _d2.timedelta(days=3)).isoformat(); past = (td - _d2.timedelta(days=1)).isoformat(); far = (td + _d2.timedelta(days=400)).isoformat()
+    r.append(C('PUT', '/command/goals/day', {'day': later, 'cents': 50000}, j=sj)[0])
+    for b in ({'day': later, 'cents': 50000, 'note': '  Game day  '}, {'day': later, 'cents': 60000}, {'day': today, 'cents': 123400, 'note': 'Holiday'},
+              {'day': past, 'cents': 100}, {'day': far, 'cents': 100}, {'day': '2026-02-30', 'cents': 100}, {'day': 'soon', 'cents': 100},
+              {'day': later, 'cents': -1}, {'day': later}, {'day': later, 'cents': 100, 'note': 'x' * 81}):
+        st, gd = C('PUT', '/command/goals/day', b)
+        r.append([st, gd.get('days') if st == 200 else gd])
+    st, hd = C('GET', '/command/hours')
+    r.append([st, hd['goalDay'], sum(x['goal'] for x in hd['hours']) > 0])
+    st, gl = C('GET', '/command/goals/results')
+    r.append([st, [(x['note'], x['goalCents']) for x in gl['days']]])
+    r.append(C('GET', '/command/goals'))
+    for d in (later, later, 'soon', today):
+        r.append(C('DELETE', f'/command/goals/day/{d}'))
+    r.append(C('DELETE', f'/command/goals/day/{later}', j=sj)[0])
+    r.append(C('GET', '/command/week-vs-last-year', j=sj)[0])
+    for q in ('', '?ago=1', '?ago=99', '?ago=x', '?ago=52'):
+        r.append(C('GET', f'/command/week-vs-last-year{q}'))
     r.append(C('GET', '/command/heatmap', j=sj)[0])
     for q in ('', '?weeks=4', '?weeks=99', '?weeks=0', '?weeks=x'):
         st, hm = call(base, 'GET', f'/api/staff/command/heatmap{q}', jar=jar)
@@ -193,5 +214,9 @@ lyv = [x for x in res['node'] if isinstance(x, list) and len(x) == 3 and isinsta
 check('last year found', len(lyv) == 1 and lyv[0][1]['cents'] >= 5200 and lyv[0][1]['checks'] >= 1 and lyv[0][2] == lyv[0][1]['cents'], lyv)
 sug = [x[1] for x in res['node'] if isinstance(x, tuple) and isinstance(x[1], dict) and 'avgCents' in str(x[1])]
 check('suggest weeks and pct clamp', [(g['weeks'], g['pct']) for g in sug] == [(8, 5), (4, 10), (26, 50), (8, -50), (8, 5), (8, -5)] and all(g['cents'] % 100 == 0 for x in sug for g in x['goals']), [(g['weeks'], g['pct']) for g in sug])
+gdn = [x for x in res['node'] if isinstance(x, list) and len(x) == 3 and x[0] == 200 and x[1] == 123400]
+check('special day goal used today', len(gdn) == 1 and gdn[0][2] is True, gdn)
+wk = [x[1] for x in res['node'] if isinstance(x, tuple) and isinstance(x[1], dict) and 'weekStart' in x[1]]
+check('week vs last year', len(wk) == 5 and [w['ago'] for w in wk] == [0, 1, 52, 0, 52] and wk[0]['totals']['lastYearCents'] >= 5200 and len(wk[0]['days']) == 7, [w.get('ago') for w in wk])
 check('same number of steps', len(res['node']) == len(res['go']))
 done()
