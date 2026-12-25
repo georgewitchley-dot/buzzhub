@@ -72,6 +72,12 @@
 // event shows "Changed since accepted" (accepted.changed) and the client can accept the new total. With the
 // catering_require_accept setting on (default off), the /cpay pay link sends the client to the quote page to accept the
 // current total first.
+// Quote expiry (round 57): a quote is valid for catering_quote_valid_days (setting, default 14, 0 = never expires) days
+// from the day it was first sent (quote_sent_on: the day its quote page link was first made), unless the manager set
+// their own date (quote_valid_until, PUT /catering-holds/:id/quote-valid) or renewed it (POST /catering-holds/:id/quote-renew:
+// today + the setting's days, audited catering.quote_renew). After that day the quote page says it has expired and to
+// contact the business, and accepting it is refused (410). Accepted quotes never expire. The event and the invoice show
+// quoteValidUntil and quoteExpired. The follow-up email for quotes nobody accepted is in catfollow.js.
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
@@ -102,8 +108,14 @@ registerSchema((d) => {
     ['client_note', "TEXT NOT NULL DEFAULT ''"], ['add_tax', 'INTEGER NOT NULL DEFAULT 0'], ['repeat_warned_at', 'TEXT'], ['pay_token', 'TEXT'],
     ['service_pct', 'REAL NOT NULL DEFAULT 0'], ['tip_pct', 'REAL NOT NULL DEFAULT 0'],
     // the client's quote page and the latest time the client accepted the quote online (all of them in catering_quote_accepts)
-    ['quote_token', 'TEXT'], ['accepted_at', 'TEXT'], ['accepted_name', 'TEXT'], ['accepted_total_cents', 'INTEGER'], ['accepted_ip', 'TEXT']]) {
-    if (!cols.has(c)) d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
+    ['quote_token', 'TEXT'], ['accepted_at', 'TEXT'], ['accepted_name', 'TEXT'], ['accepted_total_cents', 'INTEGER'], ['accepted_ip', 'TEXT'],
+    // round 57: the day the quote was first sent, the manager's own valid-until date, and the one follow-up email (catfollow.js)
+    ['quote_sent_on', 'TEXT'], ['quote_valid_until', 'TEXT'], ['quote_followup_at', 'TEXT'], ['quote_followup_emailed', 'INTEGER NOT NULL DEFAULT 0']]) {
+    if (!cols.has(c)) {
+      d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
+      // quotes sent before this count from the day the event was made
+      if (c === 'quote_sent_on') d.exec('UPDATE catering_holds SET quote_sent_on = substr(created_at, 1, 10) WHERE quote_token IS NOT NULL');
+    }
   }
   d.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_catering_holds_quote_token ON catering_holds (quote_token);
   CREATE TABLE IF NOT EXISTS catering_quote_accepts (id INTEGER PRIMARY KEY AUTOINCREMENT, hold_id INTEGER NOT NULL, name TEXT NOT NULL, total_cents INTEGER NOT NULL,
@@ -186,6 +198,12 @@ function pctField(v, what) {
   if (!(v >= 0 && v <= 30)) throw err(`Keep the ${what} between 0% and 30%`);
   return r2(v);
 }
+/** The amount sales tax is worked on (the price, plus the service charge when taxed) and the tax, for the sales tax report. */
+export function cateringTaxOf(h) {
+  const price = h.price_cents ?? null;
+  const tax = taxOn(h, price);
+  return { taxableCents: tax ? price + (serviceTaxed() ? serviceOn(h, price) : 0) : 0, taxCents: tax };
+}
 /** The price, service charge and sales tax (when added), payments (first one is the deposit) and balance owed of one hold. */
 function holdMoney(h) {
   const pays = db.prepare('SELECT * FROM catering_hold_payments WHERE hold_id = ? ORDER BY paid_on, id').all(h.id);
@@ -252,8 +270,24 @@ function holdView(h, today = localToday()) {
     noDeposit: held && n > 0 && h.event_date >= today && h.event_date <= addDays(today, n) && money.priceCents !== null && money.priceCents > 0 && money.payments.length === 0,
     depositWarnedAt: h.deposit_warned_at || null,
     clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null,
-    accepted: acceptedOf(h, money.totalCents) };
+    accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today),
+    quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1 };
 }
+/** How many days a quote stays valid after it was sent (0 = never expires). */
+export function quoteValidDays() {
+  const n = Number(getSettings().catering_quote_valid_days ?? 14);
+  return Number.isInteger(n) && n >= 0 ? n : 14;
+}
+/** Until when the quote can be accepted (null: no end), and whether that day has passed. Accepted quotes never expire. */
+export function quoteTerms(h, today = localToday()) {
+  const n = quoteValidDays();
+  const until = h.quote_valid_until || (h.quote_sent_on && n > 0 ? addDays(h.quote_sent_on, n) : null);
+  return { sentOn: h.quote_sent_on || null, validUntil: until, validSet: Boolean(h.quote_valid_until), expired: !h.accepted_at && until !== null && today > until };
+}
+const quoteTermsView = (h, today) => {
+  const t = quoteTerms(h, today);
+  return { quoteSentOn: t.sentOn, quoteValidUntil: t.validUntil, quoteValidSet: t.validSet, quoteExpired: t.expired };
+};
 /** The latest time the client accepted the quote online, and whether the total changed since (null if never). */
 function acceptedOf(h, total) {
   if (!h.accepted_at) return null;
@@ -374,18 +408,21 @@ function invoiceView(h, hh = null, base = '') {
       const link = hh ? payLink(h, hh, base) : null; const due = payDue(h);
       return { payLink: link, payPart: link ? due.part : null, payCents: link ? due.cents : 0 };
     })(),
-    quoteLink: base ? quoteLink(h, base) : null, accepted: acceptedOf(h, m.totalCents), requireAccept: requireAccept() };
+    quoteLink: base ? quoteLink(h, base) : null, accepted: acceptedOf(h, m.totalCents), requireAccept: requireAccept(),
+    ...(() => { const t = quoteTerms(h, today); return { quoteValidUntil: t.validUntil, quoteExpired: t.expired }; })() };
 }
 /** Whether the client can accept the quote online: a booked event with a price. */
 const canQuote = (h) => ['held', 'used'].includes(h.status) && h.price_cents !== null && h.price_cents !== undefined;
-/** The client's quote page link /quote/<quote_token> (made the first time), or null when the event can't be accepted. */
-function quoteLink(h, base) {
+/** The client's quote page link /quote/<quote_token> (made the first time, which is the day the quote counts as sent),
+ * or null when the event can't be accepted. */
+export function quoteLink(h, base) {
   if (!base || !canQuote(h)) return null;
   let t = h.quote_token;
   if (!t) {
     t = crypto.randomBytes(18).toString('base64url');
-    db.prepare('UPDATE catering_holds SET quote_token = ? WHERE id = ?').run(t, h.id);
-    h.quote_token = t;
+    const on = h.quote_sent_on || localToday();
+    db.prepare('UPDATE catering_holds SET quote_token = ?, quote_sent_on = ? WHERE id = ?').run(t, on, h.id);
+    h.quote_token = t; h.quote_sent_on = on;
   }
   return `${base}/quote/${t}${locQ()}`;
 }
@@ -586,6 +623,39 @@ export function registerCaterHold({ app, staff, h }) {
     if (released) notifyStaff('menu');
     res.json({ released, ...list() });
   });
+  // How long the quote can be accepted: the manager's own date (null clears it, back to the setting's days from when it
+  // was sent), or renew it for the setting's days from today.
+  const noExpiry = (x) => {
+    if (!['held', 'used'].includes(x.status)) throw err('This event is no longer booked', 409);
+    if (x.accepted_at) throw err('The client already accepted this quote, so it does not expire.', 409);
+  };
+  staff.put('/catering-holds/:id/quote-valid', mgr, (req, res) => {
+    const { validUntil } = parse(z.object({ validUntil: z.string().max(20).nullable() }), req.body);
+    const x = hold(req);
+    noExpiry(x);
+    const today = localToday();
+    if (validUntil !== null) {
+      if (!validDay(validUntil)) throw err('Pick the date the quote is valid until');
+      if (validUntil < today) throw err('Pick today or a later date');
+      if (validUntil > addDays(today, 366)) throw err('Pick a date within a year');
+    }
+    db.prepare('UPDATE catering_holds SET quote_valid_until = ? WHERE id = ?').run(validUntil, x.id);
+    const after = quoteTerms({ ...x, quote_valid_until: validUntil }, today).validUntil;
+    audit(req.user, 'catering.quote_valid', `${x.name} (${x.event_date}): ${validUntil ? `quote valid until ${validUntil}` : `own date cleared, quote ${after ? `valid until ${after}` : 'does not expire'}`}`, clientIp(req));
+    notifyStaff('menu');
+    res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
+  });
+  staff.post('/catering-holds/:id/quote-renew', mgr, (req, res) => {
+    const x = hold(req);
+    noExpiry(x);
+    const n = quoteValidDays();
+    if (!n) throw err('Quotes are set to never expire, so there is nothing to renew.', 409);
+    const until = addDays(localToday(), n);
+    db.prepare('UPDATE catering_holds SET quote_valid_until = ? WHERE id = ?').run(until, x.id);
+    audit(req.user, 'catering.quote_renew', `${x.name} (${x.event_date}): quote renewed, valid until ${until}`, clientIp(req));
+    notifyStaff('menu');
+    res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
+  });
   staff.post('/catering-holds/repeat-check', mgr, (req, res) => {
     const reminded = repeatSweep();
     if (reminded) notifyStaff('menu');
@@ -624,10 +694,11 @@ export function registerCaterHold({ app, staff, h }) {
   staff.get('/catering-holds/:id/invoice', mgr, (req, res) => res.json(invoiceView(hold(req), h, h.publicBase(req))));
   staff.post('/catering-holds/:id/invoice/email', mgr, wrap(async (req, res) => {
     const x = hold(req);
-    const v = invoiceView(x, h, h.publicBase(req));
-    if (!v.hasPrice) throw err('Set the price for this event first');
-    if (!v.client.email) throw err("Add the client's email address first");
+    // checked before the quote link is made, so a refused send doesn't mark the quote as sent (quote_sent_on)
+    if (x.price_cents === null || x.price_cents === undefined) throw err('Set the price for this event first');
+    if (!x.client_email) throw err("Add the client's email address first");
     if (!emailEnabled()) throw err("Email isn't set up, so this can't be sent. Print it or save it as a PDF and send it yourself.");
+    const v = invoiceView(x, h, h.publicBase(req));
     const s = getSettings();
     const word = v.kind === 'quote' ? 'quote' : v.kind === 'paid' ? 'paid invoice' : 'invoice';
     const lines = [`Price: ${usd(v.subtotalCents)}`];
@@ -640,8 +711,10 @@ export function registerCaterHold({ app, staff, h }) {
     if (v.deposit.dueCents) lines.push(`Deposit to confirm, by ${dayLabel(v.deposit.dueOn)}: ${usd(v.deposit.dueCents)}`);
     lines.push(v.balanceCents > 0 ? `Balance due: ${usd(v.balanceCents)}` : 'Paid in full. Thank you!');
     const onQuote = v.kind === 'quote' && v.quoteLink;
-    if (onQuote) lines.push('', `See your quote and accept it online with the button below.${v.payLink ? ` You can pay the ${v.payPart} of ${usd(v.payCents)} there too.` : ''}`);
-    else if (v.payLink) lines.push('', `Pay the ${v.payPart} of ${usd(v.payCents)} online with the button below.`);
+    if (onQuote) {
+      lines.push('', `See your quote and accept it online with the button below.${v.payLink ? ` You can pay the ${v.payPart} of ${usd(v.payCents)} there too.` : ''}`);
+      if (v.quoteValidUntil) lines.push(`This quote is valid until ${dayLabel(v.quoteValidUntil)}.`);
+    } else if (v.payLink) lines.push('', `Pay the ${v.payPart} of ${usd(v.payCents)} online with the button below.`);
     const message = `Hi ${v.client.name || 'there'},\n\nHere is your ${word} ${v.number} for ${x.name} on ${dayLabel(x.event_date)}.\n\n${lines.join('\n')}\n\n`
       + `Questions? Just reply${v.business.phone ? ` or call us at ${v.business.phone}` : ''}.`;
     const r = await emailGuest(v.client.email, { businessName: s.business_name, subject: `${word[0].toUpperCase()}${word.slice(1)} ${v.number}: ${x.name}`, message,
@@ -825,8 +898,11 @@ export function registerCaterHold({ app, staff, h }) {
       servicePct: v.servicePct, serviceCents: v.serviceCents, totalCents: v.totalCents, tipText: v.tipText, paidCents: v.paidCents, balanceCents: v.balanceCents,
       deposit: { pct: v.deposit.pct, dueCents: v.deposit.dueCents, dueOn: v.deposit.dueOn }, payLink: v.payLink, payPart: v.payPart, payCents: v.payCents,
       accepted: v.accepted ? { name: v.accepted.name, at: v.accepted.at, totalCents: v.accepted.totalCents, changed: v.accepted.changed } : null,
-      canAccept: open && (!v.accepted || v.accepted.changed), requireAccept: v.requireAccept, currency: s.currency };
+      canAccept: open && !v.quoteExpired && (!v.accepted || v.accepted.changed), requireAccept: v.requireAccept, currency: s.currency,
+      validUntil: v.quoteValidUntil, validDay: v.quoteValidUntil ? dayLabel(v.quoteValidUntil) : null, expired: v.quoteExpired,
+      expiredText: v.quoteExpired ? expiredMsg(v.quoteValidUntil) : null };
   };
+  const expiredMsg = (until) => `This quote expired on ${dayLabel(until)}. Contact us and we will send you a new one.`;
   app.get('/api/catering-quote/:token', publicLimiter, (req, res) => {
     const x = byQuote(req.params.token);
     if (!x) throw err('This quote link is not valid. Ask us for a new one.', 404);
@@ -839,6 +915,8 @@ export function registerCaterHold({ app, staff, h }) {
     const b = parse(z.object({ name: z.string().max(500).default(''), agree: z.boolean().default(false) }), req.body);
     if (!['held', 'used'].includes(x.status)) throw err('This event is no longer booked. Contact us.', 409);
     if (x.price_cents === null || x.price_cents === undefined) throw err('This quote has no price yet. Contact us.', 409);
+    const terms = quoteTerms(x);
+    if (terms.expired) throw err(expiredMsg(terms.validUntil), 410);
     const name = b.name.trim().replace(/\s+/g, ' ');
     if (name.length < 2) throw err('Type your full name to accept the quote.');
     if (name.length > 80) throw err('Keep your name under 80 characters');

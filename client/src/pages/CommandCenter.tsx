@@ -239,7 +239,7 @@ const NAV = [
   { g: 'money', to: '/dormant-gift-cards', icon: 'gift', label: 'Dormant gift cards', min: 'manager' },
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
-  { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'owner' },
+  { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'manager' },
   { g: 'money', to: '/watch-alerts', icon: 'bell', label: 'Watch alerts', min: 'manager' },
   { g: 'upkeep', to: '/checklists', icon: 'list', label: 'Checklists' },
   { g: 'upkeep', to: '/logbook', icon: 'list', label: 'Log book' },
@@ -565,7 +565,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="allergens-chart" element={<AllergenChart />} />
                   <Route path="devices" element={<DevicesPage />} />
                   {can('owner') && <Route path="cash-flow" element={<CashFlow />} />}
-                  {can('owner') && <Route path="sales-tax" element={<SalesTax />} />}
+                  {can('manager') && <Route path="sales-tax" element={<SalesTax />} />}
                   {can('manager') && <Route path="delivery-zones" element={<DeliveryZones />} />}
                   {can('manager') && <Route path="count" element={<StockCount />} />}
                   {can('manager') && settings?.safe_log_enabled === '1' && <Route path="safe" element={<Safe />} />}

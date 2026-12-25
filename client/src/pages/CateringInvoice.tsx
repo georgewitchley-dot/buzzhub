@@ -113,6 +113,7 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
         {v.kind === 'paid' && <p><b>Paid in full. Thank you!</b></p>}
         {v.payLink && <p className="invoice-pay">Pay the {v.payPart} of <b>{m(v.payCents)}</b> online: <a href={v.payLink}>{v.payLink}</a></p>}
         {v.kind === 'quote' && <p className="dim">This quote is for the event above. Pay the deposit to confirm the date.</p>}
+        {v.kind === 'quote' && v.quoteValidUntil && !v.accepted && <p className="dim">{v.quoteExpired ? `This quote expired on ${longDay(v.quoteValidUntil)}.` : `This quote is valid until ${longDay(v.quoteValidUntil)}.`}</p>}
         <p className="dim" style={{ marginTop: 24 }}>Thank you for choosing {v.business.name}.{v.business.phone ? ` Questions? Call us at ${v.business.phone}.` : ''}</p>
       </div>
     </div>,

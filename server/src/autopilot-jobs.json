@@ -477,6 +477,15 @@
   "scope": "account"
  },
  {
+  "run": "catering quote followup",
+  "key": "catering-quote-followup",
+  "name": "Catering quote follow-up",
+  "desc": "Emails the client one friendly reminder with the quote link when a catering quote isn't accepted a few days after it was sent, and tells owners.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",

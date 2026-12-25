@@ -326,6 +326,7 @@ const DEFAULTS = {
   auto_grat_party: '0', auto_grat_pct: '18', card_surcharge_pct: '0', age_min: '21', roundup_enabled: '0', roundup_cause: '', receipt_footer: '', staff_meal_allowance_cents: '0', staff_meal_discount_pct: '50', mileage_rate_cents: '70', mileage_round_trip: '1', celebrate_lineup: '1', temp_check_hours: '0', oil_tpm_max: '24', minor_day_hours: '8', minor_week_hours: '40', minor_latest_end: '22:00', minor_break_after_hours: '5', minor_break_min: '30', mod_split: '15:00', kitchen_slow_minutes: '20', price_watch_pct: '5', display_version: '1',
   screen_message: '', screen_version: '1', upsell_enabled: '1', prep_buffer_pct: '10',
   referral_enabled: '0', referral_reward_cents: '500', referral_min_cents: '1500',
+  catering_quote_valid_days: '14', catering_quote_followup_days: '3',
   recovery_enabled: '1', recovery_max_rating: '2', recovery_kind: 'pct', recovery_value: '20', recovery_days: '30', recovery_message: '',
   chat_enabled: '1', chat_quick: '["Your table is almost ready","We have your order, it will be out soon","Running about 10 minutes behind, sorry!","Come to the host stand please"]',
   business_address: '', business_phone: '', acct_map: '{}',

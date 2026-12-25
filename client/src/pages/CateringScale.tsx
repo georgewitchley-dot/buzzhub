@@ -212,6 +212,39 @@ function ServiceDefault() {
     <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
 }
 
+/* How long quotes stay valid, and when a client who hasn't accepted gets one friendly reminder (round 57). */
+function QuoteTerms({ onSaved }: { onSaved: () => void }) {
+  const toast = useToast();
+  const { settings, reloadSettings } = useCC() as any;
+  const valid = Number(settings.catering_quote_valid_days ?? 14);
+  const follow = Number(settings.catering_quote_followup_days ?? 3);
+  const [v, setV] = useState<{ valid: string; follow: string } | null>(null);
+  const check = async () => {
+    try {
+      const r = await api('/staff/catering-holds/quote-followup-check', { method: 'POST', body: {} });
+      toast(r.count ? r.reminded.map((x: any) => x.text).join(' ') : 'No quotes need a reminder right now.', 'ok');
+      onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  if (v === null) {
+    return <span>{valid > 0 ? `Quotes are valid for ${valid} day${valid === 1 ? '' : 's'} after they are sent.` : 'Quotes never expire.'}
+      {' '}{follow > 0 ? `Clients who haven't accepted get one friendly reminder email ${follow} day${follow === 1 ? '' : 's'} after.` : 'No reminder emails for quotes.'}
+      {' '}<button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={() => setV({ valid: String(valid), follow: String(follow) })}>Change</button>
+      {follow > 0 && <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} title="Send the reminders that are due now" onClick={check}>Check now</button>}</span>;
+  }
+  const save = async () => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_quote_valid_days: v.valid.trim() || '0', catering_quote_followup_days: v.follow.trim() || '0' } });
+      toast('Saved.', 'ok'); setV(null); reloadSettings?.(); onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <span className="row" style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>Quotes valid for, days (0 = never expire):
+    <input className="input" type="number" min={0} max={365} style={{ width: 70, height: 26 }} value={v.valid} onChange={(e) => setV({ ...v, valid: e.target.value })} />
+    Reminder after, days (0 = off):
+    <input className="input" type="number" min={0} max={60} style={{ width: 70, height: 26 }} value={v.follow} onChange={(e) => setV({ ...v, follow: e.target.value })} />
+    <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
 /* Whether the client's pay link asks them to accept the quote first. */
 function RequireAccept() {
   const toast = useToast();
@@ -396,6 +429,20 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       reload();
     } catch (e: any) { toast(e.message, 'err'); }
   };
+  const renew = async (h: any) => {
+    try {
+      const r = await api(`/staff/catering-holds/${h.id}/quote-renew`, { method: 'POST', body: {} });
+      toast(`The quote is valid until ${dayName(r.quoteValidUntil)}.`, 'ok'); reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const validTo = async (h: any) => {
+    const v = window.prompt('Last day the client can accept the quote (YYYY-MM-DD). Leave empty to go back to the usual number of days.', h.quoteValidSet ? h.quoteValidUntil : '');
+    if (v === null) return;
+    try {
+      const r = await api(`/staff/catering-holds/${h.id}/quote-valid`, { method: 'PUT', body: { validUntil: v.trim() || null } });
+      toast(r.quoteValidUntil ? `The quote is valid until ${dayName(r.quoteValidUntil)}.` : 'The quote does not expire.', 'ok'); reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
   const state = (h: any) => {
     if (h.status === 'used') return <span className="chip teal">Used</span>;
     if (h.status === 'released') return <span className="chip">Released</span>;
@@ -409,6 +456,12 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {h.clientName && <div className="dim" style={{ fontSize: 12 }}>For {h.clientName}</div>}
       {h.accepted && <div style={{ fontSize: 12 }} title={h.accepted.times > 1 ? `Accepted ${h.accepted.times} times. This is the latest.` : undefined}>{acceptedText(h.accepted, cur)}
         {h.accepted.changed && <span className="chip amber" style={{ fontSize: 11.5, marginLeft: 4 }} title={`The total is now ${h.totalCents === null ? 'not set' : money(h.totalCents, cur)}. The client can accept the new total from the quote link.`}>Changed since accepted</span>}</div>}
+      {!h.accepted && h.priceCents !== null && h.quoteValidUntil && !['released', 'expired'].includes(h.status) && <div style={{ fontSize: 12 }}>
+        {h.quoteExpired ? <span className="chip rose" style={{ fontSize: 11.5 }}>Quote expired {dayName(h.quoteValidUntil)}</span>
+          : <span className="dim">Quote valid until {dayName(h.quoteValidUntil)}</span>}
+        {!done && <><button className="btn sm ghost" style={{ padding: '0 4px', height: 20 }} title="Give the client more time from today" onClick={() => renew(h)}>Renew</button>
+          <button className="btn sm ghost" style={{ padding: '0 4px', height: 20 }} title="Pick the last day the client can accept" onClick={() => validTo(h)}>Change date</button></>}
+        {h.quoteFollowupAt && <div className="dim">{h.quoteFollowupEmailed ? 'Reminder emailed to the client' : 'Not accepted yet; owners were told'}</div>}</div>}
       {h.timesBooked > 1 && <span className="chip" style={{ fontSize: 11.5 }} title="Counts this event and the times it was booked again">Booked {h.timesBooked} times</span>}
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
@@ -432,7 +485,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.
         {' '}{d.depositDays > 0 ? `Owners and managers get an alert when an event in the next ${d.depositDays} day${d.depositDays === 1 ? '' : 's'} has a price but no deposit yet.` : 'The no-deposit alert is off.'}
         {' '}<DepositDays days={d.depositDays} onSaved={reload} /></div>}
-      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /></div>
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /> <QuoteTerms onSaved={reload} /></div>
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
