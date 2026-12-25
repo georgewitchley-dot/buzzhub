@@ -4,7 +4,7 @@
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, currentSlug, getJwtSecret, localToday } from './db.js';
-import { userFromToken, SESSION_COOKIE } from './security.js';
+import { staffFromToken, SESSION_COOKIE } from './security.js';
 import { menuWithMods } from './commerce.js';
 
 registerSchema((db) => {
@@ -86,7 +86,7 @@ export function registerKds({ app, staff, h }) {
       try { const p = jwt.verify(t, secret()); if (p.loc === currentSlug() && String(p.v) === String(getSettings().kds_version || '1')) return { area: p.area, user: null, device: true }; } catch { /* bad */ }
       throw err('This kitchen screen is signed out. A manager needs to set it up again.', 401);
     }
-    let user = null; try { user = req.cookies?.[SESSION_COOKIE] ? userFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { user = null; }
+    let user = null; try { user = req.cookies?.[SESSION_COOKIE] ? staffFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { user = null; }
     if (!user) throw err('Sign in or set this screen up from the Kitchen page.', 401);
     const area = String(req.query.area || req.body?.area || ALL);
     return { area: areaNames().includes(area) ? area : ALL, user, device: false };
@@ -239,7 +239,7 @@ export function registerKds({ app, staff, h }) {
   app.get('/api/menuboard', (req, res) => {
     const t = req.get('X-Board'); let ok = false;
     try { const p = jwt.verify(String(t || ''), bSecret()); ok = p.loc === currentSlug() && String(p.v) === String(getSettings().board_version || '1'); } catch { ok = false; }
-    if (!ok) { let u = null; try { u = req.cookies?.[SESSION_COOKIE] ? userFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { u = null; } if (!u) throw err('This menu board is signed out. A manager needs to set it up again.', 401); }
+    if (!ok) { let u = null; try { u = req.cookies?.[SESSION_COOKIE] ? staffFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { u = null; } if (!u) throw err('This menu board is signed out. A manager needs to set it up again.', 401); }
     res.json(boardData());
   });
 }

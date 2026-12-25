@@ -191,14 +191,15 @@ export function Chats() {
     </>
   );
 }
-export function useUnreadChats(socket) {
+export function useUnreadChats(socket, off = false) {
   const [n, setN] = useState(0);
   useEffect(() => {
+    if (off) return undefined; // an accountant has no messages (round 60)
     const load = () => api('/staff/chats').then((r) => setN(r.unread)).catch(() => {});
     load(); const id = setInterval(load, 30000);
     socket?.on('chat:new', load); socket?.on('sync', (x) => x?.scope === 'chat' && load());
     return () => { clearInterval(id); socket?.off('chat:new', load); };
-  }, [socket]);
+  }, [socket, off]);
   return n;
 }
 export { Icon };

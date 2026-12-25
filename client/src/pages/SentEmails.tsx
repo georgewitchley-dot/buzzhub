@@ -3,9 +3,10 @@
 import { useState } from 'react';
 import { api } from '../lib';
 import { Modal, useToast } from '../ui';
-import { PageHead, useLive } from './CommandCenter';
+import { PageHead, useCC, useLive } from './CommandCenter';
 
 const when = (at: string) => new Date(`${String(at).replace(' ', 'T')}Z`).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const kb = (n: number) => (n < 1024 ? `${n} bytes` : `${Math.round(n / 1024)} KB`);
 const kindName = (k: string) => (k === 'email' ? 'Other' : k.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()));
 
 function Status({ e }: { e: any }) {
@@ -29,6 +30,8 @@ function EmailView({ id, onClose, onRetry }: { id: number; onClose: () => void; 
           <tbody>{d.attempts.map((a: any, i: number) => <tr key={a.id}><td>{i + 1}</td><td className="muted">{when(a.at)}</td>
             <td>{a.status === 'sent' ? 'Sent' : `Failed${a.error ? `: ${a.error}` : ''}`}</td><td className="muted">{a.by || 'BuzzHub'}</td></tr>)}</tbody></table>}
         <pre style={{ whiteSpace: 'pre-wrap', fontSize: 13, maxHeight: 360, overflow: 'auto', background: 'var(--panel2, rgba(0,0,0,.04))', padding: 12, borderRadius: 10, margin: 0 }}>{d.text}</pre>
+        {d.attachments?.length > 0 && <div className="dim" style={{ fontSize: 13 }}>Attached: {d.attachments.map((a: any) => `${a.filename} (${kb(a.size)})`).join(', ')}
+          {!d.attachmentsKept && d.canRetry ? '. They were too big to keep, so trying again sends the email without them.' : ''}</div>}
         {d.bodyCut && <span className="dim" style={{ fontSize: 12.5 }}>This email was very long, so only the start of it was kept.</span>}
       </div>}
     </Modal>
@@ -37,6 +40,8 @@ function EmailView({ id, onClose, onRetry }: { id: number; onClose: () => void; 
 
 export function SentEmails() {
   const toast = useToast();
+  const { user } = useCC() as any;
+  const ro = user?.role === 'accountant'; // the list only: no email bodies, no retry (round 60)
   const [f, setF] = useState({ status: '', kind: '', days: '30' });
   const qs = `status=${f.status}&kind=${encodeURIComponent(f.kind)}&days=${f.days}`;
   const [d, reload] = useLive(['emails'], () => api(`/staff/emails?${qs}`), [qs]);
@@ -46,7 +51,7 @@ export function SentEmails() {
     setBusy(id);
     try {
       const r = await api(`/staff/emails/${id}/retry`, { method: 'POST', body: {} });
-      toast(r.ok ? 'Sent.' : r.text, r.ok ? 'ok' : 'err');
+      toast(r.text, r.ok ? 'ok' : 'err');
       reload();
     } catch (e: any) { toast(e.message, 'err'); }
     setBusy(null);
@@ -66,10 +71,10 @@ export function SentEmails() {
       <section className="panel">
         {!d ? <div className="panel-b muted">Loading…</div> : d.emails.length === 0 ? <div className="panel empty"><b>No emails</b><span>Nothing matches these filters.</span></div>
           : <table className="list"><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Kind</th><th></th><th></th></tr></thead>
-            <tbody>{d.emails.map((e: any) => <tr key={e.id} style={{ cursor: 'pointer' }} onClick={() => setOpen(e.id)}>
-              <td className="muted" style={{ whiteSpace: 'nowrap' }}>{when(e.at)}</td><td>{e.to}</td><td>{e.subject}{e.retryOf && <div className="dim" style={{ fontSize: 11.5 }}>Tried again</div>}</td>
+            <tbody>{d.emails.map((e: any) => <tr key={e.id} style={{ cursor: ro ? 'default' : 'pointer' }} onClick={() => !ro && setOpen(e.id)}>
+              <td className="muted" style={{ whiteSpace: 'nowrap' }}>{when(e.at)}</td><td>{e.to}</td><td>{e.subject}{e.retryOf && <div className="dim" style={{ fontSize: 11.5 }}>Tried again</div>}{e.attachments?.length > 0 && <div className="dim" style={{ fontSize: 11.5 }}>{e.attachments.length} attachment{e.attachments.length === 1 ? '' : 's'}</div>}</td>
               <td className="muted">{kindName(e.kind)}</td><td><Status e={e} /></td>
-              <td onClick={(x) => x.stopPropagation()}>{e.canRetry && <button className="btn sm" disabled={busy === e.id} onClick={() => retry(e.id)}>{busy === e.id ? 'Sending…' : 'Retry'}</button>}</td></tr>)}</tbody></table>}
+              <td onClick={(x) => x.stopPropagation()}>{e.canRetry && !ro && <button className="btn sm" disabled={busy === e.id} onClick={() => retry(e.id)}>{busy === e.id ? 'Sending…' : 'Retry'}</button>}</td></tr>)}</tbody></table>}
       </section>
       {d && d.count >= d.max && <p className="dim" style={{ fontSize: 12.5 }}>Showing the newest {d.max}. Pick a shorter time or a kind to see others.</p>}
       {open !== null && <EmailView id={open} onClose={() => setOpen(null)} onRetry={(id) => { retry(id); }} />}

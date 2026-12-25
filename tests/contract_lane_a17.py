@@ -232,8 +232,9 @@ check('send: owners only, checked, recorded, audited', n['send_mgr'] == 403 and 
       and n['pack_after']['auto'] is False and n['send_audit'] == f'{P["label"]} summary emailed to pat.accounts@example.com', (n['pack_after'], n['send_audit']))
 # 3. the log
 L = n['log1']
-check('log: one sent email, no body in the list', L['count'] == 1 and L['emails'][0] == {'to': 'pat.accounts@example.com', 'subject': f'Sample Bistro: Monthly summary for {P["label"]}',
-      'kind': 'accountant-pack', 'status': 'sent', 'resent': False, 'canRetry': False} and L['kinds'] == ['accountant-pack'] and L['days'] == 30 and L['failed24h'] == 0, L)
+# round 60: the list also names the attachments (the summary now carries three CSV files)
+check('log: one sent email, no body in the list', L['count'] == 1 and {k: v for k, v in L['emails'][0].items() if k != 'attachments'} == {'to': 'pat.accounts@example.com', 'subject': f'Sample Bistro: Monthly summary for {P["label"]}',
+      'kind': 'accountant-pack', 'status': 'sent', 'resent': False, 'canRetry': False} and len(L['emails'][0].get('attachments', [])) == 3 and L['kinds'] == ['accountant-pack'] and L['days'] == 30 and L['failed24h'] == 0, L)
 D = n['log1_detail'][1]
 check('log: the body only on the email', D['text'].startswith('Hello,') and D['html'].startswith('<div') and D['error'] is None and D['bodyCut'] is False and len(D['attempts']) == 1, D)
 check('retry: only failed ones', n['log_retry_sent'][0] == 409 and n['log_retry_sent'][1]['error'] == 'Only an email that failed can be sent again.', n['log_retry_sent'])

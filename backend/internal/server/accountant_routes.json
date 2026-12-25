@@ -1,0 +1,24 @@
+{
+  "note": "Round 60: the ONLY requests an accountant (read-only role) may make. Same file as backend/internal/server/accountant_routes.json (TestAccountantRoutesMatchNode). METHOD then the full path; a segment starting with ':' matches any one segment. Everything else answers 403 \"Accountants can only look at reports.\"",
+  "message": "Accountants can only look at reports.",
+  "routes": [
+    "GET /api/staff/settings",
+    "GET /api/staff/reports/day",
+    "GET /api/staff/reports/day.csv",
+    "GET /api/staff/reports/sales-tax",
+    "GET /api/staff/reports/sales-tax/periods",
+    "GET /api/staff/sales-tax",
+    "GET /api/staff/accountant-pack",
+    "GET /api/staff/payroll",
+    "GET /api/staff/voids-comps",
+    "GET /api/staff/refunds/stuck",
+    "GET /api/staff/invoices",
+    "GET /api/staff/supplier-bills",
+    "GET /api/staff/recurring-bills",
+    "GET /api/staff/paid-outs",
+    "GET /api/staff/cash-flow",
+    "GET /api/staff/deposits",
+    "GET /api/staff/weekly-report",
+    "GET /api/staff/emails"
+  ]
+}

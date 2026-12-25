@@ -11,8 +11,10 @@
 // - catering: events held that month, payments received and refunded that month (catering_hold_payments.paid_on,
 //   catering_hold_refunds.refunded_on);
 // - invoice payments received that month (invoice_payments.at).
-// The mail path (emailGuest) sends text and html only, with no attachments, so the numbers go in the email body as
-// plain tables (kept lined up), with links to the CSV downloads, which need a sign-in to BuzzHub.
+// The numbers go in the email body as plain tables (kept lined up). Round 60: the email also carries three CSV
+// attachments (notify.js attachments): the summary (packCsv), sales tax for the month (salestax.js salesTaxCsv) and
+// payroll by person (back.js payrollCsv); the links to the same CSV downloads (sign-in needed) stay in the body.
+// The preview lists them (attachments: filename, contentType, size).
 // - GET /accountant-pack?month=YYYY-MM (owners; default the month that ended; &format=csv for the summary as a
 //   spreadsheet): the pack and the email as it would go out, and whether it was sent.
 // - POST /accountant-pack {month?} (owners): send it now (audited accountant.pack_send).
@@ -21,8 +23,8 @@ import { z } from 'zod';
 import { db, getSettings, audit, localToday, currentTz, registerSchema, forEachLocation } from './db.js';
 import { emailEnabled, emailGuest } from './notify.js';
 import { every } from './autopilot.js';
-import { salesTaxReport } from './salestax.js';
-import { payroll } from './back.js';
+import { salesTaxReport, salesTaxCsv } from './salestax.js';
+import { payroll, payrollCsv } from './back.js';
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS accountant_packs (month TEXT PRIMARY KEY, status TEXT NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')), to_addr TEXT NOT NULL DEFAULT '',
@@ -78,10 +80,22 @@ export function accountantPack(month, today = localToday()) {
     { label: 'Payroll by person', path: `/api/staff/payroll?from=${a}&to=${z2}&format=csv` },
   ];
   pack.subject = `Monthly summary for ${pack.label}`;
+  pack.attachments = packFiles(pack, salesTaxCsv(salesTaxReport(month, month, today)), payrollCsv(p))
+    .map((f) => ({ filename: f.filename, contentType: f.contentType, size: Buffer.byteLength(f.content, 'utf8') }));
   pack.text = packText(pack, PUBLIC());
-  pack.note = 'The numbers are in the email as plain tables (BuzzHub email has no attachments). The spreadsheet links need a sign-in to BuzzHub.';
+  pack.note = 'The numbers are in the email as plain tables, and attached as three spreadsheets (CSV): this summary, sales tax for the month and payroll by person. The download links in the email need a sign-in to BuzzHub.';
   return pack;
 }
+
+/** The three CSV files attached to the email. */
+function packFiles(p, taxCsv, payCsv) {
+  return [
+    { filename: `accountant-summary-${p.month}.csv`, contentType: 'text/csv', content: packCsv(p) },
+    { filename: `sales-tax-${p.month}.csv`, contentType: 'text/csv', content: taxCsv },
+    { filename: `payroll-${p.from}-to-${p.to}.csv`, contentType: 'text/csv', content: payCsv },
+  ];
+}
+
 
 const line = (name, value) => `  ${name.padEnd(36)}${String(value).padStart(14)}`;
 /** The email body: plain tables that line up. */
@@ -98,7 +112,8 @@ function packText(p, base) {
   x.push('CATERING', line('Events held', p.catering.events), line('Value of events held', usdc(p.catering.eventsCents)), line('Payments received', usdc(p.catering.paymentsCents)),
     line('Refunded', usdc(p.catering.refundsCents)), line('Catering income', usdc(p.catering.incomeCents)), '');
   x.push('INVOICES', line('Payments received', p.invoices.payments), line('Amount received', usdc(p.invoices.cents)), '');
-  x.push('Spreadsheets (CSV) to download. Sign in to BuzzHub first:');
+  x.push(`Attached as spreadsheets (CSV): ${p.attachments.map((a) => a.filename).join(', ')}.`, '');
+  x.push('The same spreadsheets to download from BuzzHub. Sign in to BuzzHub first:');
   for (const d of p.downloads) x.push(`  ${d.label}: ${base}${d.path}`);
   return x.join('\n');
 }
@@ -128,7 +143,8 @@ async function sendPack(month, user, today) {
   const p = accountantPack(month, today);
   let error = null;
   try {
-    const r = await emailGuest(to, { kind: 'accountant-pack', businessName: s.business_name, subject: p.subject, message: p.text, link: PUBLIC(), accent: s.accent, button: 'Open BuzzHub', mono: true });
+    const r = await emailGuest(to, { kind: 'accountant-pack', businessName: s.business_name, subject: p.subject, message: p.text, link: PUBLIC(), accent: s.accent, button: 'Open BuzzHub', mono: true,
+      attachments: packFiles(p, salesTaxCsv(salesTaxReport(month, month, today)), payrollCsv(payroll(p.from, p.to))) });
     if (!r?.ok) error = 'Email is not set up.';
   } catch (e) { error = String(e?.message || e); }
   db.prepare(`INSERT INTO accountant_packs (month, status, at, to_addr, attempts, auto, by_id, error) VALUES (?, ?, datetime('now'), ?, 1, ?, ?, ?)

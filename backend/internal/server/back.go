@@ -1089,27 +1089,32 @@ func (a *App) registerBack(rt *router) {
 			return c.backSendCSV(fmt.Sprintf("%s-hours-%s-to-%s.csv", format, from, to), str(body))
 		}
 		if format == "csv" {
-			rows := []string{}
-			head := []any{"Name", "Role", "Shifts", "Regular hours", "Overtime hours", "Hourly rate", "Regular pay", "Overtime pay", "Tips paid", "Cash tips declared", "Holiday pay", "Gross"}
-			all := [][]any{head}
-			for _, x := range p["people"].([]M) {
-				all = append(all, []any{x["name"], x["role"], x["shifts"], x["regular"], x["overtime"], dollars(i64(x["rateCents"])), dollars(i64(x["regularPayCents"])),
-					dollars(i64(x["overtimePayCents"])), dollars(i64(x["tipsCents"])), dollars(i64(x["declaredTipsCents"])), dollars(i64(x["premiumPayCents"])), dollars(i64(x["grossCents"]))})
-			}
-			for _, r := range all {
-				cells := []string{}
-				for _, v := range r {
-					cells = append(cells, backCSVCell(v))
-				}
-				rows = append(rows, strings.Join(cells, ","))
-			}
 			if err := c.Audit("payroll.export", fmt.Sprintf("%s..%s", from, to)); err != nil {
 				return err
 			}
-			return c.backSendCSV(fmt.Sprintf("payroll-%s-to-%s.csv", from, to), strings.Join(rows, "\n"))
+			return c.backSendCSV(fmt.Sprintf("payroll-%s-to-%s.csv", from, to), backPayrollCSV(p))
 		}
 		return c.JSON(p)
 	})
 
 	a.every("labor alerts", 10*time.Minute, func(c *C) error { return c.backLaborAlerts() })
+}
+
+// backPayrollCSV is the payroll report as CSV (the payroll download, and the accountant summary's attachment).
+func backPayrollCSV(p M) string {
+	rows := []string{}
+	head := []any{"Name", "Role", "Shifts", "Regular hours", "Overtime hours", "Hourly rate", "Regular pay", "Overtime pay", "Tips paid", "Cash tips declared", "Holiday pay", "Gross"}
+	all := [][]any{head}
+	for _, x := range p["people"].([]M) {
+		all = append(all, []any{x["name"], x["role"], x["shifts"], x["regular"], x["overtime"], dollars(i64(x["rateCents"])), dollars(i64(x["regularPayCents"])),
+			dollars(i64(x["overtimePayCents"])), dollars(i64(x["tipsCents"])), dollars(i64(x["declaredTipsCents"])), dollars(i64(x["premiumPayCents"])), dollars(i64(x["grossCents"]))})
+	}
+	for _, r := range all {
+		cells := []string{}
+		for _, v := range r {
+			cells = append(cells, backCSVCell(v))
+		}
+		rows = append(rows, strings.Join(cells, ","))
+	}
+	return strings.Join(rows, "\n")
 }

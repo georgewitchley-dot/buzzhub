@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -175,11 +176,14 @@ type emailMsg struct {
 	// location whose log it goes in. Mono keeps the message's line breaks and lines it up like a table.
 	Kind, Slug string
 	Mono       bool
+	// Attachments (round 60): CSV or plain text files, checked by cleanAttachments (mailmime.go).
+	Attachments []emailAttachment
 }
 
 // emailBuilt is an email ready to go out (and what the sent emails log keeps to send it again).
 type emailBuilt struct {
 	From, To, Subject, Text, HTML, Unsubscribe string
+	Attachments                                []emailAttachment
 }
 
 // emailLogger records each attempt in the sent emails log (set by emaillog.go). Returns the log row id.
@@ -187,6 +191,10 @@ var emailLogger func(slug, kind string, m emailBuilt, sendErr error, retryOf, us
 
 // emailGuest sends a simple branded email. Returns false when email isn't set up.
 func emailGuest(to string, m emailMsg) (bool, error) {
+	files, err := cleanAttachments(m.Attachments)
+	if err != nil {
+		return false, err
+	}
 	host, user, pass := os.Getenv("SMTP_HOST"), os.Getenv("SMTP_USER"), os.Getenv("SMTP_PASS")
 	fake := mailTestBase()
 	if ((host == "" || user == "" || pass == "") && fake == "") || to == "" {
@@ -225,7 +233,7 @@ func emailGuest(to string, m emailMsg) (bool, error) {
 	if kind == "" {
 		kind = "email"
 	}
-	_, err := emailSendBuilt(m.Slug, kind, emailBuilt{From: from, To: to, Subject: m.BusinessName + ": " + m.Subject, Text: text, HTML: htmlBody, Unsubscribe: m.Unsubscribe}, nil, nil)
+	_, err = emailSendBuilt(m.Slug, kind, emailBuilt{From: from, To: to, Subject: m.BusinessName + ": " + m.Subject, Text: text, HTML: htmlBody, Unsubscribe: m.Unsubscribe, Attachments: files}, nil, nil)
 	return true, err
 }
 
@@ -236,7 +244,15 @@ func emailSendBuilt(slug, kind string, e emailBuilt, retryOf, userID any) (int64
 	fake := mailTestBase()
 	var err error
 	if fake != "" {
-		err = sendTestMail(fake, M{"from": e.From, "to": e.To, "subject": e.Subject, "text": e.Text, "html": orNil(e.HTML), "unsubscribe": orNil(e.Unsubscribe)})
+		mail := M{"from": e.From, "to": e.To, "subject": e.Subject, "text": e.Text, "html": orNil(e.HTML), "unsubscribe": orNil(e.Unsubscribe)}
+		if len(e.Attachments) > 0 {
+			files := []M{}
+			for _, a := range e.Attachments {
+				files = append(files, M{"filename": a.Filename, "contentType": a.ContentType, "content": base64.StdEncoding.EncodeToString(a.Content)})
+			}
+			mail["attachments"] = files
+		}
+		err = sendTestMail(fake, mail)
 	} else if host == "" || user == "" || pass == "" {
 		err = fmt.Errorf("Email is not set up.")
 	} else {
@@ -244,18 +260,9 @@ func emailSendBuilt(slug, kind string, e emailBuilt, retryOf, userID any) (int64
 		if port == 0 {
 			port = 587
 		}
-		boundary := fmt.Sprintf("bh%d", time.Now().UnixNano())
-		var b strings.Builder
-		fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nDate: %s\r\n", e.From, e.To, mimeHeader(e.Subject), time.Now().Format(time.RFC1123Z))
-		if e.Unsubscribe != "" {
-			fmt.Fprintf(&b, "List-Unsubscribe: <%s>\r\n", e.Unsubscribe)
-		}
-		if e.HTML == "" {
-			fmt.Fprintf(&b, "Content-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", e.Text)
-		} else {
-			fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%s\r\n\r\n--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, boundary, e.Text, boundary, e.HTML, boundary)
-		}
-		err = sendMail(host, port, user, pass, user, []string{e.To}, []byte(b.String()))
+		stamp := time.Now().UnixNano()
+		msg := buildMIME(e, time.Now(), func(n int) string { return fmt.Sprintf("bh%d_%d", stamp, n) })
+		err = sendMail(host, port, user, pass, user, []string{e.To}, msg)
 	}
 	var id int64
 	if emailLogger != nil {

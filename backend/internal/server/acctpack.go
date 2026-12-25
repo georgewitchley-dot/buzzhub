@@ -4,8 +4,9 @@ package server
 // and accountant_pack ('0' / '1'). Job "accountant pack" (hourly from 7:00, acts on the 1st, up to the 7th when the
 // server was off): ONE email to the accountant with the month that ended (sales after discounts, sales tax from the
 // monthly report, refunds, tips, payroll from the payroll report, catering and invoice payments), once per month
-// (accountant_packs, migrations/0076; a failed send is tried again next hour, at most 3 times). The email path has no
-// attachments, so the numbers are plain tables in the body with links to the CSV downloads (sign-in needed).
+// (accountant_packs, migrations/0076; a failed send is tried again next hour, at most 3 times). The numbers are plain
+// tables in the body with links to the CSV downloads (sign-in needed); round 60: the same three CSVs (summary, sales
+// tax for the month, payroll by person) are attached too (mailmime.go), and the preview lists them (attachments).
 // GET /accountant-pack?month= (owners; &format=csv), POST /accountant-pack {month?} (owners, audited
 // accountant.pack_send), POST /accountant-pack/check {asOf?} (owners) runs the job now.
 
@@ -108,10 +109,26 @@ func (c *C) acctpackPack(month string) (M, error) {
 			{"label": "Payroll by person", "path": "/api/staff/payroll?from=" + a + "&to=" + z + "&format=csv"},
 		},
 		"subject": "Monthly summary for " + label,
-		"note":    "The numbers are in the email as plain tables (BuzzHub email has no attachments). The spreadsheet links need a sign-in to BuzzHub.",
+		"note":    "The numbers are in the email as plain tables, and attached as three spreadsheets (CSV): this summary, sales tax for the month and payroll by person. The download links in the email need a sign-in to BuzzHub.",
 	}
+	files := acctpackFiles(pack, salestaxCSV(st), backPayrollCSV(p))
+	list := []M{}
+	for _, f := range files {
+		list = append(list, M{"filename": f.Filename, "contentType": f.ContentType, "size": len(f.Content)})
+	}
+	pack["attachments"] = list
+	pack["files"] = files
 	pack["text"] = acctpackText(pack, acctpackPublic())
 	return pack, nil
+}
+
+// acctpackFiles are the three CSV files attached to the email.
+func acctpackFiles(p M, taxCSV, payCSV string) []emailAttachment {
+	return []emailAttachment{
+		{Filename: "accountant-summary-" + str(p["month"]) + ".csv", ContentType: "text/csv", Content: []byte(acctpackCSV(p))},
+		{Filename: "sales-tax-" + str(p["month"]) + ".csv", ContentType: "text/csv", Content: []byte(taxCSV)},
+		{Filename: "payroll-" + str(p["from"]) + "-to-" + str(p["to"]) + ".csv", ContentType: "text/csv", Content: []byte(payCSV)},
+	}
 }
 
 func acctpackLine(name string, value any) string {
@@ -146,7 +163,12 @@ func acctpackText(p M, base string) string {
 	x = append(x, "CATERING", acctpackLine("Events held", ca["events"]), acctpackLine("Value of events held", u(i64(ca["eventsCents"]))), acctpackLine("Payments received", u(i64(ca["paymentsCents"]))),
 		acctpackLine("Refunded", u(i64(ca["refundsCents"]))), acctpackLine("Catering income", u(i64(ca["incomeCents"]))), "")
 	x = append(x, "INVOICES", acctpackLine("Payments received", iv["payments"]), acctpackLine("Amount received", u(i64(iv["cents"]))), "")
-	x = append(x, "Spreadsheets (CSV) to download. Sign in to BuzzHub first:")
+	names := []string{}
+	for _, a := range p["attachments"].([]M) {
+		names = append(names, str(a["filename"]))
+	}
+	x = append(x, fmt.Sprintf("Attached as spreadsheets (CSV): %s.", strings.Join(names, ", ")), "")
+	x = append(x, "The same spreadsheets to download from BuzzHub. Sign in to BuzzHub first:")
 	for _, d := range p["downloads"].([]M) {
 		x = append(x, fmt.Sprintf("  %s: %s%s", d["label"], base, d["path"]))
 	}
@@ -204,7 +226,7 @@ func (c *C) acctpackSend(month string, auto bool) (acctpackResult, error) {
 	}
 	res := acctpackResult{to: to, label: str(p["label"])}
 	ok, sendErr := emailGuest(to, emailMsg{Kind: "accountant-pack", Slug: c.Slug(), BusinessName: s["business_name"], Subject: str(p["subject"]), Message: str(p["text"]),
-		Link: acctpackPublic(), Accent: s["accent"], Button: "Open BuzzHub", Mono: true})
+		Link: acctpackPublic(), Accent: s["accent"], Button: "Open BuzzHub", Mono: true, Attachments: p["files"].([]emailAttachment)})
 	if sendErr != nil {
 		res.errText = sendErr.Error()
 	} else if !ok {
@@ -296,6 +318,7 @@ func (a *App) registerAcctPack(rt *router) {
 		if err != nil {
 			return err
 		}
+		delete(p, "files")
 		p["on"], p["accountantEmail"], p["emailEnabled"], p["sent"] = c.acctpackOn(), c.acctpackEmail(), emailEnabled(), sent
 		return c.JSON(p)
 	})
