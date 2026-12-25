@@ -2,6 +2,7 @@
 // categories and receipts, paid time off accrual, and product recalls.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, localDateOf, forEachLocation } from './db.js';
+import { assertOpen, assertOpenAt } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { every } from './autopilot.js';
@@ -176,6 +177,7 @@ export function registerLedger({ staff, h }) {
   });
   staff.put('/paid-outs/:id', mgr, (req, res) => {
     const m = outMove(idParam(req)); const b = parse(z.object({ category: z.enum(PO_CATS), vendor: z.string().trim().max(60).default('') }), req.body);
+    assertOpenAt(m.at); // round 62
     db.prepare('INSERT INTO paidout_info (move_id, category, vendor) VALUES (?,?,?) ON CONFLICT(move_id) DO UPDATE SET category = excluded.category, vendor = excluded.vendor').run(m.id, b.category, b.vendor);
     notifyStaff('cash'); res.json({ ok: true });
   });
@@ -238,12 +240,14 @@ export function registerLedger({ staff, h }) {
     const u = Number.isInteger(uid) && uid > 0 ? db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid) : null; if (!u) throw err('Not found', 404);
     const b = parse(z.object({ kind: z.enum(['use', 'adjust']), hours: z.number().min(-400).max(400), day: dayField('Pick the day'), note: z.string().trim().max(200).default('') })
       .refine((x) => (x.kind === 'use' ? x.hours > 0 : x.hours !== 0), { message: 'Enter the hours', path: ['hours'] }), req.body);
+    assertOpen(b.day); // round 62
     if (b.kind === 'use') { const bal = ptoOf(u.id).balance; if (b.hours > bal + 0.005) throw err(`Only ${bal} hours available`, 409); }
     const id = Number(db.prepare('INSERT INTO pto_entries (user_id, kind, hours, day, note, created_by, at) VALUES (?,?,?,?,?,?,?)').run(u.id, b.kind, b.hours, b.day, b.note, req.user.id, nowSql()).lastInsertRowid);
     audit(req.user, `pto.${b.kind}`, `${u.name}: ${b.hours} h`, clientIp(req)); res.json({ id, balance: ptoOf(u.id).balance });
   });
   staff.delete('/pto/entries/:id', mgr, (req, res) => {
     const e = db.prepare('SELECT * FROM pto_entries WHERE id = ?').get(idParam(req)); if (!e) throw err('Not found', 404);
+    assertOpen(e.day); // round 62
     db.prepare('DELETE FROM pto_entries WHERE id = ?').run(e.id); res.json({ ok: true });
   });
 

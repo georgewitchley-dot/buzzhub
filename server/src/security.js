@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { db, getJwtSecret, currentSlug, registerSchema } from './db.js';
+import { logAccountantRequest } from './acctaccess.js';
 
 export const SESSION_COOKIE = 'bh_session';
 const SESSION_HOURS = 12;
@@ -162,6 +163,8 @@ export function requireAuth(minRole = 'staff') {
     if (user.role === 'accountant') {
       // read-only: only the reports in the allowlist, whatever role the route asks for
       if (!accountantMay(req.method, `${req.baseUrl || ''}${req.path}`)) return res.status(403).json({ error: ACCOUNTANT_ONLY_REPORTS });
+      // round 62: the access log (acctaccess.js), once per request (requireAuth can run twice on one request)
+      if (!req.acctLogged) { req.acctLogged = true; logAccountantRequest(user, req.method, `${req.baseUrl || ''}${req.path}`, (req.originalUrl || '').split('?')[1] || '', clientIp(req)); }
     } else if (!(ROLE_RANK[user.role] >= ROLE_RANK[minRole])) return res.status(403).json({ error: 'Not allowed for your role' });
     else if (accountantTargetRefused(user, req.method, `${req.baseUrl || ''}${req.path}`)) return res.status(403).json({ error: ONLY_OWNER_CHANGES_ACCOUNTANT });
     req.user = user;

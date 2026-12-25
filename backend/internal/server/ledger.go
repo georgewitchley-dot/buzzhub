@@ -840,6 +840,9 @@ func (a *App) registerLedger(rt *router) {
 		if err != nil {
 			return err
 		}
+		if err := c.assertOpenAt(m["at"]); err != nil { // round 62: closed months
+			return err
+		}
 		if _, err := c.Run(`INSERT INTO paidout_info (move_id, category, vendor) VALUES (?,?,?) ON CONFLICT(move_id) DO UPDATE SET category = excluded.category, vendor = excluded.vendor`, m["id"], b["category"], b["vendor"]); err != nil {
 			return err
 		}
@@ -992,6 +995,9 @@ func (a *App) registerLedger(rt *router) {
 		if err != nil {
 			return err
 		}
+		if err := c.assertOpen(str(b["day"])); err != nil { // round 62: closed months
+			return err
+		}
 		kind, hours := str(b["kind"]), valid.ToFloat(b["hours"])
 		if kind == "use" {
 			p, err := c.ledgerPTOOf(u["id"])
@@ -1026,6 +1032,9 @@ func (a *App) registerLedger(rt *router) {
 		}
 		if e == nil {
 			return notFound("Not found")
+		}
+		if err := c.assertOpen(str(e["day"])); err != nil { // round 62: closed months
+			return err
 		}
 		if _, err := c.Run(`DELETE FROM pto_entries WHERE id = ?`, e["id"]); err != nil {
 			return err

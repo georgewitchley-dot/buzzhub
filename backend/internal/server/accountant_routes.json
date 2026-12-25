@@ -20,6 +20,7 @@
     "GET /api/staff/cash-flow",
     "GET /api/staff/deposits",
     "GET /api/staff/weekly-report",
-    "GET /api/staff/emails"
+    "GET /api/staff/emails",
+    "GET /api/staff/books/closed"
   ]
 }

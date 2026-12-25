@@ -1,6 +1,7 @@
 // Batch 1: kitchen display, end-of-day report + cash drawer, shifts & labor.
 import { z } from 'zod';
 import { db, getSettings, audit, currentTz, localToday, registerSchema } from './db.js';
+import { assertOpenAt } from './monthclose.js';
 import { shiftDayText, shiftRangeText } from './schedcheck.js';
 
 registerSchema((db) => {
@@ -227,6 +228,7 @@ export function registerOps({ app, staff, io, h }) {
     const s = db.prepare('SELECT * FROM shifts WHERE id=?').get(id); if (!s) return res.status(404).json({ error: 'Not found' });
     const m = { ...s, ...b };
     if (m.clock_out && m.clock_out <= m.clock_in) return res.status(400).json({ error: 'Clock-out must be after clock-in' });
+    assertOpenAt(s.clock_in); assertOpenAt(m.clock_in); // round 62: not a shift in a closed month
     db.prepare('UPDATE shifts SET clock_in=?, clock_out=?, break_minutes=?, edited_by=? WHERE id=?').run(m.clock_in, m.clock_out ?? null, m.break_minutes, req.user.id, id);
     audit(req.user, 'shift.edit', `#${id}`, clientIp(req));
     notifyStaff('shifts'); res.json({ ok: true });

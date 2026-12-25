@@ -1280,6 +1280,9 @@ func (a *App) registerCommerce(rt *router) {
 		if o == nil || str(o["status"]) == "paid" || str(o["status"]) == "void" || truthy(o["prepaid"]) {
 			return conflict("This order is already closed")
 		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
+		}
 		b, err := c.Body(codeSchema)
 		if err != nil {
 			return err

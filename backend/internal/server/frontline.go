@@ -419,6 +419,9 @@ func (a *App) registerFrontline(rt *router) {
 		if err != nil {
 			return err
 		}
+		if err := c.assertOpen(day); err != nil { // round 62: closed months
+			return err
+		}
 		list, err := c.frontlineServerDay(day)
 		if err != nil {
 			return err
@@ -473,6 +476,9 @@ func (a *App) registerFrontline(rt *router) {
 		}
 		if s == nil {
 			return notFound("Not found")
+		}
+		if err := c.assertOpen(str(s["day"])); err != nil { // round 62: closed months
+			return err
 		}
 		if _, err := c.Run(`DELETE FROM server_settles WHERE id = ?`, s["id"]); err != nil {
 			return err
@@ -624,6 +630,9 @@ func (a *App) registerFrontline(rt *router) {
 		}
 		if dup != nil {
 			return conflict("This order already has an employee discount")
+		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
 		}
 		who, _, err := auth.FindUserByPin(c.Ctx, c.Tx, str(b["pin"]))
 		if err != nil {

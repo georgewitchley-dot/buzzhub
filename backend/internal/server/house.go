@@ -1170,6 +1170,9 @@ func (a *App) registerHouse(rt *router) {
 		if str(b["coverTo"]) < str(b["coverFrom"]) {
 			return bad("The last sales day is before the first")
 		}
+		if err := c.assertOpen(str(b["depositDate"])); err != nil { // round 62: closed months
+			return err
+		}
 		if _, err := c.Run(`INSERT INTO bank_deposits (source, amount_cents, deposit_date, cover_from, cover_to, reference, note, created_by) VALUES (?,?,?,?,?,?,?,?)`, b["source"], b["amountCents"], b["depositDate"], b["coverFrom"], b["coverTo"], orNil(b["reference"]), orNil(b["note"]), c.U.ID); err != nil {
 			return err
 		}
@@ -1183,6 +1186,15 @@ func (a *App) registerHouse(rt *router) {
 		if err != nil {
 			return err
 		}
+		was, err := c.One(`SELECT deposit_date FROM bank_deposits WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if was != nil {
+			if err := c.assertOpen(str(was["deposit_date"])); err != nil { // round 62: closed months
+				return err
+			}
+		}
 		if _, err := c.Run(`DELETE FROM bank_deposits WHERE id = ?`, id); err != nil {
 			return err
 		}
@@ -1192,9 +1204,16 @@ func (a *App) registerHouse(rt *router) {
 		return c.OK()
 	})
 	rt.staff("POST /deposits/import", "owner", func(c *C) error {
-		var added int64
+		var added, skippedClosed int64
 		notes := []string{}
 		ins := func(amount any, d, from, to, ref, note, ext string) error {
+			// round 62: payouts that arrived in a closed month are left out
+			if msg, err := c.monthClosedFor(d); err != nil {
+				return err
+			} else if msg != "" {
+				skippedClosed++
+				return nil
+			}
 			r, err := c.Run(`INSERT OR IGNORE INTO bank_deposits (source, amount_cents, deposit_date, cover_from, cover_to, reference, note, external_id, created_by) VALUES ('card', ?, ?, ?, ?, ?, ?, ?, ?)`, amount, d, from, to, ref, note, ext, c.U.ID)
 			added += r.Changes
 			return err
@@ -1251,6 +1270,13 @@ func (a *App) registerHouse(rt *router) {
 					return err
 				}
 			}
+		}
+		if skippedClosed > 0 {
+			w := "payouts"
+			if skippedClosed == 1 {
+				w = "payout"
+			}
+			notes = append(notes, fmt.Sprintf("%d %s in a closed month left out.", skippedClosed, w))
 		}
 		if err := c.Audit("deposit.import", fmt.Sprintf("%d payouts", added)); err != nil {
 			return err

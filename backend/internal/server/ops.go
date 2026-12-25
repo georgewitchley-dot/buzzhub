@@ -710,6 +710,12 @@ func (a *App) registerOps(rt *router) {
 		if co := str(m["clock_out"]); co != "" && co <= str(m["clock_in"]) {
 			return bad("Clock-out must be after clock-in")
 		}
+		if err := c.assertOpenAt(s["clock_in"]); err != nil { // round 62: closed months
+			return err
+		}
+		if err := c.assertOpenAt(m["clock_in"]); err != nil { // round 62: closed months
+			return err
+		}
 		if _, err := c.Run(`UPDATE shifts SET clock_in=?, clock_out=?, break_minutes=?, edited_by=? WHERE id=?`, m["clock_in"], m["clock_out"], m["break_minutes"], c.U.ID, id); err != nil {
 			return err
 		}

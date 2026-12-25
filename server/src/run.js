@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, getJwtSecret, forEachLocation } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import { staffFromToken, SESSION_COOKIE } from './security.js';
 import { whosOn } from './timeclock.js';
 import { prepList } from './house.js';
@@ -155,6 +156,7 @@ export function registerRun({ app, staff, io, h }) {
     const s = getSettings();
     if (o.makegood_at) throw err('Already made good', 409);
     if (o.paid_at) throw err('This order is already paid; take care of it at the table', 409);
+    assertOpenOrder(o); // round 62
     let what;
     if (kind === 'item') {
       const m = db.prepare('SELECT * FROM menu_items WHERE id = ? AND active = 1').get(Number(s.makegood_item_id || 0)); if (!m) throw err('Pick the make-good dish in Settings first');

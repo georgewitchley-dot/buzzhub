@@ -3,6 +3,7 @@
 // for every void and comp with totals by person and by reason.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { assertOpen, assertOpenOrder } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { every } from './autopilot.js';
@@ -85,6 +86,7 @@ export function registerBooks({ staff, h }) {
     const b = bill(idParam(req));
     const p = parse(z.object({ paidOn: dayField('Pick a real date').optional(), amountCents: z.number().int().min(1).max(100_000_000).optional() }), req.body || {});
     const paidOn = p.paidOn || localToday(); const next = advance(b, b.next_due);
+    assertOpen(paidOn); // round 62
     db.transaction(() => {
       db.prepare('INSERT INTO recurring_paid (bill_id, due_on, paid_on, amount_cents, user_id, created_at) VALUES (?,?,?,?,?,?)').run(b.id, b.next_due, paidOn, p.amountCents ?? b.amount_cents, req.user.id, nowSql());
       db.prepare('UPDATE recurring_bills SET next_due = ? WHERE id = ?').run(next, b.id);
@@ -101,6 +103,7 @@ export function registerBooks({ staff, h }) {
     const p = db.prepare('SELECT * FROM recurring_paid WHERE id = ?').get(idParam(req)); if (!p) throw err('Not found', 404);
     const latest = db.prepare('SELECT id FROM recurring_paid WHERE bill_id = ? ORDER BY id DESC LIMIT 1').get(p.bill_id);
     if (latest.id !== p.id) throw err('Only the latest payment can be undone', 409);
+    assertOpen(p.paid_on); // round 62
     db.transaction(() => { db.prepare('DELETE FROM recurring_paid WHERE id = ?').run(p.id); db.prepare('UPDATE recurring_bills SET next_due = ? WHERE id = ?').run(p.due_on, p.bill_id); })();
     res.json({ ok: true });
   });
@@ -250,6 +253,7 @@ export function registerBooks({ staff, h }) {
     const b = parse(compSchema, req.body);
     if (o.status === 'void') throw err('That order is void', 409);
     if (o.paid_at) throw err('That order is paid. Refund it instead.', 409);
+    assertOpenOrder(o); // round 62: not on an order from a closed month
     const sub = db.prepare('SELECT COALESCE(SUM(qty * price_cents),0) c FROM order_items WHERE order_id = ?').get(o.id).c;
     const room = sub - Math.min(o.discount_cents, sub);
     if (room <= 0) throw err('Nothing left to comp', 409);

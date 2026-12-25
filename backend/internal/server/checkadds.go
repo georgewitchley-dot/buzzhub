@@ -299,6 +299,9 @@ func (a *App) registerCheckAdds(rt *router) {
 		if truthy(o["paid_at"]) {
 			return conflict("That order is paid")
 		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
+		}
 		bottles, guests, waive, note := i64(b["bottles"]), i64(b["cakeGuests"]), b["waive"] == true, str(b["note"])
 		if bottles != 0 && cork == 0 {
 			return bad("Corkage is off")

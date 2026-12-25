@@ -3,6 +3,7 @@
 // own stock, kept off kitchen screens and tickets), recipe change history, and the draft line cleaning log.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { recipeHooks } from './back.js';
@@ -104,6 +105,7 @@ export function registerOpsBook({ staff, h }) {
   staff.post('/orders/:id/tip-adjust', (req, res) => {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(idParam(req)); if (!o) throw err('Not found', 404);
     const b = parse(z.object({ tipCents: z.number().int().min(0).max(1_000_000), reason: z.enum(TIP_REASONS), note: z.string().trim().max(120).default('') }), req.body);
+    assertOpenOrder(o); // round 62: not on an order from a closed month
     const blocked = tipState(o, req.user); if (blocked) throw err(blocked, blocked.startsWith('Only the server') ? 403 : 409);
     const old = o.tip_cents || 0;
     if (b.tipCents === old) throw err('That is already the tip');

@@ -702,6 +702,15 @@
   "scope": "account"
  },
  {
+  "run": "accountant access cleanup",
+  "key": "accountant-access-cleanup",
+  "name": "Clear old accountant visits",
+  "desc": "Deletes the list of what accountants looked at after 180 days.",
+  "every": "24h",
+  "group": "Housekeeping",
+  "scope": "account"
+ },
+ {
   "run": "sent emails cleanup",
   "key": "sent-emails-cleanup",
   "name": "Clear old sent emails",

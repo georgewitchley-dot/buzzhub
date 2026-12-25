@@ -604,6 +604,9 @@ func (a *App) registerBooks(rt *router) {
 		if paidOn == "" {
 			paidOn = opsToday(c)
 		}
+		if err := c.assertOpen(paidOn); err != nil { // round 62: closed months
+			return err
+		}
 		amount := b["amount_cents"]
 		if v, ok := p["amountCents"]; ok {
 			amount = v
@@ -658,6 +661,9 @@ func (a *App) registerBooks(rt *router) {
 		}
 		if i64(latest["id"]) != i64(p["id"]) {
 			return conflict("Only the latest payment can be undone")
+		}
+		if err := c.assertOpen(str(p["paid_on"])); err != nil { // round 62: closed months
+			return err
 		}
 		if _, err := c.Run(`DELETE FROM recurring_paid WHERE id = ?`, p["id"]); err != nil {
 			return err
@@ -1044,6 +1050,9 @@ func (a *App) registerBooks(rt *router) {
 		}
 		if truthy(o["paid_at"]) {
 			return conflict("That order is paid. Refund it instead.")
+		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
 		}
 		sub, err := c.N(`SELECT COALESCE(SUM(qty * price_cents),0)::bigint c FROM order_items WHERE order_id = ?`, o["id"])
 		if err != nil {

@@ -1350,6 +1350,9 @@ func (a *App) registerCore(rt *router) {
 		if o == nil || str(o["status"]) == "paid" || str(o["status"]) == "void" {
 			return conflict("Order already closed")
 		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
+		}
 		tip := i64(b["tipCents"])
 		if truthy(o["prepaid"]) {
 			return conflict("This order was already paid online")
@@ -1457,6 +1460,9 @@ func (a *App) registerCore(rt *router) {
 		}
 		if o == nil || str(o["status"]) == "void" {
 			return conflict("Cannot void")
+		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
 		}
 		// books.js: the reason is checked before the void happens so a missing reason stops it
 		why, err := c.G("voidReason")

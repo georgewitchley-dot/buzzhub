@@ -2,6 +2,7 @@
 // (Bump bars, talking tickets, allergy check, area lists and pacing live with the area screens in kds.js.)
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, forEachLocation } from './db.js';
+import { assertOpenAt } from './monthclose.js';
 import { dayBounds } from './ops.js';
 import { whosOn } from './timeclock.js';
 import { priceLines, insertOrder } from './commerce.js';
@@ -158,6 +159,7 @@ export function registerPace({ app, staff, io, h }) {
   staff.put('/shifts/:id/declared-tips', mgr, (req, res) => {
     const { cents } = parse(z.object({ cents: z.number().int().min(0).max(1_000_000) }), req.body);
     const sh = db.prepare('SELECT * FROM shifts WHERE id = ?').get(Number(req.params.id)); if (!sh) throw err('Not found', 404);
+    assertOpenAt(sh.clock_in); // round 62
     db.prepare('UPDATE shifts SET declared_tips_cents = ? WHERE id = ?').run(cents, sh.id); audit(req.user, 'tips.declared_edit', `shift ${sh.id}: $${(cents / 100).toFixed(2)}`, clientIp(req)); notifyStaff('shifts'); res.json({ ok: true });
   });
   void wrap;

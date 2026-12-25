@@ -1424,6 +1424,9 @@ func (a *App) registerOwner(rt *router) {
 		if str(b["dueDate"]) < str(b["billDate"]) {
 			return bad("The due date is before the bill date")
 		}
+		if err := c.assertOpen(str(b["billDate"])); err != nil { // round 62: closed months
+			return err
+		}
 		if s, err := c.One(`SELECT 1 FROM suppliers WHERE id = ?`, b["supplierId"]); err != nil {
 			return err
 		} else if s == nil {
@@ -1458,6 +1461,18 @@ func (a *App) registerOwner(rt *router) {
 		if err != nil {
 			return err
 		}
+		was, err := c.One(`SELECT bill_date FROM supplier_bills WHERE id = ? AND status <> 'void'`, id)
+		if err != nil {
+			return err
+		}
+		if was != nil {
+			if err := c.assertOpen(str(was["bill_date"])); err != nil { // round 62: closed months
+				return err
+			}
+			if err := c.assertOpen(str(b["billDate"])); err != nil { // round 62: closed months
+				return err
+			}
+		}
 		if _, err := c.Run(`UPDATE supplier_bills SET supplier_id=?, po_id=?, number=?, bill_date=?, due_date=?, amount_cents=?, category=?, note=? WHERE id=? AND status <> 'void'`,
 			b["supplierId"], b["poId"], orNil(b["number"]), b["billDate"], b["dueDate"], b["amountCents"], b["category"], orNil(b["note"]), id); err != nil {
 			return err
@@ -1481,6 +1496,9 @@ func (a *App) registerOwner(rt *router) {
 		}
 		if bill == nil {
 			return conflict("This bill is not open")
+		}
+		if err := c.assertOpen(str(b["paidOn"])); err != nil { // round 62: closed months
+			return err
 		}
 		number := bill["number"]
 		v, err := c.ownerBillView(bill)
@@ -1525,6 +1543,15 @@ func (a *App) registerOwner(rt *router) {
 		id, err := c.ID()
 		if err != nil {
 			return err
+		}
+		was, err := c.One(`SELECT bill_date FROM supplier_bills WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if was != nil {
+			if err := c.assertOpen(str(was["bill_date"])); err != nil { // round 62: closed months
+				return err
+			}
 		}
 		r, err := c.Run(`UPDATE supplier_bills SET status = 'void' WHERE id = ? AND NOT EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = supplier_bills.id)`, id)
 		if err != nil {

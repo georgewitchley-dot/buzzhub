@@ -2,6 +2,7 @@
 // expiry, and delivery app payouts (paste the app's order report, enter each payout, see what doesn't add up).
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, localDateOf, forEachLocation } from './db.js';
+import { assertOpen } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 
@@ -135,6 +136,7 @@ export function registerSafety({ staff, h }) {
   staff.post('/delivery-apps/:id/orders', mgr, (req, res) => {
     const a = app(idParam(req));
     const { rows } = parse(z.object({ rows: z.array(rowSchema).min(1, 'Nothing to add').max(2000) }), req.body);
+    for (const r of rows) assertOpen(r.day); // round 62
     let added = 0; const now = nowSql();
     db.transaction(() => {
       const ins = db.prepare('INSERT OR IGNORE INTO app_orders (app_id, ref, day, subtotal_cents, tax_cents, tip_cents, commission_cents, fees_cents, adjust_cents, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
@@ -153,6 +155,7 @@ export function registerSafety({ staff, h }) {
   });
   staff.delete('/delivery-apps/:id/orders/:orderId', mgr, (req, res) => {
     const a = app(idParam(req)); const oid = Number(req.params.orderId);
+    const was = Number.isInteger(oid) ? db.prepare('SELECT day FROM app_orders WHERE id = ? AND app_id = ?').get(oid, a.id) : null; if (was) assertOpen(was.day); // round 62
     if (!Number.isInteger(oid) || !db.prepare('DELETE FROM app_orders WHERE id = ? AND app_id = ?').run(oid, a.id).changes) throw err('Not found', 404);
     notifyStaff('apppay'); res.json({ ok: true });
   });
