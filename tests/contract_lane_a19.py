@@ -219,7 +219,7 @@ same('mail1', 'reminders: the emails (to, subject, text with the amount owed)', 
 same('check_again', 'reminders: each step once', lambda v: v[1]['count'] == 0)
 same('mail_again', 'reminders: nothing sent again', lambda v: v == [])
 same('after1', 'reminders: what was sent shows on the invoice', lambda v: v['Office lunch'][1] == 'Reminders sent: day 7' and v['Team dinner'][1] == 'Reminders sent: day 14' and v['Team dinner'][2] is None)
-same('needs1', 'reminders: Needs you after the 14-day one', lambda v: len(v) == 1 and v[0][0] and v[0][1]['path'] == '/command/#sales')
+same('needs1', 'reminders: Needs you after the 14-day one', lambda v: len(v) == 1 and v[0][0] and v[0][1]['path'] == '/command/#sales/invoices')
 same('check2', 'reminders: two weeks late now, and back on for another', lambda v: v[1]['count'] == 2 and sorted(x['step'] for x in v[1]['sent']) == [3, 14])
 same('mail2', 'reminders: the second emails', lambda v: len(v) == 2)
 same('after2', 'reminders: "day 7, day 14"', lambda v: v['Office lunch'][1] == 'Reminders sent: day 7, day 14' and v['Garden party'][1] == 'Reminders sent: day 3')

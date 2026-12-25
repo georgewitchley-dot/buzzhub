@@ -224,7 +224,7 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.salesTaxDue ? h.salesTaxDue() : []) add(`salestax-${x.period}`, x.late ? 'urgent' : 'soon', x.title, x.text, now, 'sales/tax');
     for (const x of h.templateAutoSkipped ? h.templateAutoSkipped() : []) add(`template-auto-${x.id}`, 'soon', x.title, x.detail, now, 'store');
     for (const x of h.equipClaimsStale ? h.equipClaimsStale() : []) add(`eq-claim-${x.id}`, 'soon', x.title, x.detail, now, 'store/equipment');
-    for (const x of h.invoicesOverdue ? h.invoicesOverdue() : []) add(`inv-overdue-${x.id}`, 'soon', x.title, x.detail, now, 'sales');
+    for (const x of h.invoicesOverdue ? h.invoicesOverdue() : []) add(`inv-overdue-${x.id}`, 'soon', x.title, x.detail, now, 'sales/invoices');
     for (const x of h.overContractRecent ? h.overContractRecent() : []) add(`over-contract-${x.poId}`, 'soon', `${x.supplier} charged more than agreed`, `${x.text} See Purchasing, Supplier contracts.`, now, 'store/suppliers');
     for (const x of h.poLateList ? h.poLateList() : []) add(`po-late-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
     const mailFail = h.emailsFailing ? h.emailsFailing() : null;

@@ -529,7 +529,7 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		return nil, nil, err
 	}
 	for _, x := range invOverdue {
-		add(fmt.Sprintf("inv-overdue-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "sales")
+		add(fmt.Sprintf("inv-overdue-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "sales/invoices")
 	}
 	overContract, err := c.supplierscoreOverRecent()
 	if err != nil {

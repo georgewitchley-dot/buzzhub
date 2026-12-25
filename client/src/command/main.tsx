@@ -60,7 +60,7 @@ const ICON: Record<string, string> = {
 type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
-  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ['invoices', 'Invoices'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
   { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['emails', 'Emails'], ['equipment', 'Equipment'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
@@ -1235,6 +1235,32 @@ function EquipmentCard() {
     </section>
   );
 }
+function InvoicesCard() {
+  const { d, msg } = useLoad('/staff/invoices', 'invoices');
+  const today = new Date().toLocaleDateString('en-CA');
+  const open = d ? d.invoices.filter((i: any) => ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.dueCents > 0) : [];
+  const late = open.filter((i: any) => i.due_date && i.due_date < today);
+  const owed = open.reduce((a: number, i: any) => a + i.dueCents, 0);
+  const lateOwed = late.reduce((a: number, i: any) => a + i.dueCents, 0);
+  const credited = d ? d.invoices.reduce((a: number, i: any) => a + (i.creditedCents || 0), 0) : 0;
+  const steps = (i: any) => { try { const x = JSON.parse(i.reminders_sent || '[]'); return x.length ? `day ${x.join(', day ')}` : ''; } catch { return ''; } };
+  return (
+    <section className="card"><h2>Invoices <small>{d ? `${open.length} open` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && <p className={late.length ? 'warn-t' : 'row-m'}>{open.length === 0 ? 'Nothing owed on invoices.' : `${money(owed)} owed on ${open.length} invoice${open.length === 1 ? '' : 's'}${late.length ? `, ${money(lateOwed)} of it past due on ${late.length}` : ', none past due'}.`}</p>}
+      {open.length > 0 && <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Client</th><th>Invoice</th><th>Due</th><th>Owed</th><th>Reminders</th></tr></thead>
+        <tbody>{[...late, ...open.filter((i: any) => !late.includes(i))].slice(0, 12).map((i: any) => (
+          <tr key={i.id}><td>{i.customer_name}</td><td>{i.title}</td><td className={late.includes(i) ? 'warn-t' : ''}>{i.due_date || '—'}</td><td>{money(i.dueCents)}</td>
+            <td className="row-m">{i.remind === 0 ? 'Off' : steps(i) || '—'}</td></tr>
+        ))}</tbody>
+      </table></div>}
+      {d && credited > 0 && <p className="row-m">Credit notes on the last 200 invoices: {money(credited)}.</p>}
+      <p className="row-m">Payments, credits and reminders are on the Invoices page in the staff app.</p>
+    </section>
+  );
+}
 function StuckRefunds() {
   const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
   const { d, msg } = useLoad(`/staff/refunds/stuck?r=${n}`, 'stuck refunds');
@@ -1616,6 +1642,7 @@ function Store({ d, section }: any) {
   if (section === 'emails') return <EmailsCard />;
   if (section === 'equipment') return <EquipmentCard />;
   if (section === 'tax') return <SalesTaxFiling />;
+  if (section === 'invoices') return <InvoicesCard />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {
