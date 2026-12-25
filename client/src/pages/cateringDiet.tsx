@@ -71,3 +71,63 @@ export function dietPreview(f: DietForm): { dietaryText: string | null; dietaryA
   const counts = DIET_KEYS.filter(([k]) => d[k] > 0).map(([k, label]) => `${d[k]} ${label.toLowerCase()}`).join(', ');
   return { dietaryText: [counts, d.other ? `Other: ${d.other}` : ''].filter(Boolean).join('. '), dietaryAllergy: d.nutAllergy > 0 || /allerg/i.test(d.other) };
 }
+
+/* ---------------- round 62: allergy check on catering events and the day's dietary totals ---------------- */
+const RED = '#b91c1c';
+
+/** What each dietary need can't have (same as the server's caterallergy). */
+const NEEDS: [string, string, string[]][] = [['nutAllergy', 'nut-free', ['tree nuts', 'peanuts']], ['glutenFree', 'gluten-free', ['wheat']], ['dairyFree', 'dairy-free', ['milk']],
+  ['vegan', 'vegan', ['milk', 'eggs', 'fish', 'shellfish']], ['vegetarian', 'vegetarian', ['fish', 'shellfish']]];
+const andList = (a: string[]) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+
+/** The warnings and the "no allergen info" note for dishes not saved yet (the Scale for catering sheet), worked out like
+ *  the server does once the event is set aside. dishes: [{ name, allergens, noAllergenInfo }]. */
+export function allergyPreview(dishes: any[], f: DietForm): { dietaryWarnings: any[]; allergyNote: string | null } {
+  const d = dietBody(f).value;
+  if (!d) return { dietaryWarnings: [], allergyNote: null };
+  const out: any[] = [];
+  for (const [k, label, bad] of NEEDS) {
+    const n = d[k];
+    if (!(n > 0)) continue;
+    for (const x of dishes) {
+      const found = bad.filter((a) => (x.allergens || []).includes(a));
+      if (!found.length) continue;
+      const who = k === 'vegan' || k === 'vegetarian' ? `${n} guest${n === 1 ? ' is' : 's are'} ${label}` : `${n} guest${n === 1 ? ' needs' : 's need'} ${label}`;
+      out.push({ need: k, dish: x.name, allergen: andList(found), text: `${who}; ${x.name} contains ${andList(found)}` });
+    }
+  }
+  const none = dishes.filter((x) => x.noAllergenInfo).length;
+  return { dietaryWarnings: out, allergyNote: none ? `${none} dish${none === 1 ? ' has' : 'es have'} no allergen info` : null };
+}
+
+/** The allergy warnings on an event or prep group, in red, and the "no allergen info" note. */
+export function AllergyWarnings({ x, style, event }: { x: any; style?: CSSProperties; event?: boolean }) {
+  const w = x?.dietaryWarnings || [];
+  if (!w.length && !x?.allergyNote) return null;
+  return (
+    <div className="allergy-warnings" style={{ fontSize: 13, ...style }}>
+      {w.length > 0 && <div style={{ color: RED, fontWeight: 700, border: `2px solid ${RED}`, borderRadius: 6, padding: '4px 8px' }}>
+        <div>ALLERGY CHECK</div>
+        <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>{w.map((a: any, i: number) => <li key={i}>{event && a.event ? `${a.event}: ` : ''}{a.text}</li>)}</ul>
+      </div>}
+      {x.allergyNote && <div className="dim" style={{ marginTop: 4 }}>{x.allergyNote}. Mark allergens on those dishes in Menu details.</div>}
+    </div>
+  );
+}
+
+/** "Dietary today": the day's totals across all catering events on the prep list (allergies in red). */
+export function DietTotals({ t, style }: { t: any; style?: CSSProperties }) {
+  if (!t) return null;
+  return (
+    <section className="panel diet-totals" style={{ marginBottom: 12, ...(t.allergy ? { border: `2px solid ${RED}` } : {}), ...style }}>
+      <div className="panel-h"><h3 className="grow">Dietary today</h3><span className="dim" style={{ fontSize: 13 }}>{t.guestsText}</span></div>
+      <div className="panel-b" style={{ display: 'grid', gap: 6 }}>
+        <div style={{ fontSize: 15 }}>
+          {DIET_KEYS.map(([k, label]) => <span key={k} className="chip" style={{ marginRight: 6, ...(k === 'nutAllergy' && t[k] > 0 ? { color: RED, fontWeight: 700 } : {}) }}>{label}: {t[k]}</span>)}
+        </div>
+        {t.other.length > 0 && <ul style={{ margin: 0, paddingLeft: 18 }}>{t.other.map((o: any, i: number) => <li key={i} style={o.allergy ? { color: RED, fontWeight: 700 } : undefined}>{o.event}: {o.text}</li>)}</ul>}
+        <AllergyWarnings x={{ dietaryWarnings: t.warnings }} event />
+      </div>
+    </section>
+  );
+}

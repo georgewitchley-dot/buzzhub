@@ -8,7 +8,7 @@ import { TempOverdue } from './Upkeep';
 import { LangSwitch, useLang } from '../i18n';
 import { printPage } from '../printing';
 import { CateringNeeds } from './CateringPrep';
-import { DietLine } from './cateringDiet';
+import { AllergyWarnings, DietLine, DietTotals } from './cateringDiet';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
 const whenLocal = (sl) => { const [d, t] = sl.split(' '); return `${new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
@@ -388,6 +388,7 @@ export function Prep() {
         <input className="input" type="date" style={{ width: 160 }} value={date || d.date} onChange={(e) => setDate(e.target.value)} aria-label="Day" />
         <button className="btn" onClick={() => printPage('Report')}><Icon name="print" size={16} />Print</button>
       </PageHead>
+      <DietTotals t={d.dietaryTotals} />
       <div className="grid-2">
         <section className="panel"><div className="panel-h"><h3>Make</h3></div>
           {d.items.length === 0 ? <div className="panel-b muted">Nothing to prep yet.</div> : <table className="list"><thead><tr><th>Item</th><th>Usually sell</th><th>Prep</th><th>Done</th></tr></thead><tbody>{d.items.map((i) => <tr key={i.id}><td>{i.name}<div className="dim" style={{ fontSize: 12 }}>{i.category}</div></td><td className="num muted">{i.avg}</td><td className="num"><b>{i.prep}</b></td><td><input type="checkbox" aria-label={`${i.name} prepped`} /></td></tr>)}</tbody></table>}
@@ -399,6 +400,7 @@ export function Prep() {
       {d.cateringNeeds?.events.length > 0 && <CateringNeeds n={d.cateringNeeds} />}
       {(d.catering || []).map((g: any) => <section key={g.holdId} className="panel" style={{ marginTop: 16 }}><div className="panel-h"><h3 className="grow">{g.title}</h3><span className="chip blue">{g.dayBefore ? 'Event is the next day' : 'Event day'}</span></div>
         <DietLine x={g} red style={{ margin: '6px 12px' }} />
+        <AllergyWarnings x={g} style={{ margin: '6px 12px' }} />
         <table className="list"><thead><tr><th>Ingredient</th><th>Amount</th><th>Done</th></tr></thead><tbody>{g.lines.map((l: any) => <tr key={l.id}><td>{l.name}</td><td className="num">{l.qty} {l.unit}</td><td>{l.doneBy ? <span className="chip teal">Done · {l.doneBy}</span> : <input type="checkbox" aria-label={`${l.name} for ${g.name} prepped`} />}</td></tr>)}</tbody></table></section>)}
     </>
   );

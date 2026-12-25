@@ -1,6 +1,7 @@
 // Recipe scaling for catering: scale one or more dishes to a number of portions or guests, using the recipe card yield
 // (item_recipes for the ingredients, recipe_cards for yield, prep time and steps). Gives each dish's scaled ingredients,
 // one combined shopping list, friendly units, ingredient cost, total cost and cost per portion. No tables of its own.
+import { dishAllergyInfo } from './caterallergy.js';
 import { z } from 'zod';
 import { db } from './db.js';
 import { heldMap } from './caterhold.js';
@@ -91,7 +92,7 @@ export function registerRecipeScale({ staff, h }) {
       items.push({ itemId: m.id, name: m.name, category: m.category, priceCents: m.price_cents, portions: l.portions, hasRecipe: has, flag: has ? null : 'No recipe yet',
         hasCard: Boolean(c), yieldQty, yieldUnit: c ? c.yield_unit : 'portion', batches: r2(factor),
         prepMinutes: c ? c.prep_minutes : null, totalPrepMinutes: c && c.prep_minutes !== null ? Math.round(c.prep_minutes * factor) : null,
-        steps: steps.map((s) => s.text), notes: c?.notes || '', ingredients: lines,
+        steps: steps.map((s) => s.text), notes: c?.notes || '', ingredients: lines, ...dishAllergyInfo(m.id),
         costCents: has ? costCents : null, costPerPortionCents: has ? Math.round(costCents / l.portions) : null });
     }
     const open = openOrders();

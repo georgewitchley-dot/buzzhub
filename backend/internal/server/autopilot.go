@@ -435,6 +435,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range catReqs {
 		add(fmt.Sprintf("cat-request-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store/catering")
 	}
+	catAllergy, err := c.caterallergyDue()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range catAllergy {
+		add(fmt.Sprintf("cat-allergy-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store/catering")
+	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {
 		return nil, nil, err
