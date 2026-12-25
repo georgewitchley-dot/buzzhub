@@ -492,6 +492,17 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add(fmt.Sprintf("cert-renewal-%d", i64(x["id"])), "soon", fmt.Sprintf("%s sent a renewed %s", str(x["name"]), str(x["kind"])),
 			fmt.Sprintf("New expiry date %s. Check the photo, then approve it on the Certificates page.", str(x["expires"])), now, "store")
 	}
+	taxdue, err := c.taxfilingDue()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range taxdue {
+		sev := "soon"
+		if x["late"] == true {
+			sev = "urgent"
+		}
+		add("salestax-"+str(x["period"]), sev, str(x["title"]), str(x["text"]), now, "sales")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

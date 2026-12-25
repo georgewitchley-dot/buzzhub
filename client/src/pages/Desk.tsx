@@ -126,6 +126,7 @@ export function SalesTax() {
         <a className="btn" href={`/api/staff/reports/sales-tax?${qs}&format=csv`}>Download CSV</a>
       </PageHead>
       {err && <div className="panel empty"><b>{err}</b></div>}
+      <TaxFiling />
       {d && <>
         <div className="print-only" style={{ marginBottom: 8 }}><b>{settings.business_name}</b>: sales tax, {monthName(d.from)} to {monthName(d.to)}</div>
         <div className="kpis" style={{ marginBottom: 18 }}>
@@ -145,6 +146,57 @@ export function SalesTax() {
         <p className="dim" style={{ fontSize: 12.5 }}>{d.note}{d.serviceTaxed ? ' Catering tax includes the tax on service charges.' : ''} Tips and service fees on orders are not counted as taxable sales. This report helps you file; it isn't tax advice.</p>
       </>}
     </div>
+  );
+}
+
+/* Filing reminders (round 58): how often sales tax is filed and the day it is due, the next due date with the tax
+   collected, and "Mark as filed" (owners). GET /staff/reports/sales-tax/periods, POST /staff/reports/sales-tax/filed. */
+const FILING = [['off', 'Off'], ['monthly', 'Every month'], ['quarterly', 'Every quarter'], ['yearly', 'Every year']] as const;
+const dueWhen = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : `${-n} day${n === -1 ? '' : 's'} ago`);
+function TaxFiling() {
+  const toast = useToast();
+  const { settings, reloadSettings, user } = useCC() as any; const cur = settings.currency;
+  const owner = user?.role === 'owner';
+  const [d, reload] = useLive(['orders', 'menu'], () => api('/staff/reports/sales-tax/periods').catch(() => null), [settings.sales_tax_filing, settings.sales_tax_due_day]);
+  const [all, setAll] = useState(false);
+  const save = async (body: any) => {
+    try { await api('/staff/settings', { method: 'PUT', body }); toast('Saved.', 'ok'); reloadSettings?.(); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const filed = async (p: any) => {
+    if (!confirm(`Mark sales tax for ${p.label} (${money(p.taxCents, cur)}) as filed?`)) return;
+    try { await api('/staff/reports/sales-tax/filed', { method: 'POST', body: { period: p.period } }); toast(`${p.label} marked as filed.`, 'ok'); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const mode = settings.sales_tax_filing || 'off';
+  const day = Number(settings.sales_tax_due_day || 20);
+  const n = d?.next;
+  const tone = (p: any) => (p.status === 'filed' ? 'teal' : p.status === 'late' ? 'rose' : p.status === 'due' ? 'amber' : '');
+  const word = (p: any) => (p.status === 'filed' ? 'Filed' : p.status === 'open' ? 'Still running' : p.status === 'late' ? 'Late' : p.status === 'due' ? 'Due soon' : 'Not filed');
+  return (
+    <section className="panel no-print" style={{ marginBottom: 18 }}>
+      <div className="panel-h"><h3 className="grow">Filing</h3>
+        <select className="input" style={{ width: 160, height: 34 }} value={mode} onChange={(e) => save({ sales_tax_filing: e.target.value })} aria-label="How often you file sales tax">
+          {FILING.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        {mode !== 'off' && <label className="row" style={{ gap: 6, fontSize: 14 }}>Due on day
+          <select className="input" style={{ width: 70, height: 34 }} value={day} onChange={(e) => save({ sales_tax_due_day: e.target.value })} aria-label="Day of the month it is due">
+            {Array.from({ length: 28 }, (_, i) => i + 1).map((x) => <option key={x} value={x}>{x}</option>)}</select>of the next month</label>}
+      </div>
+      <div className="panel-b stack">
+        {mode === 'off' ? <span className="muted">Pick how often you file sales tax and we will remind you 5 days before it is due and on the day, with the tax you collected.</span>
+          : n && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <div className="grow"><b style={{ fontSize: 17 }}>{n.label}: {money(n.taxCents, cur)}</b>
+              <div className="dim" style={{ fontSize: 13 }}>{n.ended ? `Due ${n.dueLabel} (${dueWhen(n.daysLeft)}).` : `So far. Due ${n.dueLabel}, after the period ends.`}</div></div>
+            {n.status !== 'open' && <span className={`chip ${tone(n)}`}>{word(n)}</span>}
+            {owner && n.ended && !n.filed && <button className="btn primary" onClick={() => filed(n)}>Mark as filed</button>}
+          </div>}
+        {mode !== 'off' && d?.periods?.length > 0 && <>
+          <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setAll(!all)}>{all ? 'Hide earlier periods' : 'Earlier periods'}</button>
+          {all && <table className="list"><thead><tr><th>Period</th><th>Due</th><th>Tax collected</th><th></th><th></th></tr></thead>
+            <tbody>{d.periods.map((p: any) => <tr key={p.period} title={p.text}><td>{p.label}</td><td className="muted">{p.dueLabel}</td><td className="num">{money(p.taxCents, cur)}</td>
+              <td>{p.status !== 'open' && <span className={`chip ${tone(p)}`}>{word(p)}</span>}{p.filed && p.filedBy && <div className="dim" style={{ fontSize: 11.5 }}>by {p.filedBy}</div>}</td>
+              <td>{owner && p.ended && !p.filed && <button className="btn sm" onClick={() => filed(p)}>Mark as filed</button>}</td></tr>)}</tbody></table>}
+        </>}
+      </div>
+    </section>
   );
 }
 

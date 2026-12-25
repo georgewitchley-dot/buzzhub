@@ -9,7 +9,9 @@
 //   sales reports do; sales and tax are not reduced by them;
 // - catering: events (catering_holds) that took place that month (held, used or let go, not released; the event day is
 //   today or earlier) with sales tax added, counted in the event's month: the amount taxed (the price, plus the service
-//   charge when catering_service_taxed is on) and the tax (caterhold.js cateringTaxOf, the same sum as the invoice);
+//   charge when catering_service_taxed is on) and the tax (caterhold.js cateringTaxOf, the same sum as the invoice but at
+//   the rate in effect on the event day, from settings_history, so it agrees with the month's rate column; the invoice
+//   and hold pages keep showing today's rate);
 // - the tax rate(s) in effect: the tax_rate setting at the start of the month (from settings_history) and any rate it
 //   was changed to during the month.
 import { db, getSettings, localToday } from './db.js';
@@ -63,13 +65,6 @@ export function salesTaxReport(from, to, today = localToday()) {
     const x = byMonth[String(r.d).slice(0, 7)]; if (!x) continue;
     x.refunds += Number(r.n); x.refundsCents += Number(r.c);
   }
-  for (const h of db.prepare(`SELECT * FROM catering_holds WHERE status IN ('held','used','expired') AND add_tax = 1 AND price_cents IS NOT NULL
-    AND event_date >= ? AND event_date <= ? AND event_date <= ? ORDER BY event_date, id`).all(a, z, today)) {
-    const x = byMonth[h.event_date.slice(0, 7)]; if (!x) continue;
-    const t = cateringTaxOf(h);
-    if (!t.taxCents) continue;
-    x.cateringEvents += 1; x.cateringTaxableCents += t.taxableCents; x.cateringTaxCents += t.taxCents;
-  }
   // the tax rate at the start of each month, and any rate it was changed to during the month
   const changes = db.prepare("SELECT localdate(at) d, old_value, new_value FROM settings_history WHERE key = 'tax_rate' ORDER BY id").all();
   const current = rateNum(s.tax_rate) ?? 0;
@@ -78,6 +73,13 @@ export function salesTaxReport(from, to, today = localToday()) {
     if (r === undefined) r = changes.length ? changes[0].old_value : s.tax_rate;
     return rateNum(r) ?? current;
   };
+  for (const h of db.prepare(`SELECT * FROM catering_holds WHERE status IN ('held','used','expired') AND add_tax = 1 AND price_cents IS NOT NULL
+    AND event_date >= ? AND event_date <= ? AND event_date <= ? ORDER BY event_date, id`).all(a, z, today)) {
+    const x = byMonth[h.event_date.slice(0, 7)]; if (!x) continue;
+    const t = cateringTaxOf(h, rateAt(h.event_date)); // the rate in effect on the event day
+    if (!t.taxCents) continue;
+    x.cateringEvents += 1; x.cateringTaxableCents += t.taxableCents; x.cateringTaxCents += t.taxCents;
+  }
   const all = [];
   for (const x of months) {
     const rs = [rateAt(`${x.month}-01`)];
@@ -97,7 +99,7 @@ export function salesTaxReport(from, to, today = localToday()) {
   const span = from === to ? label(from) : `${label(from)} to ${label(to)}`;
   return { from, to, rate: current, serviceTaxed: s.catering_service_taxed === '1', months, totals,
     text: `${span}: taxable sales ${usd(totals.totalTaxableCents)}, tax collected ${usd(totals.taxCents)} (orders ${usd(totals.orderTaxCents)}, catering ${usd(totals.cateringTaxCents)}).`,
-    note: 'Paid orders after discounts, voids left out. Refunds are listed apart, as on the daily report; sales and tax are not reduced by them. Catering events count in the month of the event when sales tax is added to them.' };
+    note: 'Paid orders after discounts, voids left out. Refunds are listed apart, as on the daily report; sales and tax are not reduced by them. Catering events count in the month of the event when sales tax is added to them, at the tax rate in effect on the event day.' };
 }
 
 /** The report as CSV. */

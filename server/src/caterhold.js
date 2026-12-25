@@ -178,7 +178,8 @@ function taxRate() {
 /** Whether sales tax also goes on the service charge (catering_service_taxed setting, off by default). */
 const serviceTaxed = () => getSettings().catering_service_taxed === '1';
 /** Sales tax on a price, worked out like orders do: on the price, plus the service charge when serviceTaxed(). */
-const taxOn = (h, price) => (h.add_tax === 1 && price ? Math.round(((price + (serviceTaxed() ? serviceOn(h, price) : 0)) * taxRate()) / 100) : 0);
+// rate: the tax rate to use (the sales tax report passes the rate in effect on the event day; everything else uses today's)
+const taxOn = (h, price, rate = taxRate()) => (h.add_tax === 1 && price && rate > 0 ? Math.round(((price + (serviceTaxed() ? serviceOn(h, price) : 0)) * rate) / 100) : 0);
 /** A percent column (service charge, suggested gratuity) as a number, 0 when unset. */
 const pctOf = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
 /** The service charge on a price, worked out like the auto-gratuity on orders (no sales tax on it). */
@@ -198,10 +199,11 @@ function pctField(v, what) {
   if (!(v >= 0 && v <= 30)) throw err(`Keep the ${what} between 0% and 30%`);
   return r2(v);
 }
-/** The amount sales tax is worked on (the price, plus the service charge when taxed) and the tax, for the sales tax report. */
-export function cateringTaxOf(h) {
+/** The amount sales tax is worked on (the price, plus the service charge when taxed) and the tax, for the sales tax report.
+ * rate: the tax rate in effect on the event day (default today's rate, as the invoice shows). */
+export function cateringTaxOf(h, rate = taxRate()) {
   const price = h.price_cents ?? null;
-  const tax = taxOn(h, price);
+  const tax = taxOn(h, price, rate);
   return { taxableCents: tax ? price + (serviceTaxed() ? serviceOn(h, price) : 0) : 0, taxCents: tax };
 }
 /** The price, service charge and sales tax (when added), payments (first one is the deposit) and balance owed of one hold. */

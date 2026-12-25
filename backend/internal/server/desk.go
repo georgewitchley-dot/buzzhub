@@ -226,7 +226,9 @@ func (c *C) deskRotation() (M, error) {
 
 /* ---------- sales tax ---------- */
 
-var deskTaxKeys = []string{"orders", "grossCents", "discountCents", "netCents", "taxableCents", "exemptCents", "taxCents", "tipsCents", "feesCents", "refundsCents"}
+var deskTaxKeys = []string{"orders", "grossCents", "discountCents", "netCents", "taxableCents", "exemptCents", "taxCents", "tipsCents", "feesCents", "refunds", "refundsCents", "refundSalesCents", "refundTaxCents"}
+
+const deskTaxNote = "Refunds count in the month they were given; sales and tax are not reduced by them. A refund is recorded as one amount, so its tax is worked out from its order: the refund times the order's tax divided by the order's total, rounded to the cent (refunded sales the same way from the order's sales after discounts)."
 
 func (c *C) deskSalesTax(from, to string) (M, error) {
 	a, _ := deskDayBounds(from, c.deskTZ())
@@ -241,22 +243,68 @@ func (c *C) deskSalesTax(from, to string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The Node queries for refunds and invoice payments read a created_at column those tables
-	// don't have, so they always fail and count 0 there; this keeps the same answer.
+	// Refunds count in the month they were given (refunds.at, the same fixed offset as the orders). A refund is one
+	// amount, so its tax is worked out from its order: refund x order tax / order total, rounded to the cent, and its
+	// sales the same way from the order's sales after discounts. Sales and tax are not reduced by them.
+	type rfm struct{ n, c, sales, tax int64 }
+	rf := map[string]*rfm{}
+	rrows, err := c.All(`SELECT substr(datetime(r.at, '`+fmt.Sprintf("%d", off)+` minutes'),1,7) AS month, r.amount_cents amt, o.subtotal_cents sub, o.discount_cents disc, o.tax_cents tax, o.total_cents total
+    FROM refunds r LEFT JOIN orders o ON o.id = r.order_id WHERE r.at >= ? AND r.at < ? ORDER BY r.id`, a, z2)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rrows {
+		k := str(r["month"])
+		x := rf[k]
+		if x == nil {
+			x = &rfm{}
+			rf[k] = x
+		}
+		amt, total := i64(r["amt"]), i64(r["total"])
+		x.n++
+		x.c += amt
+		if total > 0 {
+			x.sales += roundJS(float64(amt*(i64(r["sub"])-i64(r["disc"]))) / float64(total))
+			x.tax += roundJS(float64(amt*i64(r["tax"])) / float64(total))
+		}
+	}
+	// The Node query for invoice payments reads a created_at column that table doesn't have, so it always fails and
+	// counts 0 there; this keeps the same answer.
+	byM := map[string]M{}
+	keys := []string{}
+	for _, r := range rows {
+		byM[str(r["month"])] = r
+		keys = append(keys, str(r["month"]))
+	}
+	for k := range rf {
+		if byM[k] == nil {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
 	months := []M{}
 	totals := M{}
 	for _, k := range deskTaxKeys {
 		totals[k] = int64(0)
 	}
-	for _, r := range rows {
-		m := M{"month": r["month"], "orders": i64(r["n"]), "grossCents": i64(r["gross"]), "discountCents": i64(r["disc"]), "netCents": i64(r["gross"]) - i64(r["disc"]),
-			"taxableCents": i64(r["taxable"]), "exemptCents": i64(r["exempt"]), "taxCents": i64(r["tax"]), "tipsCents": i64(r["tips"]), "feesCents": i64(r["fees"]), "refundsCents": int64(0)}
+	for _, k := range keys {
+		r := byM[k]
+		if r == nil {
+			r = M{}
+		}
+		f := rf[k]
+		if f == nil {
+			f = &rfm{}
+		}
+		m := M{"month": k, "orders": i64(r["n"]), "grossCents": i64(r["gross"]), "discountCents": i64(r["disc"]), "netCents": i64(r["gross"]) - i64(r["disc"]),
+			"taxableCents": i64(r["taxable"]), "exemptCents": i64(r["exempt"]), "taxCents": i64(r["tax"]), "tipsCents": i64(r["tips"]), "feesCents": i64(r["fees"]),
+			"refunds": f.n, "refundsCents": f.c, "refundSalesCents": f.sales, "refundTaxCents": f.tax}
 		months = append(months, m)
 		for _, k := range deskTaxKeys {
 			totals[k] = totals[k].(int64) + m[k].(int64)
 		}
 	}
-	return M{"from": from, "to": to, "rate": deskNum(c.S()["tax_rate"]), "months": months, "totals": totals, "invoicePaymentsCents": int64(0)}, nil
+	return M{"from": from, "to": to, "rate": deskNum(c.S()["tax_rate"]), "months": months, "totals": totals, "invoicePaymentsCents": int64(0), "note": deskTaxNote}, nil
 }
 
 /* ---------- cash flow ---------- */
@@ -961,9 +1009,9 @@ func (a *App) registerDesk(rt *router) {
 		}
 		if c.Q("format") == "csv" {
 			m := func(v any) string { return dollars(v.(int64)) }
-			lines := []string{"Month,Orders,Gross sales,Discounts,Net sales,Taxable sales,Non-taxable sales,Tax collected,Tips,Fees,Refunds"}
+			lines := []string{"Month,Orders,Gross sales,Discounts,Net sales,Taxable sales,Non-taxable sales,Tax collected,Tips,Fees,Refunds,Refunded sales,Refunded tax"}
 			row := func(label string, x M) string {
-				return strings.Join([]string{label, itoa(x["orders"].(int64)), m(x["grossCents"]), m(x["discountCents"]), m(x["netCents"]), m(x["taxableCents"]), m(x["exemptCents"]), m(x["taxCents"]), m(x["tipsCents"]), m(x["feesCents"]), m(x["refundsCents"])}, ",")
+				return strings.Join([]string{label, itoa(x["orders"].(int64)), m(x["grossCents"]), m(x["discountCents"]), m(x["netCents"]), m(x["taxableCents"]), m(x["exemptCents"]), m(x["taxCents"]), m(x["tipsCents"]), m(x["feesCents"]), m(x["refundsCents"]), m(x["refundSalesCents"]), m(x["refundTaxCents"])}, ",")
 			}
 			for _, x := range r["months"].([]M) {
 				lines = append(lines, row(str(x["month"]), x))

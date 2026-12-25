@@ -98,6 +98,7 @@ import { registerCaterHold } from './caterhold.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
 import { registerSalesTaxReport } from './salestax.js';
+import { registerTaxFiling } from './taxfiling.js';
 import { registerPriceSchedule } from './priceschedule.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
@@ -775,6 +776,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_review_ask_days: z.coerce.number().int().min(0).max(30),
     catering_quote_valid_days: z.coerce.number().int().min(0).max(365),
     catering_quote_followup_days: z.coerce.number().int().min(0).max(60),
+    sales_tax_filing: z.enum(['off', 'monthly', 'quarterly', 'yearly']),
+    sales_tax_due_day: z.coerce.number().int().min(1).max(28),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1519,6 +1522,7 @@ registerCaterHold({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });
 registerSalesTaxReport({ staff, h: G });
+registerTaxFiling({ staff, h: G });
 registerPriceSchedule({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });

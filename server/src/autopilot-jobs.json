@@ -486,6 +486,15 @@
   "scope": "account"
  },
  {
+  "run": "sales tax reminder",
+  "key": "sales-tax-reminder",
+  "name": "Sales tax reminder",
+  "desc": "When sales tax filing reminders are on, tells owners 5 days before and on the day sales tax is due, with the tax collected for the period.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",
