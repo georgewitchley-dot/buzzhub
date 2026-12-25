@@ -3,6 +3,8 @@
 // total changes later the client can accept the new total. When the business asks for acceptance before payment, the
 // pay button only shows once the quote is accepted. A quote not yet accepted shows "Valid until <day>"; after that day
 // it says the quote has expired and to contact the business, and it can't be accepted.
+// When something on the quote changed since the client last looked (or since they accepted), a "What changed since you
+// last looked" box lists it above Accept (changes from GET /api/catering-quote/:token).
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, applyAccent, money } from '../lib';
@@ -49,6 +51,13 @@ export default function CateringQuote() {
           {v.deposit.dueCents > 0 && <div style={{ fontSize: 14 }}>Deposit to confirm the booking: <b>{m(v.deposit.dueCents)}</b> ({v.deposit.pct}%), due by {longDay(v.deposit.dueOn)}.</div>}
           {v.validUntil && !v.expired && !acc && <div style={{ fontSize: 14 }}>This quote is valid until <b>{longDay(v.validUntil)}</b>.</div>}
         </div>
+
+        {v.changes?.length > 0 && <div className="card" style={{ width: '100%', marginTop: 12, textAlign: 'left', borderColor: 'var(--accent)' }}>
+          <b>What changed since you last looked</b>
+          <table className="list" style={{ width: '100%', marginTop: 6 }}><thead><tr><th /><th>Was</th><th>Now</th></tr></thead><tbody>
+            {v.changes.map((c: any) => <tr key={c.what}><td>{c.what}</td><td className="num muted">{c.was}</td><td className="num"><b>{c.now}</b></td></tr>)}
+          </tbody></table>
+        </div>}
 
         {v.expired && <div className="card" style={{ width: '100%', marginTop: 12, textAlign: 'left' }}>
           <b>This quote has expired</b>

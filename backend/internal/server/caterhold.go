@@ -416,6 +416,9 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	}
 	c.catquoteTermsView(v, h, today)
 	v["quoteFollowupAt"], v["quoteFollowupEmailed"] = orNil(h["quote_followup_at"]), i64(h["quote_followup_emailed"]) == 1
+	if err := c.quoteseenViewOf(v, h["id"]); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
