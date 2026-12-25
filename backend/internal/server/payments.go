@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -88,9 +89,15 @@ func paymentsJSONCall(ctx context.Context, method, u string, headers map[string]
 
 // paymentsSquare calls the Square API.
 func paymentsSquare(ctx context.Context, method, path string, body any) (M, error) {
+	data, _, err := paymentsSquareX(ctx, method, path, body)
+	return data, err
+}
+
+// paymentsSquareX is paymentsSquare that also says whether the error left the outcome unknown (no reply or a 5xx).
+func paymentsSquareX(ctx context.Context, method, path string, body any) (M, bool, error) {
 	r, data, err := paymentsJSONCall(ctx, method, paymentsSqBase()+path, map[string]string{"Authorization": "Bearer " + paymentsSQ().token, "Content-Type": "application/json", "Square-Version": "2025-01-23"}, body)
 	if err != nil {
-		return nil, fail(http.StatusBadGateway, "Couldn't reach Square. Please try again.")
+		return nil, true, fail(http.StatusBadGateway, "Couldn't reach Square. Please try again.")
 	}
 	if r.StatusCode < 200 || r.StatusCode > 299 {
 		msg := "Square payments are not available right now"
@@ -99,9 +106,9 @@ func paymentsSquare(ctx context.Context, method, path string, body any) (M, erro
 				msg = str(e["detail"])
 			}
 		}
-		return nil, fail(http.StatusBadGateway, msg)
+		return nil, r.StatusCode >= 500, fail(http.StatusBadGateway, msg)
 	}
-	return data, nil
+	return data, false, nil
 }
 
 /* ---------------- PayPal ---------------- */
@@ -132,6 +139,13 @@ var paymentsPPTok struct {
 }
 
 func paymentsPayPal(ctx context.Context, method, path string, body any) (M, error) {
+	data, _, err := paymentsPayPalX(ctx, method, path, body, nil)
+	return data, err
+}
+
+// paymentsPayPalX is paymentsPayPal with extra request headers (refunds send a PayPal-Request-Id); unsure is true when
+// the error left the outcome unknown (no reply or a 5xx).
+func paymentsPayPalX(ctx context.Context, method, path string, body any, extra map[string]string) (M, bool, error) {
 	pp := paymentsPP()
 	paymentsPPTok.Lock()
 	tok := paymentsPPTok.t
@@ -149,15 +163,19 @@ func paymentsPayPal(ctx context.Context, method, path string, body any) (M, erro
 		}
 		if j.AccessToken == "" {
 			paymentsPPTok.Unlock()
-			return nil, fail(http.StatusBadGateway, "Couldn't reach PayPal. Please try again.")
+			return nil, false, fail(http.StatusBadGateway, "Couldn't reach PayPal. Please try again.")
 		}
 		paymentsPPTok.t, paymentsPPTok.until = j.AccessToken, time.Now().Add(time.Duration((j.ExpiresIn-120)*float64(time.Second)))
 		tok = j.AccessToken
 	}
 	paymentsPPTok.Unlock()
-	r, data, err := paymentsJSONCall(ctx, method, paymentsPPBase()+path, map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json", "Prefer": "return=representation"}, body)
+	hdr := map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json", "Prefer": "return=representation"}
+	for k, v := range extra {
+		hdr[k] = v
+	}
+	r, data, err := paymentsJSONCall(ctx, method, paymentsPPBase()+path, hdr, body)
 	if err != nil {
-		return nil, fail(http.StatusBadGateway, "Couldn't reach PayPal. Please try again.")
+		return nil, true, fail(http.StatusBadGateway, "Couldn't reach PayPal. Please try again.")
 	}
 	if r.StatusCode < 200 || r.StatusCode > 299 {
 		msg := "PayPal is not available right now"
@@ -169,9 +187,9 @@ func paymentsPayPal(ctx context.Context, method, path string, body any) (M, erro
 		if msg == "PayPal is not available right now" && str(data["message"]) != "" {
 			msg = str(data["message"])
 		}
-		return nil, fail(http.StatusBadGateway, msg)
+		return nil, r.StatusCode >= 500, fail(http.StatusBadGateway, msg)
 	}
-	return data, nil
+	return data, false, nil
 }
 
 /* ---------------- what this business accepts ---------------- */
@@ -381,35 +399,129 @@ func (c *C) paymentsVerify(p store.Row, ref string) (bool, error) {
 
 func (c *C) paymentsRefundRef(ref string, cents int64) (string, error) {
 	prov, id, _ := strings.Cut(ref, ":")
-	if id == "" {
+	if id == "" || (prov != "stripe" && prov != "square" && prov != "paypal") {
 		return "manual", nil
 	}
+	aid, key, err := c.paymentsRefundClaim(ref, cents)
+	if err != nil {
+		return "", err
+	}
+	var unsure bool
 	switch prov {
 	case "stripe":
 		form := url.Values{"payment_intent": {id}}
 		if cents != 0 {
 			form.Set("amount", fmt.Sprint(cents))
 		}
-		if _, err := commerceStripe(c.Ctx, "POST", "/refunds", form); err != nil {
-			return "", err
-		}
-		return "card", nil
+		_, unsure, err = commerceStripeX(c.Ctx, "POST", "/refunds", form, map[string]string{"Idempotency-Key": key})
 	case "square":
-		if _, err := paymentsSquare(c.Ctx, "POST", "/v2/refunds", M{"idempotency_key": paymentsUUID(), "payment_id": id, "amount_money": M{"amount": cents, "currency": c.S()["currency"]}}); err != nil {
-			return "", err
-		}
-		return "card", nil
+		_, unsure, err = paymentsSquareX(c.Ctx, "POST", "/v2/refunds", M{"idempotency_key": key, "payment_id": id, "amount_money": M{"amount": cents, "currency": c.S()["currency"]}})
 	case "paypal":
 		body := M{}
 		if cents != 0 {
 			body = M{"amount": M{"value": dollars(cents), "currency_code": c.S()["currency"]}}
 		}
-		if _, err := paymentsPayPal(c.Ctx, "POST", "/v2/payments/captures/"+id+"/refund", body); err != nil {
-			return "", err
+		_, unsure, err = paymentsPayPalX(c.Ctx, "POST", "/v2/payments/captures/"+id+"/refund", body, map[string]string{"PayPal-Request-Id": key})
+	}
+	if err != nil {
+		// kept whatever happens to this request, so the payment can be refunded again
+		msg := err.Error()
+		if r := []rune(msg); len(r) > 300 {
+			msg = string(r[:300])
 		}
+		if e := c.paymentsRefundSide(func(cc *C) error {
+			_, e := cc.Run(`UPDATE refund_attempts SET status = 'failed', unsure = ?, error = ?, updated_at = datetime('now') WHERE id = ?`, paymentsBit(unsure), msg, aid)
+			return e
+		}); e != nil {
+			return "", e
+		}
+		return "", err
+	}
+	// 'done' with the rest of this request: if the request fails after this, the row stays pending, goes stale and the next
+	// try reuses this key, so the processor answers with this refund instead of making a second one.
+	if _, err := c.Run(`UPDATE refund_attempts SET status = 'done', error = NULL, updated_at = datetime('now') WHERE id = ?`, aid); err != nil {
+		return "", err
+	}
+	if prov == "paypal" {
 		return "paypal", nil
 	}
-	return "manual", nil
+	return "card", nil
+}
+
+/* Refunds: one at a time per payment, with a stable idempotency key (see refundClaim in payments.js for the whole rule).
+ * The claim runs in its own transaction that commits at once, so another request sees the pending row while this one
+ * waits for the processor; an advisory lock on the payment reference makes two claims at the same moment take turns. */
+const (
+	paymentsRefundStaleMinutes = 2
+	paymentsRefundBusy         = "A refund for this payment is already in progress."
+)
+
+func paymentsBit(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// paymentsRefundKey is "bh-rf-<attempt id>-<first 20 hex of sha256(ref)>": at most 45 characters, Square's limit.
+func paymentsRefundKey(id int64, ref string) string {
+	h := sha256.Sum256([]byte(ref))
+	return fmt.Sprintf("bh-rf-%d-%s", id, hex.EncodeToString(h[:])[:20])
+}
+
+// paymentsRefundSide runs fn in its own transaction in this location, committed straight away.
+func (c *C) paymentsRefundSide(fn func(cc *C) error) error {
+	return c.a.db.In(c.Ctx, c.Slug(), func(tx *store.Tx) error {
+		return fn(&C{a: c.a, Tx: tx, Ctx: c.Ctx, R: c.R, U: c.U, W: newBuf()})
+	})
+}
+
+// paymentsRefundClaim claims the payment for one refund attempt: (attempt id, idempotency key), or 409 when another
+// refund of it is running.
+func (c *C) paymentsRefundClaim(ref string, cents int64) (int64, string, error) {
+	var id int64
+	var key string
+	err := c.paymentsRefundSide(func(cc *C) error {
+		if _, err := cc.Val(`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(?))) x`, "refund:"+ref); err != nil {
+			return err
+		}
+		busy, err := cc.One(`SELECT id, CASE WHEN updated_at > datetime('now', '-`+fmt.Sprint(paymentsRefundStaleMinutes)+` minutes') THEN 1 ELSE 0 END fresh FROM refund_attempts WHERE ref = ? AND status = 'pending'`, ref)
+		if err != nil {
+			return err
+		}
+		if busy != nil {
+			if i64(busy["fresh"]) == 1 {
+				return conflict(paymentsRefundBusy)
+			}
+			if _, err := cc.Run(`UPDATE refund_attempts SET status = 'failed', unsure = 1, error = 'Stopped before the card processor answered', updated_at = datetime('now') WHERE id = ?`, busy["id"]); err != nil {
+				return err
+			}
+		}
+		last, err := cc.One(`SELECT * FROM refund_attempts WHERE ref = ? ORDER BY id DESC LIMIT 1`, ref)
+		if err != nil {
+			return err
+		}
+		if last != nil && str(last["status"]) == "failed" && i64(last["unsure"]) == 1 {
+			if i64(last["amount_cents"]) != cents {
+				u := "$" + dollars(i64(last["amount_cents"]))
+				return conflict(fmt.Sprintf("The last refund of %s for this payment got no clear answer from the card processor. Try that same %s again first, so the client isn't paid back twice.", u, u))
+			}
+			if _, err := cc.Run(`UPDATE refund_attempts SET status = 'pending', updated_at = datetime('now') WHERE id = ?`, last["id"]); err != nil {
+				return err
+			}
+			id, key = i64(last["id"]), str(last["idem_key"])
+			return nil
+		}
+		r, err := cc.Run(`INSERT INTO refund_attempts (ref, amount_cents) VALUES (?, ?)`, ref, cents)
+		if err != nil {
+			return err
+		}
+		id = r.LastID
+		key = paymentsRefundKey(id, ref)
+		_, err = cc.Run(`UPDATE refund_attempts SET idem_key = ? WHERE id = ?`, key, id)
+		return err
+	})
+	return id, key, err
 }
 
 func paymentsTrunc(s string, n int) string {

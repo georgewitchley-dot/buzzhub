@@ -46,13 +46,15 @@ const STRIPE_KEY = process.env.STRIPE_SECRET_KEY || '';
 const WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 export const stripeEnabled = () => /^sk_(live|test)_/.test(STRIPE_KEY);
 export const stripeStatus = () => ({ cardsEnabled: stripeEnabled(), webhook: Boolean(WEBHOOK_SECRET), mode: STRIPE_KEY.startsWith('sk_live_') ? 'live' : STRIPE_KEY ? 'test' : null });
-export async function stripe(method, path, form) {
+// headers: extra request headers (refunds send an Idempotency-Key). Errors carry `unsure` when no clear answer came back
+// (no reply or a 5xx), so the call may have gone through.
+export async function stripe(method, path, form, headers = {}) {
   let r;
   try {
-    r = await fetch(`${providerBase('STRIPE_API_BASE', 'https://api.stripe.com', STRIPE_KEY.startsWith('sk_test_'))}/v1${path}`, { method, headers: { Authorization: `Bearer ${STRIPE_KEY}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), 'Stripe-Version': '2024-06-20' }, body: form ? new URLSearchParams(form) : undefined });
-  } catch { const e = new Error("Couldn't reach the card processor. Please try again or pay your server."); e.status = 502; throw e; }
-  const data = await r.json();
-  if (!r.ok) { const e = new Error(data.error?.message || 'Card payments are not available right now'); e.status = 502; throw e; }
+    r = await fetch(`${providerBase('STRIPE_API_BASE', 'https://api.stripe.com', STRIPE_KEY.startsWith('sk_test_'))}/v1${path}`, { method, headers: { Authorization: `Bearer ${STRIPE_KEY}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), 'Stripe-Version': '2024-06-20', ...headers }, body: form ? new URLSearchParams(form) : undefined });
+  } catch { const e = new Error("Couldn't reach the card processor. Please try again or pay your server."); e.status = 502; e.unsure = true; throw e; }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error?.message || 'Card payments are not available right now'); e.status = 502; e.unsure = r.status >= 500; throw e; }
   return data;
 }
 

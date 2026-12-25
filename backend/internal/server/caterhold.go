@@ -50,6 +50,7 @@ package server
 // be removed.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -58,6 +59,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
@@ -402,6 +405,9 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	v["depositWarnedAt"] = orNil(h["deposit_warned_at"])
 	v["clientName"], v["clientEmail"], v["clientPhone"], v["clientNote"] = str(h["client_name"]), str(h["client_email"]), str(h["client_phone"]), str(h["client_note"])
 	v["repeatWarnedAt"] = orNil(h["repeat_warned_at"])
+	if v["accepted"], err = c.catquoteAccepted(h, m["totalCents"]); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
@@ -662,6 +668,20 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 			out["payLink"], out["payPart"], out["payCents"] = link, due.part, due.cents
 		}
 	}
+	out["quoteLink"] = nil
+	if base != "" {
+		ql, err := c.catquoteLink(h, base)
+		if err != nil {
+			return nil, err
+		}
+		if ql != "" {
+			out["quoteLink"] = ql
+		}
+	}
+	if out["accepted"], err = c.catquoteAccepted(h, m["totalCents"]); err != nil {
+		return nil, err
+	}
+	out["requireAccept"] = c.catquoteRequire()
 	return out, nil
 }
 
@@ -1188,7 +1208,14 @@ func (a *App) registerCaterHold(rt *router) {
 			lines = append(lines, "Paid in full. Thank you!")
 		}
 		link, button := c.PublicBase(), "Visit us"
-		if v["payLink"] != nil {
+		if kind == "quote" && v["quoteLink"] != nil {
+			extra := ""
+			if v["payLink"] != nil {
+				extra = fmt.Sprintf(" You can pay the %s of %s there too.", str(v["payPart"]), watchMoney(i64(v["payCents"])))
+			}
+			lines = append(lines, "", "See your quote and accept it online with the button below."+extra)
+			link, button = str(v["quoteLink"]), "See and accept the quote"
+		} else if v["payLink"] != nil {
 			lines = append(lines, "", fmt.Sprintf("Pay the %s of %s online with the button below.", str(v["payPart"]), watchMoney(i64(v["payCents"]))))
 			link, button = str(v["payLink"]), "Pay the "+str(v["payPart"])
 		}
@@ -1413,6 +1440,25 @@ func (a *App) registerCaterHold(rt *router) {
 		amount := left
 		if b["amountCents"] != nil {
 			amount = i64(b["amountCents"])
+		}
+		if amount > left {
+			return conflict(fmt.Sprintf("That is more than the %s left of this payment to refund.", watchMoney(left)))
+		}
+		// One refund of a payment at a time: another request refunding it holds this row until it is done (Node runs one
+		// request at a time, and its refundRef turns the second one away with the same answer). Then count again, in case
+		// one finished just before.
+		if _, err := c.One(`SELECT id FROM catering_hold_payments WHERE id = ? FOR UPDATE NOWAIT`, p["id"]); err != nil {
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && pe.Code == "55P03" {
+				return conflict(paymentsRefundBusy)
+			}
+			return err
+		}
+		if done, err = c.Val(`SELECT COALESCE(SUM(amount_cents), 0) c FROM catering_hold_refunds WHERE payment_id = ?`, p["id"]); err != nil {
+			return err
+		}
+		if left = i64(p["amount_cents"]) - i64(done); left <= 0 {
+			return conflict("This payment was already refunded in full.")
 		}
 		if amount > left {
 			return conflict(fmt.Sprintf("That is more than the %s left of this payment to refund.", watchMoney(left)))

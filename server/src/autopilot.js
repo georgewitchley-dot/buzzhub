@@ -209,6 +209,9 @@ export function registerAutopilot({ app, staff, h }) {
     }
     const waste = h.wasteWatch ? h.wasteWatch() : null;
     if (waste?.over) add('waste', 'soon', `Waste is at ${waste.pct}% of sales`, `${waste.text} Your line is ${waste.alertPct}%. See the Waste log.`, now, 'store');
+    for (const x of h.priceCreepFlagged ? h.priceCreepFlagged() : []) {
+      add(`price-creep-${x.supplierId}`, 'info', `${x.name} prices are creeping up`, `${x.text} See Purchasing, Price watch.`, now, 'store');
+    }
     for (const x of h.expiredCertificates ? h.expiredCertificates() : []) {
       add(`cert-expired-${x.id}`, 'soon', `${x.name}'s ${x.kind} has expired`, `It expired on ${x.expires}. Once it is renewed, add the new one on the Certificates page.`, now, 'store');
     }

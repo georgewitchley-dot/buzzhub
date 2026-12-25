@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
+import { acceptedText } from './cateringAccept';
 
 const longDay = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }) : '');
 const TITLE: Record<string, string> = { quote: 'Quote', invoice: 'Invoice', paid: 'Invoice: paid' };
@@ -65,11 +66,13 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
       <div className="invoice-bar no-print">
         <button className="btn primary" onClick={() => window.print()}>Print or save as PDF</button>
         {v.emailEnabled && <button className="btn" disabled={sending || !c.email || !v.hasPrice} title={!c.email ? "Add the client's email first" : undefined} onClick={email}>{sending ? 'Sending…' : 'Email to client'}</button>}
+        {v.quoteLink && <button className="btn" title="A link where the client sees this quote and accepts it online" onClick={() => navigator.clipboard?.writeText(v.quoteLink).then(() => toast('Quote link copied. Send it to the client to see and accept the quote.', 'ok')).catch(() => toast(v.quoteLink, 'ok'))}>Copy quote link</button>}
         {v.payLink && <button className="btn" title="A link the client opens to pay by card" onClick={() => navigator.clipboard?.writeText(v.payLink).then(() => toast(`Pay link copied. Send it to the client to pay the ${v.payPart} online.`, 'ok')).catch(() => toast(v.payLink, 'ok'))}>Copy pay link</button>}
         <button className="btn ghost" onClick={onEditClient}>Client details</button>
         <span className="grow" />
         <button className="btn ghost" onClick={onClose}>Close</button>
       </div>
+      {v.accepted && <div className="claim no-print" style={{ marginBottom: 12 }}>{acceptedText(v.accepted, cur)}.{v.accepted.changed ? ' The total changed since then, so the client can accept the new total from the quote link.' : ''}</div>}
       {!v.hasPrice && <div className="claim no-print" style={{ marginBottom: 12 }}>No price is set for this event yet. Set it with the money line on the Scale for catering page.</div>}
       {!c.name && !c.email && <div className="claim no-print" style={{ marginBottom: 12 }}>No client details yet. Press "Client details" to add who it's for.</div>}
       <div className="invoice-doc">

@@ -20,6 +20,12 @@ export function PriceCreep() {
     } catch (e: any) { toast(e.message, 'err'); }
   };
   const c2 = (c: number) => money(Math.round(c), cur);
+  const checkNow = async () => {
+    try {
+      const r = await api('/staff/suppliers/price-creep/check', { method: 'POST', body: {} });
+      toast(r.sent ? `Alert sent for ${r.sent} supplier${r.sent === 1 ? '' : 's'}.` : r.flagged.length ? 'Owners and managers were already told about these this month.' : 'No supplier is flagged right now.', 'ok'); reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
   const shown = d.suppliers.filter((s: any) => s.compared > 0);
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
@@ -29,7 +35,8 @@ export function PriceCreep() {
       {shown.length === 0 ? <div className="panel-b muted" style={{ fontSize: 13.5 }}>Nothing to compare yet. When you receive supplier orders, the price you paid for each item is compared from one delivery to the next, per supplier.</div> : (
         <table className="list"><thead><tr><th>Supplier</th><th>Items that cost more</th><th>Average change</th><th>A month at what you buy</th><th /></tr></thead>
           <tbody>{shown.map((s: any) => (<Fragment key={s.supplierId}>
-            <tr><td><b>{s.name}</b>{s.flagged && <span className="chip rose" style={{ marginLeft: 6 }}>Up more than {d.thresholdPct}%</span>}<div className="dim" style={{ fontSize: 12 }}>{s.text}</div></td>
+            <tr><td><b>{s.name}</b>{s.flagged && <span className="chip rose" style={{ marginLeft: 6 }}>Up more than {d.thresholdPct}%</span>}<div className="dim" style={{ fontSize: 12 }}>{s.text}</div>
+              {s.alertedAt && <div className="dim" style={{ fontSize: 11.5 }}>Owners and managers were told on {new Date(`${String(s.alertedAt).replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'short', day: 'numeric' })}.</div>}</td>
               <td className="num">{s.upCount} of {s.compared}</td>
               <td className="num"><span className={`chip ${s.avgPct > 0 ? 'rose' : 'teal'}`}>{s.avgPct > 0 ? '+' : ''}{s.avgPct}%</span></td>
               <td className="num">{s.extraCentsPerMonth > 0 ? `${c2(s.extraCentsPerMonth)} more` : s.extraCentsPerMonth < 0 ? `${c2(-s.extraCentsPerMonth)} less` : 'No change'}</td>
@@ -46,11 +53,12 @@ export function PriceCreep() {
           </Fragment>))}</tbody></table>
       )}
       <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Compares what you paid on the first and the last delivery of each item in the last {d.days} days. The average is weighted by what you spend on each item, and the monthly amount uses how much you bought.
-        {' '}{d.thresholdPct > 0 ? `Suppliers up more than ${d.thresholdPct}% on average are flagged.` : 'Flags are off.'}
+        {' '}{d.thresholdPct > 0 ? `Suppliers up more than ${d.thresholdPct}% on average over 90 days are flagged, and owners and managers get a phone alert on Monday morning the first time (then at most once a month per supplier).` : 'Flags and alerts are off.'}
         {' '}{pct === null ? <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={() => setPct(String(d.thresholdPct))}>Change</button>
           : <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Flag above this % (0 = off):
             <input className="input" type="number" min={0} max={100} style={{ width: 70, height: 26 }} value={pct} onChange={(e) => setPct(e.target.value)} />
-            <button className="btn sm primary" onClick={savePct}>Save</button><button className="btn sm ghost" onClick={() => setPct(null)}>Cancel</button></span>}</div>
+            <button className="btn sm primary" onClick={savePct}>Save</button><button className="btn sm ghost" onClick={() => setPct(null)}>Cancel</button></span>}
+        {' '}{d.thresholdPct > 0 && <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={checkNow}>Send alerts now</button>}</div>
     </section>
   );
 }

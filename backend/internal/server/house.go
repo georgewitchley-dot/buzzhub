@@ -1063,8 +1063,11 @@ func (a *App) registerHouse(rt *router) {
 		if t == nil {
 			return notFound("Not found")
 		}
-		if _, err := c.Run(`UPDATE tickets SET status = 'cancelled' WHERE id = ?`, t["id"]); err != nil {
+		// Once only: a second cancel (a double click) must not refund the card again.
+		if r, err := c.Run(`UPDATE tickets SET status = 'cancelled' WHERE id = ? AND status <> 'cancelled'`, t["id"]); err != nil {
 			return err
+		} else if r.Changes == 0 {
+			return conflict("This ticket is already cancelled.")
 		}
 		refund := "none"
 		if truthy(t["payment_id"]) {

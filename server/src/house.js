@@ -241,7 +241,8 @@ export function registerHouse({ app, staff, io, h }) {
   });
   staff.post('/tickets/:id/cancel', mgr, wrap(async (req, res) => {
     const t = db.prepare('SELECT * FROM tickets WHERE id = ?').get(idParam(req)); if (!t) throw err('Not found', 404);
-    db.prepare("UPDATE tickets SET status = 'cancelled' WHERE id = ?").run(t.id);
+    // Once only: a second cancel (a double click) must not refund the card again.
+    if (!db.prepare("UPDATE tickets SET status = 'cancelled' WHERE id = ? AND status <> 'cancelled'").run(t.id).changes) throw err('This ticket is already cancelled.', 409);
     let refund = 'none';
     if (t.payment_id) { const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(t.payment_id); if (p?.status === 'paid' && p.refund_ref) refund = await h.refundRef(p.refund_ref, p.amount_cents).catch(() => 'manual'); }
     audit(req.user, 'ticket.cancel', `${t.name} (${refund})`, clientIp(req)); notifyStaff('events'); res.json({ ok: true, refund });

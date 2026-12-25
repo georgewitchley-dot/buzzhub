@@ -501,6 +501,21 @@ func (a *App) registerCaterFeed(rt *router) {
 		if due.cents == 0 {
 			return caterholdPlain(c, 400, "Nothing is owed for this event. Thank you!")
 		}
+		// With catering_require_accept on, the client accepts the quote (as it stands now) before paying.
+		if c.catquoteRequire() {
+			need, err := c.catquoteNeedsAccept(x)
+			if err != nil {
+				return err
+			}
+			if need {
+				ql, err := c.catquoteLink(x, c.PublicBase())
+				if err != nil {
+					return err
+				}
+				http.Redirect(c.W, c.R, ql, http.StatusFound)
+				return nil
+			}
+		}
 		part := str(due.part)
 		meta := reachJSON(reachObj{{"holdId", i64(x["id"])}, {"part", part}})
 		prev, err := c.One(`SELECT pay_token FROM payments WHERE kind = 'catering' AND status <> 'paid' AND amount_cents = ? AND meta = ? AND pay_token IS NOT NULL ORDER BY id DESC LIMIT 1`, due.cents, meta)
