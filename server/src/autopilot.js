@@ -215,6 +215,9 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.expiredCertificates ? h.expiredCertificates() : []) {
       add(`cert-expired-${x.id}`, 'soon', `${x.name}'s ${x.kind} has expired`, `It expired on ${x.expires}. Once it is renewed, add the new one on the Certificates page.`, now, 'store');
     }
+    for (const x of h.pendingRenewals ? h.pendingRenewals() : []) {
+      add(`cert-renewal-${x.id}`, 'soon', `${x.name} sent a renewed ${x.kind}`, `New expiry date ${x.expires}. Check the photo, then approve it on the Certificates page.`, now, 'store');
+    }
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

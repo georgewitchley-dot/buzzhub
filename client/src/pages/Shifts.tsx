@@ -36,7 +36,7 @@ function AddSchedule({ people, date, onClose }: { people?: any; date?: any; onCl
 }
 
 /** Copy every shift from the week before into the chosen week (pay weeks). Shows what will happen first. */
-function CopyWeek({ to: start, onClose }: { to?: any; onClose?: any; }) {
+function CopyWeek({ to: start, onClose, onDone }: { to?: any; onClose?: any; onDone?: (r: any) => void; }) {
   const toast = useToast();
   const [to, setTo] = useState(start);
   const [p, setP] = useState<any>(null);
@@ -53,6 +53,7 @@ function CopyWeek({ to: start, onClose }: { to?: any; onClose?: any; }) {
       const r = await api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to, notify } });
       toast(`Copied ${r.copied} shift${r.copied === 1 ? '' : 's'}${r.skipped.length ? `, ${r.skipped.length} left out` : ''}`, 'ok');
       if (r.copied && r.tellText) toast(r.tellText, 'ok');
+      if (r.copyId) onDone?.({ id: r.copyId, text: `Copied ${r.copied} shift${r.copied === 1 ? '' : 's'} into the week of ${dayName(r.toWeek)}.` });
       onClose();
     } catch (e) { toast(e.message, 'err'); setBusy(false); }
   };
@@ -63,32 +64,162 @@ function CopyWeek({ to: start, onClose }: { to?: any; onClose?: any; }) {
         {!p ? <span className="muted">Looking at last week…</span> : (
           <>
             <span className="muted" style={{ fontSize: 13.5 }}>Every shift from the week of {dayName(p.fromWeek)} goes to the same day and time in the week of {dayName(p.toWeek)}.</span>
-            {p.shifts.length === 0 ? <b>Nothing to copy.</b> : (
-              <div><b>{p.copied} shift{p.copied === 1 ? '' : 's'} to add</b>
-                <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 220, overflow: 'auto', fontSize: 13.5 }}>{p.shifts.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time}{x.note ? <span className="dim"> · {x.note}</span> : null}</div>)}</div></div>
-            )}
-            {p.skipped.length > 0 && (
-              <div><b>Left out ({p.skipped.length})</b>
-                <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 160, overflow: 'auto', fontSize: 13.5 }}>{p.skipped.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time} <span className="muted">· {x.reason}</span></div>)}</div></div>
-            )}
-            {p.cost && (
-              <div className="card" style={{ fontSize: 13.5, borderColor: p.cost.over ? 'var(--dirty)' : undefined }}>
-                <b>Wages for that week</b>
-                <div style={{ marginTop: 4 }}>{p.cost.text}</div>
-              </div>
-            )}
-            {p.copied > 0 && (
-              <div style={{ fontSize: 13.5 }}>
-                <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /> Send each person one alert with their new shifts</label>
-                {p.tellText && <div className="muted" style={{ marginTop: 4 }}>{p.tellText}</div>}
-                {p.tell?.length > 0 && <div className="stack" style={{ gap: 2, marginTop: 4, maxHeight: 120, overflow: 'auto' }}>{p.tell.map((x, i) => <div key={i} className="dim">{x.name}: “{x.text}”</div>)}</div>}
-              </div>
-            )}
+            <CopyPreview p={p} notify={notify} setNotify={setNotify} />
             <button className="btn primary block" disabled={busy || !p.copied} onClick={go}>{p.copied ? `Copy ${p.copied} shift${p.copied === 1 ? '' : 's'}` : 'Nothing to copy'}</button>
           </>
         )}
       </div>
     </Modal>
+  );
+}
+
+/** The preview of a copy (copy last week or a template): shifts to add, left out with why, wages, who gets an alert. */
+function CopyPreview({ p, notify, setNotify }: { p: any; notify: boolean; setNotify: (v: boolean) => void; }) {
+  return (
+    <>
+      {p.shifts.length === 0 ? <b>Nothing to add.</b> : (
+        <div><b>{p.copied} shift{p.copied === 1 ? '' : 's'} to add</b>
+          <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 220, overflow: 'auto', fontSize: 13.5 }}>{p.shifts.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time}{x.note ? <span className="dim"> · {x.note}</span> : null}</div>)}</div></div>
+      )}
+      {p.skipped.length > 0 && (
+        <div><b>Left out ({p.skipped.length})</b>
+          <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 160, overflow: 'auto', fontSize: 13.5 }}>{p.skipped.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time} <span className="muted">· {x.reason}</span></div>)}</div></div>
+      )}
+      {p.cost && (
+        <div className="card" style={{ fontSize: 13.5, borderColor: p.cost.over ? 'var(--dirty)' : undefined }}>
+          <b>Wages for that week</b>
+          <div style={{ marginTop: 4 }}>{p.cost.text}</div>
+        </div>
+      )}
+      {p.copied > 0 && (
+        <div style={{ fontSize: 13.5 }}>
+          <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /> Send each person one alert with their new shifts</label>
+          {p.tellText && <div className="muted" style={{ marginTop: 4 }}>{p.tellText}</div>}
+          {p.tell?.length > 0 && <div className="stack" style={{ gap: 2, marginTop: 4, maxHeight: 120, overflow: 'auto' }}>{p.tell.map((x, i) => <div key={i} className="dim">{x.name}: “{x.text}”</div>)}</div>}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Save the shifts of the week on screen as a named template. */
+function SaveTemplate({ week, onClose }: { week: string; onClose: () => void; }) {
+  const toast = useToast();
+  const [name, setName] = useState('');
+  const save = async (e) => {
+    e.preventDefault();
+    try { const r = await api('/staff/schedule/templates', { method: 'POST', body: { name, week } }); toast(`Saved "${r.name}" with ${r.count} shift${r.count === 1 ? '' : 's'}`, 'ok'); onClose(); } catch (e2) { toast(e2.message, 'err'); }
+  };
+  return (
+    <Modal title="Save this week as a template" onClose={onClose} width={440}>
+      <form className="stack" onSubmit={save}>
+        <span className="muted" style={{ fontSize: 13.5 }}>Every shift in the week of {dayName(week)} is saved: the weekday, times, person and position. Use it for any week later.</span>
+        <label className="field"><span>Name</span><input className="input" value={name} maxLength={40} placeholder="Holiday week" onChange={(e) => setName(e.target.value)} autoFocus /></label>
+        <button className="btn primary block" disabled={!name.trim()}>Save template</button>
+      </form>
+    </Modal>
+  );
+}
+
+/** Pick a template and a week, see what would happen, then add the shifts. Templates can be deleted here too. */
+function UseTemplate({ week: start, onClose, onDone }: { week: string; onClose: () => void; onDone: (r: any) => void; }) {
+  const toast = useToast();
+  const [d, reload] = useLive(['shifts'], () => api('/staff/schedule/templates'));
+  const [id, setId] = useState<any>(null);
+  const [week, setWeek] = useState(start);
+  const [notify, setNotify] = useState(true);
+  const [p, setP] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const list = d?.templates || [];
+  const cur = list.find((t) => t.id === id) || list[0];
+  useEffect(() => {
+    if (!cur || !week) return;
+    setP(null);
+    api(`/staff/schedule/templates/${cur.id}/apply`, { method: 'POST', body: { week, dryRun: true, notify } }).then(setP).catch((e) => toast(e.message, 'err'));
+  }, [cur?.id, week, notify]);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const r = await api(`/staff/schedule/templates/${cur.id}/apply`, { method: 'POST', body: { week, notify } });
+      toast(`Added ${r.copied} shift${r.copied === 1 ? '' : 's'}${r.skipped.length ? `, ${r.skipped.length} left out` : ''}`, 'ok');
+      if (r.copied && r.tellText) toast(r.tellText, 'ok');
+      if (r.copyId) onDone({ id: r.copyId, text: `Added ${r.copied} shift${r.copied === 1 ? '' : 's'} from "${r.template}" to the week of ${dayName(r.toWeek)}.` });
+      onClose();
+    } catch (e) { toast(e.message, 'err'); setBusy(false); }
+  };
+  const del = async (t) => {
+    if (!confirm(`Delete the template "${t.name}"? Shifts already on the schedule stay.`)) return;
+    try { await api(`/staff/schedule/templates/${t.id}`, { method: 'DELETE' }); if (id === t.id) setId(null); reload(); } catch (e) { toast(e.message, 'err'); }
+  };
+  if (!d) return null;
+  return (
+    <Modal title="Use a template" onClose={onClose} width={540}>
+      {list.length === 0 ? <div className="muted">No templates yet. Open a week with the shifts you want and press “Save as template”.</div> : (
+        <div className="stack">
+          <label className="field"><span>Template</span><select className="input" value={cur.id} onChange={(e) => setId(Number(e.target.value))}>{list.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.count} shift{t.count === 1 ? '' : 's'})</option>)}</select></label>
+          <label className="field"><span>Use it for the week of</span><input className="input" type="date" value={week} onChange={(e) => e.target.value && setWeek(e.target.value)} /></label>
+          {!p ? <span className="muted">Looking at that week…</span> : (
+            <>
+              <span className="muted" style={{ fontSize: 13.5 }}>Each shift goes to the same weekday and time in the week of {dayName(p.toWeek)}.</span>
+              <CopyPreview p={p} notify={notify} setNotify={setNotify} />
+              <button className="btn primary block" disabled={busy || !p.copied} onClick={go}>{p.copied ? `Add ${p.copied} shift${p.copied === 1 ? '' : 's'}` : 'Nothing to add'}</button>
+            </>
+          )}
+          <details style={{ fontSize: 13.5 }}><summary className="muted" style={{ cursor: 'pointer' }}>Manage templates</summary>
+            <div className="stack" style={{ gap: 4, marginTop: 6 }}>{list.map((t) => (
+              <div key={t.id} className="row"><span className="grow"><b>{t.name}</b> <span className="muted">· {t.count} shift{t.count === 1 ? '' : 's'}, {t.people} {t.people === 1 ? 'person' : 'people'}{t.fromWeek ? `, from the week of ${dayName(t.fromWeek)}` : ''}</span></span>
+                <button className="btn sm ghost" onClick={() => del(t)}>Delete</button></div>
+            ))}</div>
+          </details>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Undo one copy: shifts it added that are unchanged and not started come off; the rest stay, with why. */
+async function undoCopy(id, toast) {
+  if (!confirm('Take the copied shifts off the schedule? Shifts changed since the copy, or already started, stay.')) return null;
+  try {
+    const r = await api(`/staff/schedule/copies/${id}/undo`, { method: 'POST', body: {} });
+    toast(r.text, 'ok'); if (r.tellText) toast(r.tellText, 'ok');
+    return r;
+  } catch (e) { toast(e.message, 'err'); return null; }
+}
+
+/** The last copy made on this page, with Undo, and what the undo did. */
+function LastCopy({ copy, onClose }: { copy: any; onClose: () => void; }) {
+  const toast = useToast();
+  const [res, setRes] = useState<any>(null);
+  return (
+    <div className="card row wrap" style={{ marginBottom: 12, gap: 8, alignItems: 'flex-start' }} role="status">
+      <div className="grow" style={{ fontSize: 14 }}>
+        <b>{res ? res.text : copy.text}</b>
+        {res?.kept?.length > 0 && <div className="stack" style={{ gap: 2, marginTop: 4, fontSize: 13 }}>{res.kept.map((x, i) => <div key={i} className="muted">{dayName(x.day)}: {x.name} {x.time} · {x.reason}</div>)}</div>}
+      </div>
+      {!res && <button className="btn sm" onClick={async () => { const r = await undoCopy(copy.id, toast); if (r) setRes(r); }}>Undo</button>}
+      <button className="btn sm ghost" aria-label="Close" onClick={onClose}>×</button>
+    </div>
+  );
+}
+
+/** The last copies into the schedule (copy last week and templates), newest first, each with Undo while it can. */
+function RecentCopies() {
+  const toast = useToast();
+  const [d, reload] = useLive(['shifts'], () => api('/staff/schedule/copies'));
+  const [all, setAll] = useState(false);
+  if (!d || d.copies.length === 0) return null;
+  const list = all ? d.copies : d.copies.slice(0, 3);
+  return (
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">Recent copies</h3>{d.copies.length > 3 && <button className="btn sm ghost" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${d.copies.length}`}</button>}</div>
+      <div className="panel-b stack" style={{ gap: 8 }}>{list.map((c) => (
+        <div key={c.id} className="row wrap" style={{ fontSize: 14, gap: 8 }}>
+          <div className="grow"><b>{c.text}</b><div className="muted" style={{ fontSize: 13 }}>{c.by ? `${c.by.split(' ')[0]}. ` : ''}{c.status}</div></div>
+          {c.canUndo && <button className="btn sm" onClick={async () => { if (await undoCopy(c.id, toast)) reload(); }}>Undo</button>}
+        </div>
+      ))}</div>
+    </section>
   );
 }
 
@@ -149,6 +280,9 @@ export default function Shifts() {
   const [editing, setEditing] = useState(null);
   const [changing, setChanging] = useState<any>(null);
   const [copying, setCopying] = useState<any>(null);
+  const [saving, setSaving] = useState<any>(null);
+  const [using, setUsing] = useState<any>(null);
+  const [lastCopy, setLastCopy] = useState<any>(null);
   useTick(30000);
   if (!data) return null;
   const week = Array.from({ length: 7 }, (_, i) => addDays(data.from, i));
@@ -184,8 +318,9 @@ export default function Shifts() {
       </div>
 
       <div className="grid-2" style={{ marginTop: 18 }}>
-        <section className="panel"><div className="panel-h"><h3 className="grow">Schedule</h3>{mgr && <button className="btn sm" onClick={() => setCopying(data.from)}>Copy last week</button>}{mgr && <button className="btn sm primary" onClick={() => setAdding(data.today >= data.from ? data.today : data.from)}>Add shift</button>}</div>
+        <section className="panel"><div className="panel-h"><h3 className="grow">Schedule</h3>{mgr && <button className="btn sm" onClick={() => setCopying(data.from)}>Copy last week</button>}{mgr && <button className="btn sm" onClick={() => setSaving(data.from)}>Save as template</button>}{mgr && <button className="btn sm" onClick={() => setUsing(data.from)}>Use a template</button>}{mgr && <button className="btn sm primary" onClick={() => setAdding(data.today >= data.from ? data.today : data.from)}>Add shift</button>}</div>
           <div className="panel-b sched">
+            {mgr && lastCopy && <LastCopy key={lastCopy.id} copy={lastCopy} onClose={() => setLastCopy(null)} />}
             {week.map((d) => {
               const items = data.schedule.filter((s) => s.start_local.startsWith(d));
               return (
@@ -227,11 +362,14 @@ export default function Shifts() {
           )}
         </div>
       </div>
+      {mgr && <RecentCopies />}
       {mgr && <ScheduleCheck />}
       {mgr && <ScheduledVsWorked />}
       {mgr && <Forecast />}
       {adding && <AddSchedule people={(people || []).filter((p) => p.active)} date={adding} onClose={() => setAdding(null)} />}
-      {copying && <CopyWeek to={copying} onClose={() => setCopying(null)} />}
+      {copying && <CopyWeek to={copying} onClose={() => setCopying(null)} onDone={setLastCopy} />}
+      {saving && <SaveTemplate week={saving} onClose={() => setSaving(null)} />}
+      {using && <UseTemplate week={using} onClose={() => setUsing(null)} onDone={setLastCopy} />}
       {changing && <EditSchedule shift={changing} people={(people || []).filter((p) => p.active)} onClose={() => setChanging(null)} />}
       {editing && <EditShift shift={editing} onClose={() => setEditing(null)} />}
     </>
