@@ -359,7 +359,7 @@ check('review asks audited', e['ra_audit'] == f'B13 Gala ({D(-5)}): asking the c
 
 # 3
 check('price creep setting: default 5, 0-100', e['pc_default'] == '5' and e['pc_bad'] == 400 and e['pc_bad2'] == 400, (e['pc_default'], e['pc_bad'], e['pc_bad2']))
-check('price creep: empty', e['pc_empty'] == (200, {'days': 90, 'thresholdPct': 5, 'flagged': [], 'suppliers': []}), e['pc_empty'])
+check('price creep: empty', e['pc_empty'] == (200, {'days': 90, 'thresholdPct': 5, 'flagged': [], 'suppliers': [], 'menuHit': []}), e['pc_empty'])
 p90 = e['pc_90'][1]
 FF, DC, BB = p90['suppliers']
 check('price creep: order, counts', e['pc_90'][0] == 200 and [s['name'] for s in p90['suppliers']] == ['B13 Fresh Farms', 'B13 Dairy Co', 'B13 Bread Bros']

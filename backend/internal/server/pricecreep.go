@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -86,6 +87,7 @@ func (c *C) priceCreep(days int) (M, error) {
 		return nil, err
 	}
 	limit := c.priceCreepPct()
+	cheapSince := time.Now().UTC().Add(-time.Duration(max(days, priceCreepCheaperDays)) * 24 * time.Hour).Format("2006-01-02 15:04:05")
 	var sups []*priceCreepSup
 	byID := map[int64]*priceCreepSup{}
 	for _, r := range rows {
@@ -112,6 +114,7 @@ func (c *C) priceCreep(days int) (M, error) {
 		avg     any
 		name    string
 		id      int64
+		menu    []priceCreepPlate
 	}
 	outs := []supOut{}
 	for _, s := range sups {
@@ -161,8 +164,24 @@ func (c *C) priceCreep(days int) (M, error) {
 			return lines[i].id < lines[j].id
 		})
 		ls := make([]M, len(lines))
+		cheaperCount := 0
+		deltas := map[int64]float64{}
+		var deltaOrder []int64
 		for i, l := range lines {
 			ls[i] = l.m
+			l.m["cheaper"] = nil
+			if l.m["up"] == true {
+				ch, err := c.priceCreepCheaper(l.id, s.id, f64(l.m["lastCents"]), cheapSince)
+				if err != nil {
+					return nil, err
+				}
+				if ch != nil {
+					l.m["cheaper"] = ch
+					cheaperCount++
+				}
+				deltas[l.id] = f64(l.m["lastCents"]) - f64(l.m["firstCents"])
+				deltaOrder = append(deltaOrder, l.id)
+			}
 		}
 		var avg any
 		avgF := 0.0
@@ -217,8 +236,22 @@ func (c *C) priceCreep(days int) (M, error) {
 		if err != nil {
 			return nil, err
 		}
+		var menu []priceCreepPlate
+		if flagged {
+			if menu, err = c.priceCreepMenu(deltas, deltaOrder); err != nil {
+				return nil, err
+			}
+		}
+		menuItems := []M{}
+		for i, m := range menu {
+			if i >= priceCreepMenuPerSupplier {
+				break
+			}
+			menuItems = append(menuItems, m.view())
+		}
 		outs = append(outs, supOut{M{"supplierId": s.id, "name": s.name, "items": len(ls), "compared": compared, "upCount": upCount, "avgPct": avg,
-			"extraCentsPerMonth": extraCents, "flagged": flagged, "text": text, "lines": ls, "alertedAt": alerted}, flagged, avg, s.name, s.id})
+			"extraCentsPerMonth": extraCents, "flagged": flagged, "text": text, "lines": ls, "alertedAt": alerted,
+			"cheaperCount": cheaperCount, "menuItems": menuItems, "menuCount": len(menu)}, flagged, avg, s.name, s.id, menu})
 	}
 	sort.SliceStable(outs, func(i, j int) bool {
 		a, b := outs[i], outs[j]
@@ -241,7 +274,138 @@ func (c *C) priceCreep(days int) (M, error) {
 			flaggedText = append(flaggedText, o.m["text"])
 		}
 	}
-	return M{"days": days, "thresholdPct": limit, "flagged": flaggedText, "suppliers": list}, nil
+	// menuHit: the menu items hit hardest across every flagged supplier (each item's extra cost per plate added up)
+	hit := map[int64]*priceCreepPlate{}
+	hitSup := map[int64][]any{}
+	var hitOrder []int64
+	for _, o := range outs {
+		for _, m := range o.menu {
+			x := hit[m.itemID]
+			if x == nil {
+				x = &priceCreepPlate{itemID: m.itemID, name: m.name, priceCents: m.priceCents, now: m.now}
+				hit[m.itemID] = x
+				hitOrder = append(hitOrder, m.itemID)
+			}
+			x.extra += m.extra
+			hitSup[m.itemID] = append(hitSup[m.itemID], o.name)
+		}
+	}
+	hits := make([]*priceCreepPlate, 0, len(hitOrder))
+	for _, id := range hitOrder {
+		hits = append(hits, hit[id])
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return priceCreepPlateLess(*hits[i], *hits[j]) })
+	menuHit := []M{}
+	for i, x := range hits {
+		if i >= priceCreepMenuHit {
+			break
+		}
+		v := x.view()
+		v["suppliers"] = hitSup[x.itemID]
+		menuHit = append(menuHit, v)
+	}
+	return M{"days": days, "thresholdPct": limit, "flagged": flaggedText, "suppliers": list, "menuHit": menuHit}, nil
+}
+
+/* What the rises do to the menu, and who sells it for less (see menuImpact and cheaperElsewhere in pricecreep.js). */
+const (
+	priceCreepMenuPerSupplier = 20
+	priceCreepMenuHit         = 10
+	priceCreepCheaperDays     = 180
+)
+
+type priceCreepPlate struct {
+	itemID     int64
+	name       string
+	priceCents int64
+	now, extra float64
+}
+
+func priceCreepPlateLess(a, b priceCreepPlate) bool {
+	if a.extra != b.extra {
+		return a.extra > b.extra
+	}
+	if d := priceCreepCmp(a.name, b.name); d != 0 {
+		return d < 0
+	}
+	return a.itemID < b.itemID
+}
+
+func (p priceCreepPlate) view() M {
+	before := p.now - p.extra
+	margin := func(c float64) any {
+		if p.priceCents > 0 {
+			return priceCreepRound1((float64(p.priceCents) - c) / float64(p.priceCents) * 100)
+		}
+		return nil
+	}
+	return M{"itemId": p.itemID, "name": p.name, "priceCents": p.priceCents, "beforeCents": roundJS(before), "nowCents": roundJS(p.now),
+		"extraCentsPerPlate": roundJS(p.extra), "marginBeforePct": margin(before), "marginNowPct": margin(p.now)}
+}
+
+// priceCreepMenu: the active menu items whose recipe uses one of the risen items (ingredient id -> last - first per unit).
+func (c *C) priceCreepMenu(deltas map[int64]float64, ids []int64) ([]priceCreepPlate, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	uses, err := c.All(`SELECT r.item_id, r.ingredient_id, r.qty FROM item_recipes r JOIN menu_items m ON m.id = r.item_id
+    WHERE m.active = 1 AND r.qty > 0 AND r.ingredient_id IN (`+priceCreepMarks(len(ids))+`) ORDER BY r.item_id, r.ingredient_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	extra := map[int64]float64{}
+	var items []any
+	for _, u := range uses {
+		id := i64(u["item_id"])
+		if _, ok := extra[id]; !ok {
+			items = append(items, id)
+		}
+		extra[id] += f64(u["qty"]) * deltas[i64(u["ingredient_id"])]
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	rows, err := c.All(`SELECT r.item_id, r.qty, g.cost_cents FROM item_recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id IN (`+priceCreepMarks(len(items))+`) ORDER BY r.item_id, r.ingredient_id`, items...)
+	if err != nil {
+		return nil, err
+	}
+	now := map[int64]float64{}
+	for _, r := range rows {
+		now[i64(r["item_id"])] += f64(r["qty"]) * f64(r["cost_cents"])
+	}
+	ms, err := c.All(`SELECT id, name, price_cents FROM menu_items WHERE id IN (`+priceCreepMarks(len(items))+`)`, items...)
+	if err != nil {
+		return nil, err
+	}
+	out := []priceCreepPlate{}
+	for _, m := range ms {
+		id := i64(m["id"])
+		if extra[id] <= priceCreepEPS {
+			continue
+		}
+		out = append(out, priceCreepPlate{itemID: id, name: str(m["name"]), priceCents: i64(m["price_cents"]), now: now[id], extra: extra[id]})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return priceCreepPlateLess(out[i], out[j]) })
+	return out, nil
+}
+
+// priceCreepCheaper: the lowest unit price another supplier was paid for this ingredient since `since`, below lastCents.
+func (c *C) priceCreepCheaper(ingredientID, supplierID int64, lastCents float64, since string) (any, error) {
+	r, err := c.One(`SELECT p.supplier_id, s.name, l.cost_cents, p.received_at FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id JOIN suppliers s ON s.id = p.supplier_id
+    WHERE p.status = 'received' AND p.received_at COLLATE "C" >= ? AND l.ingredient_id = ? AND p.supplier_id <> ? AND COALESCE(l.received_qty, l.qty) > 0 AND l.cost_cents > 0 AND l.cost_cents < ?
+    ORDER BY l.cost_cents, p.received_at COLLATE "C" DESC, p.id DESC, l.id DESC LIMIT 1`, since, ingredientID, supplierID, lastCents-priceCreepEPS)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	on := str(r["received_at"])
+	if len(on) > 10 {
+		on = on[:10]
+	}
+	return M{"supplierId": i64(r["supplier_id"]), "name": str(r["name"]), "unitCents": f64(r["cost_cents"]), "lastOn": on}, nil
 }
 
 const (
@@ -341,3 +505,5 @@ func (a *App) registerPriceCreep(rt *router) {
 		return c.JSON(v)
 	})
 }
+
+func priceCreepMarks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
