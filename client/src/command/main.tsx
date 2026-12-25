@@ -62,7 +62,7 @@ const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['watch', 'Voids and refunds'], ['catering', 'Catering']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['watch', 'Voids and refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -790,6 +790,8 @@ function useLoad(path: string, what: string) {
 }
 function Catering() {
   const { d, msg } = useLoad('/staff/catering-holds', 'catering');
+  const { d: fb } = useLoad('/staff/catering-holds/feedback', 'catering ratings');
+  const rated = fb ? fb.items.filter((x: any) => x.status === 'rated') : [];
   const soon = d ? d.holds.filter((x: any) => x.eventDate >= d.today && x.eventDate <= shiftDay(d.today, 30)) : [];
   const owed = d ? [...d.holds, ...d.done].filter((x: any) => x.eventDate < d.today && x.owedCents > 0) : [];
   const total = (xs: any[], k: string) => xs.reduce((a, x) => a + (x[k] || 0), 0);
@@ -826,6 +828,16 @@ function Catering() {
             <li key={x.id} className="row"><div><b>Prep {x.prepOn === d.today ? 'today' : longDay(x.prepOn)}</b> <span className="row-m">· {x.name || 'Catering event'} on {longDay(x.eventDate)} · {x.lines.length} ingredient{x.lines.length === 1 ? '' : 's'}</span></div></li>
           ))}</ul>}
           {online.length > 0 && <p className="row-m">Paid online: <b>{money(total(online, 'amountCents'))}</b> from {online.length} payment{online.length === 1 ? '' : 's'} ({online.map((x: any) => `${x.name} ${money(x.amountCents)}`).join(', ')}).</p>}
+        </section>
+      )}
+      {fb && (fb.ratedCount > 0 || fb.items.length > 0) && (
+        <section className="card"><h2>How clients rated their events <small>{fb.average !== null ? `${fb.average} of 5 from ${fb.ratedCount} rating${fb.ratedCount === 1 ? '' : 's'}` : 'no ratings yet'}</small></h2>
+          {rated.length > 0 ? <ul className="plain-list">{rated.slice(0, 8).map((x: any) => (
+            <li key={x.holdId} className="row"><div><b>{x.name || 'Catering event'}</b> <span className="row-m">· {longDay(x.eventDate)}{x.clientName ? ` · ${x.clientName}` : ''}</span>
+              {x.comment && <div className="row-m">“{x.comment}”</div>}</div>
+              <b className={x.low ? 'warn-t' : 'ok-t'}>{'★'.repeat(x.rating)}{'☆'.repeat(5 - x.rating)}</b></li>
+          ))}</ul> : <p className="row-m">{fb.items.length} rating link{fb.items.length === 1 ? '' : 's'} sent or waiting; no answers yet.</p>}
+          {fb.days === 0 && <p className="row-m">Rating links are off (Scale for catering page).</p>}
         </section>
       )}
       {owed.length > 0 && (
@@ -1048,6 +1060,57 @@ function Waste() {
         ? <p className="row-m">Alert line: <b>{w.alertPct}% of sales</b>. Last 7 days: {w.pct === null ? 'no sales yet' : <b className={w.over ? 'warn-t' : 'ok-t'}>{w.pct}%</b>}{w.over ? (w.alertedThisWeek ? ' · alert sent this week' : ' · over the line') : ''}.</p>
         : <p className="row-m">The waste alert is off. The owner can set a line on the Waste log page.</p>)}
       <p className="row-m">Staff log waste in the staff app (Waste log).</p>
+    </section>
+  );
+}
+function MissedBreaks() {
+  const [weeks, setWeeks] = useState(2);
+  const { d, msg } = useLoad(`/staff/breaks/compliance?weeks=${weeks}`, 'missed breaks');
+  const minors = d ? d.missed.filter((x: any) => x.minor) : [];
+  const adults = d ? d.missed.filter((x: any) => !x.minor) : [];
+  const row = (x: any) => (
+    <tr key={x.shiftId}><td>{x.name}</td><td>{longDay(x.date)}</td><td>{x.start}–{x.end}</td><td>{x.hours} h</td><td>{x.breakMinutes ? `${x.breakMinutes} min` : 'none'}</td><td className="row-m">{x.reason}</td></tr>
+  );
+  const table = (xs: any[]) => (
+    <div className="tbl-wrap"><table className="tbl">
+      <thead><tr><th>Person</th><th>Day</th><th>Shift</th><th>Hours</th><th>Break</th><th>Rule</th></tr></thead>
+      <tbody>{xs.map(row)}</tbody>
+    </table></div>
+  );
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>Missed meal breaks <small>{d ? `${d.missed.length} of ${d.longShifts} long shift${d.longShifts === 1 ? '' : 's'}` : ''}</small></h2>
+        <select value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Period">{[1, 2, 4, 8].map((n) => <option key={n} value={n}>Last {n} week{n === 1 ? '' : 's'}</option>)}</select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.missed.length ? <p className="empty">No missed breaks in this period.</p> : (
+        <>
+          {minors.length > 0 && <><h3 className="warn-t">Under 18 <small>({minors.length})</small></h3>{table(minors)}</>}
+          {adults.length > 0 && <><h3>Everyone else <small>({adults.length})</small></h3>{table(adults)}</>}
+          {d.byPerson.length > 0 && <p className="row-m">Most missed: {d.byPerson.slice(0, 3).map((x: any) => `${x.name} (${x.missed} of ${x.shifts})`).join(', ')}.</p>}
+        </>
+      ))}
+      {d && <p className="row-m">Rule: a {d.minMinutes}-minute break after {d.afterHours} hours{d.minorAfterHours > 0 ? `; under 18, ${d.minorMinMinutes} minutes after ${d.minorAfterHours} hours` : ''}. Change it in the staff app Settings.</p>}
+    </section>
+  );
+}
+function SupplierOrders() {
+  const { d, msg } = useLoad('/staff/purchase-orders', 'supplier orders');
+  const drafts = d ? d.orders.filter((o: any) => o.status === 'draft') : [];
+  const check = drafts.filter((o: any) => o.unusual && o.unusual.length);
+  return (
+    <section className="card"><h2>Supplier orders <small>{d ? `${drafts.length} draft${drafts.length === 1 ? '' : 's'}${check.length ? ` · ${check.length} to check` : ''}` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!drafts.length ? <p className="empty">No draft orders waiting to be sent.</p> : (
+        <ul className="plain-list">{drafts.map((o: any) => (
+          <li key={o.id} className="row"><div><b>{o.supplier ? o.supplier.name : 'Supplier'}</b> <span className="row-m">· {money(o.totalCents)} · {o.lines.length} line{o.lines.length === 1 ? '' : 's'}</span>
+            {o.unusual && o.unusual.length > 0 && <ul className="plain-list">{o.unusual.map((u: any, i: number) => <li key={i} className="warn-t">{u.text}</li>)}</ul>}</div>
+            {o.unusual && o.unusual.length > 0 ? <b className="warn-t">Check amounts</b> : <span className="ok-t">Looks usual</span>}</li>
+        ))}</ul>
+      ))}
+      <p className="row-m">Orders are sent from Back office in the staff app; anything marked here asks “Send anyway?” first.</p>
     </section>
   );
 }
@@ -1316,6 +1379,8 @@ function Store({ d, section }: any) {
   if (section === 'overtime') return <Overtime />;
   if (section === 'otweeks') return <OvertimeWeeks />;
   if (section === 'vsworked') return <SchedWorked />;
+  if (section === 'breaks') return <MissedBreaks />;
+  if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {
     if (!ov) return <p className="empty">The last close isn't available right now.</p>;
