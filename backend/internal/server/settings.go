@@ -444,6 +444,7 @@ var settingsFields = []field{
 	{"weekly_report_emails", valid.String().Trim().Max(600).Refine(weeklymailEmailsOK, "Enter up to 5 email addresses separated by commas")},
 	{"weekly_report_mail", valid.Enum("0", "1")},
 	{"invoice_reminders", valid.Enum("0", "1")},
+	{"invoice_deposit_reminder_days", valid.Coerce().Int().Min(0).Max(60)},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},

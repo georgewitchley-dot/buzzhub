@@ -165,6 +165,13 @@ func (c *C) clubInvoiceView(inv store.Row, base string) (M, error) {
 		for k, v := range x {
 			out[k] = v
 		}
+		// round 62: the payment plan and the deposit reminder (invplan.go)
+		if x, err = c.invplanExtras(inv, t); err != nil {
+			return nil, err
+		}
+		for k, v := range x {
+			out[k] = v
+		}
 	}
 	return out, nil
 }
@@ -980,7 +987,11 @@ func (a *App) registerClub(rt *router) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(M{"title": inv["title"], "customerName": inv["customer_name"], "eventDate": inv["event_date"], "eventNotes": inv["event_notes"], "dueDate": inv["due_date"],
+		pl, err := c.invplanPublic(inv, v)
+		if err != nil {
+			return err
+		}
+		return c.JSON(M{"plan": pl["plan"], "nextInstalment": pl["nextInstalment"], "nextPaymentText": pl["nextPaymentText"], "title": inv["title"], "customerName": inv["customer_name"], "eventDate": inv["event_date"], "eventNotes": inv["event_notes"], "dueDate": inv["due_date"],
 			"status": inv["status"], "acceptedName": inv["accepted_name"], "acceptedAt": inv["accepted_at"], "lines": v["lines"], "subtotalCents": v["subtotalCents"], "taxCents": v["taxCents"],
 			"taxRate": inv["tax_rate"], "feeCents": v["feeCents"], "totalCents": v["totalCents"], "depositCents": v["depositCents"], "depositPct": inv["deposit_pct"], "paidCents": v["paidCents"],
 			"creditedCents": v["creditedCents"], "dueCents": v["dueCents"], "depositDueCents": v["depositDueCents"], "business": M{"name": s["business_name"], "accent": s["accent"], "logo": logo, "address": s["business_address"]},
@@ -1012,7 +1023,7 @@ func (a *App) registerClub(rt *router) {
 		c.alertOwners(c.S()["business_name"]+": quote accepted", fmt.Sprintf(`%s accepted "%s".`, name, str(inv["title"])), "invoice")
 		return c.OK()
 	}, a.publicLim())
-	partSchema := valid.Ordered("part", valid.Enum("deposit", "balance"))
+	partSchema := valid.Ordered("part", valid.Enum("deposit", "balance", "instalment"))
 	rt.pub("POST /api/i/{token}/pay", func(c *C) error {
 		inv, err := invByToken(c)
 		if err != nil {
@@ -1036,8 +1047,24 @@ func (a *App) registerClub(rt *router) {
 			return err
 		}
 		cents := i64(t["dueCents"])
+		what := "balance"
 		if part == "deposit" {
-			cents = i64(t["depositDueCents"])
+			cents, what = i64(t["depositDueCents"]), "deposit"
+		}
+		// round 62: the next payment of a payment plan (invplan.go); paying the full balance stays possible
+		if part == "instalment" {
+			_, nx, err := c.invplanFor(inv, t)
+			if err != nil {
+				return err
+			}
+			m, ok := nx.(M)
+			if !ok {
+				return conflict("This invoice has no payment plan.")
+			}
+			if left := i64(m["leftCents"]); left < cents {
+				cents = left
+			}
+			what = fmt.Sprintf("payment %d of %d", i64(m["n"]), i64(m["of"]))
 		}
 		if cents <= 0 {
 			return conflict("Nothing left to pay")
@@ -1049,7 +1076,7 @@ func (a *App) registerClub(rt *router) {
 		}
 		base := c.PublicBase()
 		back := base + "/i/" + str(inv["token"]) + c.clubLocQ("?")
-		url, err := c.clubStartPay(r.LastID, M{"base": base, "lines": []M{{"name": fmt.Sprintf("%s (%s)", title, part), "cents": cents}}, "successUrl": back, "cancelUrl": back, "email": inv["email"], "descr": title + " " + part})
+		url, err := c.clubStartPay(r.LastID, M{"base": base, "lines": []M{{"name": fmt.Sprintf("%s (%s)", title, what), "cents": cents}}, "successUrl": back, "cancelUrl": back, "email": inv["email"], "descr": title + " " + part})
 		if err != nil {
 			return err
 		}

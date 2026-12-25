@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -72,7 +73,15 @@ func (c *C) invcreditExtras(inv store.Row, t M) (M, error) {
 	step := i64(inv["reminder_step"])
 	var next any
 	remind := inv["remind"] == nil || i64(inv["remind"]) == 1
-	if c.S()["invoice_reminders"] == "1" && remind && invcreditOpen(str(inv["status"])) && invcreditDateRx.MatchString(str(inv["due_date"])) && truthy(inv["email"]) && i64(t["dueCents"]) > 0 {
+	on := c.S()["invoice_reminders"] == "1" && remind && invcreditOpen(str(inv["status"])) && truthy(inv["email"]) && i64(t["dueCents"]) > 0
+	// round 62: with a payment plan (invplan.go) the reminders follow each payment's due date
+	planSent, planNext, hasPlan, err := c.invplanReminderInfo(inv, t, on)
+	if err != nil {
+		return nil, err
+	}
+	if hasPlan {
+		next = planNext
+	} else if on && invcreditDateRx.MatchString(str(inv["due_date"])) {
 		for _, s := range invcreditSteps {
 			if s > step {
 				next = invcreditAddDays(str(inv["due_date"]), s)
@@ -81,11 +90,12 @@ func (c *C) invcreditExtras(inv store.Row, t M) (M, error) {
 		}
 	}
 	var text any
-	if len(sent) > 0 {
-		parts := []string{}
-		for _, s := range sent {
-			parts = append(parts, fmt.Sprintf("day %d", s))
-		}
+	parts := []string{}
+	for _, s := range sent {
+		parts = append(parts, fmt.Sprintf("day %d", s))
+	}
+	parts = append(parts, planSent...)
+	if len(parts) > 0 {
 		text = "Reminders sent: " + strings.Join(parts, ", ")
 	}
 	credits, err := c.invcreditList(inv["id"])
@@ -114,7 +124,7 @@ func (c *C) invcreditSweep() ([]M, error) {
 		return out, nil
 	}
 	today := c.ownerToday()
-	rows, err := c.All(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND remind = 1 AND due_date IS NOT NULL AND email IS NOT NULL AND email <> '' AND reminder_step < ? ORDER BY id`, invcreditSteps[len(invcreditSteps)-1])
+	rows, err := c.All(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND remind = 1 AND due_date IS NOT NULL AND email IS NOT NULL AND email <> '' AND reminder_step < ? AND NOT EXISTS (SELECT 1 FROM invoice_plan_items p WHERE p.invoice_id = invoices.id) ORDER BY id`, invcreditSteps[len(invcreditSteps)-1])
 	if err != nil {
 		return nil, err
 	}
@@ -158,12 +168,17 @@ func (c *C) invcreditSweep() ([]M, error) {
 		}
 		out = append(out, M{"id": inv["id"], "title": inv["title"], "step": step, "owedCents": owed, "text": fmt.Sprintf("Day %d reminder sent to %s for %s", step, str(inv["customer_name"]), str(inv["title"]))})
 	}
-	return out, nil
+	// round 62: invoices with a payment plan (invplan.go)
+	more, err := c.invplanReminderSweep(today)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, more...), nil
 }
 
 // invcreditOverdue is invoicesOverdue(): "Needs you" for invoices still owed after the last (14-day) reminder.
 func (c *C) invcreditOverdue() ([]M, error) {
-	rows, err := c.All(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND reminder_step >= ? ORDER BY id`, invcreditSteps[len(invcreditSteps)-1])
+	rows, err := c.All(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND reminder_step >= ? AND NOT EXISTS (SELECT 1 FROM invoice_plan_items p WHERE p.invoice_id = invoices.id) ORDER BY id`, invcreditSteps[len(invcreditSteps)-1])
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +199,13 @@ func (c *C) invcreditOverdue() ([]M, error) {
 		out = append(out, M{"id": inv["id"], "title": fmt.Sprintf("%s has not paid %s", str(inv["customer_name"]), str(inv["title"])),
 			"detail": fmt.Sprintf("%s still owed. It was due on %s and the last reminder went out%s. Call them, record a payment or issue a credit on the Catering page.", clubFmt(owed), warrantyDay(str(inv["due_date"])), last)})
 	}
+	// round 62: a payment of a plan still owed after its 14-day reminder (invplan.go)
+	more, err := c.invplanOverdue()
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, more...)
+	sort.SliceStable(out, func(i, j int) bool { return i64(out[i]["id"]) < i64(out[j]["id"]) })
 	return out, nil
 }
 

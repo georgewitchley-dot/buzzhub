@@ -28,7 +28,7 @@ const ES = {
   'Start an order': 'Hacer un pedido', 'Order from {name}': 'Pedir en {name}', 'Review order: {n} items, {total}': 'Revisar pedido: {n} productos, {total}', 'Add more': 'Agregar más',
   'For': 'Para', 'Event': 'Evento', 'Due': 'Vence', 'Fee': 'Cargo', 'Paid': 'Pagado', 'Credit': 'Crédito', 'Balance': 'Saldo', 'Accepted by': 'Aceptado por',
   'This quote was cancelled.': 'Esta cotización fue cancelada.', 'Paid in full. Thank you!': 'Pagado por completo. ¡Gracias!', 'Accept this quote': 'Aceptar esta cotización',
-  'Your full name': 'Su nombre completo', 'I accept': 'Acepto', 'Pay deposit': 'Pagar depósito', 'Pay the full balance': 'Pagar el saldo completo',
+  'Your full name': 'Su nombre completo', 'I accept': 'Acepto', 'Pay deposit': 'Pagar depósito', 'Pay the full balance': 'Pagar el saldo completo', 'Pay the next payment': 'Pagar el próximo pago', 'Payment plan': 'Plan de pagos', 'Late': 'Atrasado',
   'We will be in touch about payment.': 'Nos comunicaremos con usted sobre el pago.', 'Print or save as PDF': 'Imprimir o guardar como PDF',
   'Join the waitlist': 'Unirse a la lista de espera', 'Get in line': 'Hacer fila', 'Book a table': 'Reservar una mesa', 'Book an appointment': 'Reservar una cita',
   'Order pickup or delivery': 'Pedir para recoger o a domicilio', 'Order delivery': 'Pedir a domicilio', 'Order for pickup': 'Pedir para recoger', 'See the menu': 'Ver el menú',
