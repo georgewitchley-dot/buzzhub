@@ -58,22 +58,32 @@ var commerceHTTP = &http.Client{Timeout: 30 * time.Second}
 
 // commerceStripe calls the Stripe REST API with a form body (nil for GET).
 func commerceStripe(ctx context.Context, method, path string, form url.Values) (M, error) {
+	data, _, err := commerceStripeX(ctx, method, path, form, nil)
+	return data, err
+}
+
+// commerceStripeX is commerceStripe with extra request headers (refunds send an Idempotency-Key). unsure is true when no
+// clear answer came back (no reply or a 5xx), so the call may have gone through.
+func commerceStripeX(ctx context.Context, method, path string, form url.Values, headers map[string]string) (M, bool, error) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
 	req, err := http.NewRequestWithContext(ctx, method, stripeAPIBase()+"/v1"+path, body)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+commerceStripeKey())
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	req.Header.Set("Stripe-Version", "2024-06-20")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	r, err := commerceHTTP.Do(req)
 	if err != nil {
-		return nil, fail(http.StatusBadGateway, "Couldn't reach the card processor. Please try again or pay your server.")
+		return nil, true, fail(http.StatusBadGateway, "Couldn't reach the card processor. Please try again or pay your server.")
 	}
 	defer r.Body.Close()
 	var data M
@@ -83,9 +93,9 @@ func commerceStripe(ctx context.Context, method, path string, form url.Values) (
 		if e, ok := data["error"].(M); ok && str(e["message"]) != "" {
 			msg = str(e["message"])
 		}
-		return nil, fail(http.StatusBadGateway, msg)
+		return nil, r.StatusCode >= 500, fail(http.StatusBadGateway, msg)
 	}
-	return data, nil
+	return data, false, nil
 }
 
 /* ---------- small helpers ---------- */

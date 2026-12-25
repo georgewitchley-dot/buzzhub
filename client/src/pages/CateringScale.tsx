@@ -1,12 +1,13 @@
 // Recipe scaling for catering: pick dishes and portions, see the amounts to make, one combined shopping list,
 // food cost and cost per portion, then print a clean prep sheet.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringInvoice, ClientForm } from './CateringInvoice';
+import { acceptedText } from './cateringAccept';
 import { CateringFeed, CateringPrepSection } from './CateringPrep';
 
 type Row = { itemId: string; portions: string };
@@ -109,16 +110,22 @@ function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose
   const { user } = useCC() as any;
   const owner = user?.role === 'owner';
   const [refund, setRefund] = useState<any>(null);
+  // One refund at a time: the buttons stay off until the card processor has answered (a ref, so a fast double click can't send two).
+  const refunding = useRef(false);
   const sendRefund = async () => {
+    if (refunding.current) return;
     const left = refund.p.amountCents - (refund.p.refundedCents || 0);
     const amount = refund.amount.trim() ? cents(refund.amount) : left;
     if (!window.confirm(`Give back ${money(amount, cur)} to ${h.clientName || 'the client'}?${refund.p.online ? ' If it was paid by card online, the card is refunded now.' : ''}`)) return;
+    refunding.current = true;
     setRefund({ ...refund, busy: true });
     try {
       const v = await api(`/staff/catering-holds/${h.id}/payments/${refund.p.id}/refund`, { method: 'POST', body: { amountCents: amount, reason: refund.reason } });
       onSaved(v); toast(v.refund.message, 'ok'); setRefund(null);
     } catch (e: any) { toast(e.message, 'err'); setRefund({ ...refund, busy: false }); }
+    refunding.current = false;
   };
+  const busy = !!refund?.busy;
   const [price, setPrice] = useState(h.priceCents === null ? '' : (h.priceCents / 100).toFixed(2));
   const [pay, setPay] = useState({ amount: '', paidOn: todayLocal(), method: '' });
   const run = async (p: Promise<any>, ok: string) => { try { const v = await p; onSaved(v); toast(ok, 'ok'); return true; } catch (e: any) { toast(e.message, 'err'); return false; } };
@@ -139,8 +146,8 @@ function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose
         <tr key={p.id}><td>{p.deposit ? 'Deposit' : 'Payment'}</td><td>{dayName(p.paidOn)}</td><td className="muted">{p.method || ''}{p.online ? ' (online)' : ''}</td>
           <td className="num"><b>{money(p.amountCents, cur)}</b>{p.refundedCents > 0 && <div className="dim" style={{ fontSize: 12 }}>{money(p.refundedCents, cur)} refunded</div>}</td>
           <td className="num" style={{ whiteSpace: 'nowrap' }}>
-            {owner && p.amountCents - (p.refundedCents || 0) > 0 && <button className="btn sm ghost" onClick={() => setRefund({ p, amount: '', reason: '' })}>Refund</button>}
-            {!(p.refundedCents > 0) && <button className="btn sm ghost" onClick={() => del(p)} aria-label="Remove payment" title="Remove a payment entered by mistake">Remove</button>}</td></tr>))}</tbody></table>}
+            {owner && p.amountCents - (p.refundedCents || 0) > 0 && <button className="btn sm ghost" disabled={busy} title={busy ? 'A refund is on its way. Wait for it to finish.' : undefined} onClick={() => setRefund({ p, amount: '', reason: '' })}>Refund</button>}
+            {!(p.refundedCents > 0) && <button className="btn sm ghost" disabled={busy} onClick={() => del(p)} aria-label="Remove payment" title="Remove a payment entered by mistake">Remove</button>}</td></tr>))}</tbody></table>}
       {(h.refunds || []).length > 0 && <div className="dim" style={{ fontSize: 12.5, marginTop: 6 }}>Refunds: {h.refunds.map((r: any) => `${money(r.amountCents, cur)} on ${dayName(r.refundedOn)} (${r.how === 'manual' ? 'by hand' : r.how === 'paypal' ? 'PayPal' : 'to the card'}): ${r.reason}`).join('; ')}</div>}
       {refund && (
         <div className="card" style={{ marginTop: 10, display: 'grid', gap: 8 }}>
@@ -151,7 +158,7 @@ function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose
             <label className="field grow"><span>Why</span><input className="input" maxLength={200} placeholder="Event cancelled" value={refund.reason} onChange={(e) => setRefund({ ...refund, reason: e.target.value })} /></label>
           </div>
           <div className="row" style={{ gap: 8 }}><button className="btn primary" disabled={refund.busy || !refund.reason.trim()} onClick={sendRefund}>{refund.busy ? 'Refunding…' : 'Refund'}</button>
-            <button className="btn ghost" onClick={() => setRefund(null)}>Cancel</button></div>
+            <button className="btn ghost" disabled={refund.busy} onClick={() => setRefund(null)}>Cancel</button></div>
         </div>)}
       {h.priceCents !== null && h.owedCents > 0 && <>
         <h4 style={{ margin: '14px 0 6px' }}>{h.payments.length ? 'Record a payment' : 'Record the deposit'}</h4>
@@ -203,6 +210,22 @@ function ServiceDefault() {
   return <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Service charge for new events, % (0 = none):
     <input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 70, height: 26 }} value={v} onChange={(e) => setV(e.target.value)} />
     <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
+/* Whether the client's pay link asks them to accept the quote first. */
+function RequireAccept() {
+  const toast = useToast();
+  const { settings, reloadSettings } = useCC() as any;
+  const on = settings.catering_require_accept === '1';
+  const flip = async (v: boolean) => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_require_accept: v ? '1' : '0' } });
+      toast(v ? 'Clients now accept the quote before they can pay online.' : 'Clients can pay online without accepting the quote first.', 'ok');
+      reloadSettings?.();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <label className="row" style={{ display: 'inline-flex', gap: 4 }} title="The client types their name and ticks that they agree on the quote page before the pay link lets them pay.">
+    <input type="checkbox" checked={on} onChange={(e) => flip(e.target.checked)} />Clients accept the quote before paying online</label>;
 }
 
 /* Whether sales tax also goes on the service charge (for every catering event with sales tax added). */
@@ -384,6 +407,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const Row = ({ h, done }: { h: any; done?: boolean }) => (
     <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
       {h.clientName && <div className="dim" style={{ fontSize: 12 }}>For {h.clientName}</div>}
+      {h.accepted && <div style={{ fontSize: 12 }} title={h.accepted.times > 1 ? `Accepted ${h.accepted.times} times. This is the latest.` : undefined}>{acceptedText(h.accepted, cur)}
+        {h.accepted.changed && <span className="chip amber" style={{ fontSize: 11.5, marginLeft: 4 }} title={`The total is now ${h.totalCents === null ? 'not set' : money(h.totalCents, cur)}. The client can accept the new total from the quote link.`}>Changed since accepted</span>}</div>}
       {h.timesBooked > 1 && <span className="chip" style={{ fontSize: 11.5 }} title="Counts this event and the times it was booked again">Booked {h.timesBooked} times</span>}
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
@@ -407,7 +432,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.
         {' '}{d.depositDays > 0 ? `Owners and managers get an alert when an event in the next ${d.depositDays} day${d.depositDays === 1 ? '' : 's'} has a price but no deposit yet.` : 'The no-deposit alert is off.'}
         {' '}<DepositDays days={d.depositDays} onSaved={reload} /></div>}
-      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /></div>
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /></div>
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}

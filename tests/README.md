@@ -82,7 +82,9 @@ PUBLIC_URL=http://hook.test` for that file (`fresh.sh` passes the environment on
 `contract_lane_b13.py` runs a fake Stripe / Square / PayPal on `127.0.0.1:18122` (`FAKE_PAY_PORT`) and
 needs both servers started with the TEST-ONLY provider override (`BUZZHUB_TEST_PROVIDERS=1`, test keys,
 `SQUARE_ENVIRONMENT=sandbox`, `PAYPAL_ENVIRONMENT=sandbox` and `STRIPE_API_BASE` / `SQUARE_API_BASE` /
-`PAYPAL_API_BASE` pointing at it); `run_all.sh` does that for that file. The override is refused (and
+`PAYPAL_API_BASE` pointing at it); `run_all.sh` does that for that file. `contract_lane_b14.py` (refunds
+that can't go out twice) works the same way with its own fake on `127.0.0.1:18142` (`FAKE_PAY_PORT_B14` in
+`run_all.sh`, `FAKE_PAY_PORT` for the file itself). The override is refused (and
 logged) on a production or Railway server, with live keys, or for any address other than localhost /
 127.0.0.1: see `server/src/fakeproviders.js`.
 

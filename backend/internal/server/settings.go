@@ -429,6 +429,7 @@ var settingsFields = []field{
 	{"catering_repeat_days", valid.Coerce().Int().Min(0).Max(90)},
 	{"catering_service_pct", valid.Coerce().Min(0).Max(30)},
 	{"catering_service_taxed", valid.Enum("0", "1")},
+	{"catering_require_accept", valid.Enum("0", "1")},
 	{"catering_feedback_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"catering_review_ask_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},

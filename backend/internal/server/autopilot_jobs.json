@@ -423,6 +423,15 @@
   "scope": "account"
  },
  {
+  "run": "price creep",
+  "key": "price-creep",
+  "name": "Supplier price creep",
+  "desc": "On Monday mornings, tells owners and managers when a supplier's prices have crept up past your line (once a month per supplier).",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "price results",
   "key": "price-results",
   "name": "Price change results",
