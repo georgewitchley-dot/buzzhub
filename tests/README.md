@@ -59,6 +59,11 @@ tests/stop.sh                 # stop both servers
      phone-alert secrets, so a session from one server works on the other.
   4. Node starts on :8099 with `DATA_DIR=/tmp/bhm`; Go is built and starts on :8097 with
      `DATABASE_URL` pointing at `merged`.
+- `freshkit.py`: tests that read the fresh history call `freshkit.ensure()` first. With `fresh.sh` data it
+  does nothing. On two servers that only had first-run setup, each with its own data, it adds staff Ana
+  (PIN 5791) and everything in `fresh_data.py` to each server through its own API, so both get the same
+  rows and ids. Random tokens (table QR codes, ticket codes, the sign-in secret) then differ between the
+  servers, so those tests read the token from each server.
 - `empty.sh` starts both servers on empty data (`/tmp/bhe` and database `empty`) with
   `SETUP_CODE=246810`, for `contract_seed.py`, which runs first-run setup on both and compares every
   table. `run_all.sh` runs it for restaurant, cafe and service.

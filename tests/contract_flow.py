@@ -1,6 +1,7 @@
 """flow.js vs flow.go: transfer a table, servers on, prep pars, delivery signatures, pre-order reminders."""
 import datetime, uuid, zoneinfo
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 from tablekit import *
 
 JN, JG, SN, SG = '/tmp/j10_n', '/tmp/j10_g', '/tmp/j10_sn', '/tmp/j10_sg'

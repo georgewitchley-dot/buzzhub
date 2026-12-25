@@ -292,7 +292,8 @@ export function BreakCompliance() {
       <PageHead title="Missed meal breaks" sub={`Finished shifts over ${d.afterHours} hours with no break or a break under ${d.minMinutes} minutes, ${nice(d.from)} to today. Change both in Settings, Team.`}>
         <div className="seg">{[1, 2, 4, 8].map((n) => <button key={n} type="button" aria-pressed={weeks === n} onClick={() => setWeeks(n)}>{n} week{n === 1 ? '' : 's'}</button>)}</div>
       </PageHead>
-      <Stats items={[[d.longShifts, `shifts over ${d.afterHours} h`], [d.missed.length, 'missed or short breaks'], [d.longShifts ? `${Math.round(((d.longShifts - d.missed.length) * 100) / d.longShifts)}%` : '–', 'got their break']]} />
+      {d.minorAfterHours > 0 && <div className="dim" style={{ fontSize: 12.5, margin: '-4px 0 10px' }}>Staff under 18 have their own rule: a {d.minorMinMinutes}-minute break after {d.minorAfterHours} hours. Change it in Settings, Staff under 18.</div>}
+      <Stats items={[[d.longShifts, 'long shifts'], [d.missed.length, 'missed or short breaks'], [d.longShifts ? `${Math.round(((d.longShifts - d.missed.length) * 100) / d.longShifts)}%` : '–', 'got their break']]} />
       {d.missed.length === 0 ? <Empty title="No missed breaks">Everyone who worked a long shift got their break.</Empty> : (
         <>
           <div className="grid-2">
@@ -304,7 +305,7 @@ export function BreakCompliance() {
             ))}</tbody></table></section>
           </div>
           <section className="panel"><div className="panel-h"><h3>Shifts</h3></div><table className="list"><thead><tr><th>Day</th><th>Who</th><th>Clocked</th><th className="num">Hours</th><th>Break</th></tr></thead><tbody>{d.missed.map((x: any) => (
-            <tr key={x.shiftId}><td>{nice(x.date)}</td><td>{x.name}</td><td>{hm12(x.start)}–{hm12(x.end)}</td><td className="num">{x.hours}</td><td>{x.problem === 'none' ? <span className="chip rose">No break</span> : <span className="chip amber">{x.breakMinutes} min</span>}</td></tr>
+            <tr key={x.shiftId}><td>{nice(x.date)}</td><td>{x.name}{x.minor && <> <span className="chip amber" title={x.reason}>Under 18</span></>}{x.minor && <div className="dim" style={{ fontSize: 12.5 }}>{x.reason}</div>}</td><td>{hm12(x.start)}–{hm12(x.end)}</td><td className="num">{x.hours}</td><td>{x.problem === 'none' ? <span className="chip rose">No break</span> : <span className="chip amber">{x.breakMinutes} min</span>}</td></tr>
           ))}</tbody></table></section>
         </>
       )}

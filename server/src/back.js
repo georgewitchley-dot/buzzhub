@@ -7,6 +7,7 @@ import { dayBounds } from './ops.js';
 import { premiumDaysIn } from './backroom.js';
 import { every } from './autopilot.js';
 import { heldMap, heldQty } from './caterhold.js';
+import { ageOn } from './backbar.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -129,11 +130,14 @@ const csvCell = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? 
 async function laborAlerts() {
   const s = getSettings(); if (s.ot_alerts !== '1') return;
   const breakAfter = Number(s.break_after_hours) || 6;
-  const open = db.prepare('SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL').all();
+  // Staff under 18 get the alert at their own break line (minor_break_after_hours, 0 = off).
+  const ma = Number(s.minor_break_after_hours); const minorAfter = Number.isFinite(ma) && ma > 0 ? ma : 0;
+  const open = db.prepare('SELECT s.*, u.name, m.birth_date FROM shifts s JOIN users u ON u.id = s.user_id LEFT JOIN minor_staff m ON m.user_id = s.user_id WHERE s.clock_out IS NULL').all();
   for (const sh of open) {
     const fire = async (key, title, body) => { const r = db.prepare('INSERT OR IGNORE INTO labor_alerts (key) VALUES (?)').run(key); if (r.changes) await pushToUsers(['manager', 'owner'], { title, body, tag: key, url: '/shifts' }).catch(() => {}); };
     // Overtime coming up: see otheads.js (job "overtime heads-up"), which replaced the old "overtime soon" alert here.
-    if (hoursOf(sh) >= breakAfter && !sh.break_minutes) await fire(`break:${sh.id}`, `${s.business_name}: break needed`, `${sh.name} has worked ${round(hoursOf(sh), 1)} hours without a break.`);
+    const minor = Boolean(minorAfter && sh.birth_date && ageOn(sh.birth_date, localDate(sh.clock_in)) < 18);
+    if (hoursOf(sh) >= (minor ? minorAfter : breakAfter) && !sh.break_minutes) await fire(`break:${sh.id}`, `${s.business_name}: break needed`, `${sh.name} has worked ${round(hoursOf(sh), 1)} hours without a break.${minor ? ' They are under 18.' : ''}`);
   }
 }
 
@@ -230,8 +234,29 @@ export function registerBack({ app, staff, h }) {
     audit(user, 'po.create', `PO ${id}`, ip); return poView(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(id));
   }
   h.createDraftPo = createDraftPo;
+  const median = (xs) => { const a = [...xs].sort((x, y) => x - y); const n = a.length; return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2; };
+  const poMoney = (c) => `$${(c / 100).toFixed(2)}`;
+  /** What looks unusual on a draft order, so the owner can check before sending: a line more than 3x that item's usual amount
+   * (the middle of its last 6 orders, needing at least 3), or a total more than 2x the usual total for this supplier (same rule).
+   * Only earlier orders that were sent or received count. */
+  function unusualPo(po) {
+    const out = [];
+    const lines = db.prepare('SELECT l.ingredient_id, SUM(l.qty) qty, MIN(l.id) firstid, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? GROUP BY l.ingredient_id, g.name, g.unit ORDER BY firstid').all(po.id);
+    for (const l of lines) {
+      const past = db.prepare("SELECT SUM(l.qty) q FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id WHERE l.ingredient_id = ? AND p.id < ? AND p.status IN ('sent','received') GROUP BY p.id ORDER BY p.id DESC LIMIT 6").all(l.ingredient_id, po.id).map((r) => r.q);
+      if (past.length < 3) continue;
+      const usual = round(median(past), 1); const qty = round(l.qty);
+      if (usual > 0 && qty > 3 * usual) out.push({ item: l.name, ingredientId: l.ingredient_id, qty, usual, unit: l.unit, text: `${l.name}: ${qty} ${l.unit}, usually about ${usual} ${l.unit}.` });
+    }
+    const totals = db.prepare("SELECT SUM(l.qty * l.cost_cents) t FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id WHERE p.supplier_id = ? AND p.id < ? AND p.status IN ('sent','received') GROUP BY p.id ORDER BY p.id DESC LIMIT 6").all(po.supplier_id, po.id).map((r) => Math.round(r.t));
+    if (totals.length >= 3) {
+      const total = Math.round(db.prepare('SELECT COALESCE(SUM(qty * cost_cents), 0) t FROM po_lines WHERE po_id = ?').get(po.id).t); const usual = Math.round(median(totals));
+      if (usual > 0 && total > 2 * usual) out.push({ item: 'Order total', ingredientId: null, qty: total, usual, unit: 'cents', text: `Order total: ${poMoney(total)}, usually about ${poMoney(usual)}.` });
+    }
+    return out;
+  }
   staff.get('/purchase-orders', mgr, (req, res) => {
-    const list = db.prepare('SELECT * FROM purchase_orders ORDER BY id DESC LIMIT 50').all().map(poView);
+    const list = db.prepare('SELECT * FROM purchase_orders ORDER BY id DESC LIMIT 50').all().map((po) => (po.status === 'draft' ? { ...poView(po), unusual: unusualPo(po) } : poView(po)));
     // suggestion: everything at or under its low mark, ordered up to par (or 3× low); what catering holds set aside is not available
     const held = heldMap();
     const sugg = db.prepare('SELECT * FROM ingredients WHERE active = 1 AND stock IS NOT NULL').all().filter((g) => g.stock - (held.get(g.id)?.qty || 0) <= g.low).map((g) => {
@@ -242,18 +267,21 @@ export function registerBack({ app, staff, h }) {
   });
   staff.post('/purchase-orders', mgr, (req, res) => {
     const b = parse(z.object({ supplierId: z.number().int(), notes: z.string().trim().max(300).optional(), lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().positive().max(1e6), costCents: z.number().min(0).max(1e6).optional() })).min(1).max(100) }), req.body);
-    res.json(createDraftPo(b, req.user, clientIp(req)));
+    const v = createDraftPo(b, req.user, clientIp(req));
+    res.json({ ...v, unusual: unusualPo(v) });
   });
   staff.post('/purchase-orders/:id/send', mgr, wrap(async (req, res) => {
     const po = db.prepare("SELECT * FROM purchase_orders WHERE id = ? AND status = 'draft'").get(idParam(req)); if (!po) throw err('This order was already sent', 409);
-    const v = poView(po); const s = getSettings(); let emailed = false;
+    const v = poView(po); const s = getSettings(); let emailed = false; const odd = unusualPo(po);
     if (req.body?.email && v.supplier?.email && emailEnabled()) {
       const text = v.lines.map((l) => `${round(l.qty)} ${l.unit} ${l.name}`).join('\n');
       const r = await emailGuest(v.supplier.email, { businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
       emailed = r.ok;
     }
     db.prepare("UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(po.id);
-    audit(req.user, 'po.send', `PO ${po.id}${emailed ? ' emailed' : ''}`, clientIp(req)); res.json({ ok: true, emailed });
+    audit(req.user, 'po.send', `PO ${po.id}${emailed ? ' emailed' : ''}`, clientIp(req));
+    if (odd.length) audit(req.user, 'po.send_unusual', `PO ${po.id} sent anyway: ${odd.map((u) => u.text).join(' ')}`, clientIp(req));
+    res.json({ ok: true, emailed, unusual: odd.length });
   }));
   staff.post('/purchase-orders/:id/receive', mgr, (req, res) => {
     const po = db.prepare("SELECT * FROM purchase_orders WHERE id = ? AND status IN ('draft','sent')").get(idParam(req)); if (!po) throw err('This order is already closed', 409);

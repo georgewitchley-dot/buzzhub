@@ -37,6 +37,17 @@ package server
 // service charge + sales tax, so the deposit, balance, pay link, invoice, calendar feed and the payment and price checks
 // all use it. The suggested gratuity is only text on the quote and invoice ("Suggested gratuity 15%: $X", worked out on
 // the price) and is not owed. Both are set on create, carried over by Book again and changed with PUT /client.
+// Sales tax on the service charge: with the catering_service_taxed setting on (default off), sales tax is worked out on
+// price + service charge instead of on the price alone (caterholdTaxOn), so every place that uses the total follows. The
+// invoice then says "Sales tax (on food and service charge)" (taxLabel).
+// Refunds (owners only): POST /catering-holds/{id}/payments/{paymentId}/refund gives back all or part of one recorded
+// payment, with a reason. A payment that came in through the pay link with a card processor reference (payments.refund_ref
+// "stripe:..." / "square:..." / "paypal:...") is refunded at that processor with the shared refund helper (refundRef in
+// payments.go); when that processor isn't set up the answer is 503 "Card payments are not set up." and nothing is
+// recorded. Any other payment is only recorded and the owner gives the money back by hand. Refunds are their own rows
+// (catering_hold_refunds, migrations/0065) so the first payment stays the deposit; a refund can't be more than what is
+// left of that payment (409). Paid = payments less refunds; the invoice lists the refunds. A payment with a refund can't
+// be removed.
 
 import (
 	"fmt"
@@ -135,6 +146,23 @@ func (c *C) caterholdMoney(h store.Row) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	refs, err := c.All(`SELECT * FROM catering_hold_refunds WHERE hold_id = ? ORDER BY id`, h["id"])
+	if err != nil {
+		return nil, err
+	}
+	var refunded int64
+	refundedOf := map[int64]int64{}
+	refList := []M{}
+	for _, r := range refs {
+		refunded += i64(r["amount_cents"])
+		refundedOf[i64(r["payment_id"])] += i64(r["amount_cents"])
+		by, err := c.crewpathName(r["user_id"])
+		if err != nil {
+			return nil, err
+		}
+		refList = append(refList, M{"id": r["id"], "paymentId": i64(r["payment_id"]), "amountCents": i64(r["amount_cents"]), "reason": str(r["reason"]), "how": str(r["how"]),
+			"refundedOn": r["refunded_on"], "by": by})
+	}
 	var paid, deposit int64
 	list := []M{}
 	for i, p := range pays {
@@ -146,8 +174,10 @@ func (c *C) caterholdMoney(h store.Row) (M, error) {
 		if err != nil {
 			return nil, err
 		}
-		list = append(list, M{"id": p["id"], "amountCents": i64(p["amount_cents"]), "paidOn": p["paid_on"], "method": p["method"], "deposit": i == 0, "by": by})
+		list = append(list, M{"id": p["id"], "amountCents": i64(p["amount_cents"]), "paidOn": p["paid_on"], "method": p["method"], "deposit": i == 0, "by": by,
+			"online": p["payment_id"] != nil && i64(p["payment_id"]) != 0, "refundedCents": refundedOf[i64(p["id"])]})
 	}
+	paid -= refunded
 	var price, owed, total any
 	tax, svc, tip := int64(0), int64(0), int64(0)
 	if h["price_cents"] != nil {
@@ -160,8 +190,8 @@ func (c *C) caterholdMoney(h store.Row) (M, error) {
 		owed = p + svc + tax - paid
 	}
 	return M{"priceCents": price, "addTax": i64(h["add_tax"]) == 1, "taxCents": tax, "servicePct": caterholdPct(h["service_pct"]), "serviceCents": svc,
-		"tipPct": caterholdPct(h["tip_pct"]), "tipCents": tip, "totalCents": total,
-		"depositCents": deposit, "paidCents": paid, "owedCents": owed, "payments": list}, nil
+		"tipPct": caterholdPct(h["tip_pct"]), "tipCents": tip, "totalCents": total, "taxOnService": tax > 0 && svc > 0 && c.caterholdServiceTaxed(),
+		"depositCents": deposit, "paidCents": paid, "refundedCents": refunded, "owedCents": owed, "payments": list, "refunds": refList}, nil
 }
 
 // caterholdPct: a percent column (service charge, suggested gratuity) as a number, 0 when unset.
@@ -222,12 +252,20 @@ func (c *C) caterholdTaxRate() float64 {
 	return n
 }
 
-// caterholdTaxOn: sales tax on a price, worked out like orders do (only when the event adds tax).
+// caterholdServiceTaxed: whether sales tax also goes on the service charge (catering_service_taxed, off by default).
+func (c *C) caterholdServiceTaxed() bool { return c.S()["catering_service_taxed"] == "1" }
+
+// caterholdTaxOn: sales tax on a price, worked out like orders do (only when the event adds tax): on the price, plus the
+// service charge when caterholdServiceTaxed.
 func (c *C) caterholdTaxOn(h store.Row, price int64) int64 {
 	if i64(h["add_tax"]) != 1 || price == 0 {
 		return 0
 	}
-	return roundJS(float64(price) * c.caterholdTaxRate() / 100)
+	base := price
+	if c.caterholdServiceTaxed() {
+		base += caterholdPctOn(h["service_pct"], price)
+	}
+	return roundJS(float64(base) * c.caterholdTaxRate() / 100)
 }
 
 // caterholdOwed: events whose day has passed with a balance still owed, oldest first (h.cateringOwed).
@@ -589,6 +627,14 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 	if m["addTax"] == true {
 		rate = c.caterholdTaxRate()
 	}
+	taxLabel := fmt.Sprintf("Sales tax (%s%%)", strconv.FormatFloat(rate, 'f', -1, 64))
+	if m["taxOnService"] == true {
+		taxLabel = "Sales tax (on food and service charge)"
+	}
+	refs := []M{}
+	for _, r := range m["refunds"].([]M) {
+		refs = append(refs, M{"amountCents": r["amountCents"], "refundedOn": r["refundedOn"], "reason": r["reason"], "how": r["how"]})
+	}
 	var tipText any
 	if t := i64(m["tipCents"]); t > 0 {
 		tipText = fmt.Sprintf("Suggested gratuity %s%%: %s", fmtJSNum(m["tipPct"].(float64)), watchMoney(t))
@@ -598,6 +644,7 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 		"event":    M{"id": h["id"], "name": h["name"], "eventDate": ev, "day": caterholdDayLabel(ev), "status": h["status"]},
 		"client":   M{"name": str(h["client_name"]), "email": str(h["client_email"]), "phone": str(h["client_phone"]), "note": str(h["client_note"])},
 		"hasPrice": m["priceCents"] != nil, "lines": lines, "subtotalCents": subtotal, "addTax": m["addTax"], "taxRate": rate, "taxCents": m["taxCents"],
+		"taxOnService": m["taxOnService"], "taxLabel": taxLabel, "refunds": refs, "refundedCents": m["refundedCents"],
 		"servicePct": m["servicePct"], "serviceCents": m["serviceCents"], "totalCents": total,
 		"tipPct": m["tipPct"], "tipCents": m["tipCents"], "tipText": tipText,
 		"payments": ps, "paidCents": paid, "deposit": M{"pct": pct, "dueCents": dueCents, "dueOn": dueOn, "paidCents": m["depositCents"]},
@@ -1118,13 +1165,16 @@ func (a *App) registerCaterHold(rt *router) {
 			lines = append(lines, fmt.Sprintf("Service charge (%s%%): %s", fmtJSNum(v["servicePct"].(float64)), watchMoney(sc)))
 		}
 		if t := i64(v["taxCents"]); t != 0 {
-			lines = append(lines, fmt.Sprintf("Sales tax (%s%%): %s", strconv.FormatFloat(v["taxRate"].(float64), 'f', -1, 64), watchMoney(t)))
+			lines = append(lines, fmt.Sprintf("%s: %s", str(v["taxLabel"]), watchMoney(t)))
 		}
 		if i64(v["serviceCents"]) != 0 || i64(v["taxCents"]) != 0 {
 			lines = append(lines, "Total: "+watchMoney(i64(v["totalCents"])))
 		}
 		if v["tipText"] != nil {
 			lines = append(lines, str(v["tipText"])+" (not included in the total, up to you)")
+		}
+		if r := i64(v["refundedCents"]); r != 0 {
+			lines = append(lines, "Refunded: "+watchMoney(r))
 		}
 		if p := i64(v["paidCents"]); p != 0 {
 			lines = append(lines, "Paid so far: "+watchMoney(p))
@@ -1307,6 +1357,11 @@ func (a *App) registerCaterHold(rt *router) {
 		if p == nil {
 			return notFound("Not found")
 		}
+		if r, err := c.One(`SELECT 1 x FROM catering_hold_refunds WHERE payment_id = ?`, p["id"]); err != nil {
+			return err
+		} else if r != nil {
+			return conflict("This payment has a refund recorded, so it can't be removed.")
+		}
 		if _, err := c.Run(`DELETE FROM catering_hold_payments WHERE id = ?`, p["id"]); err != nil {
 			return err
 		}
@@ -1318,6 +1373,97 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
+		return c.JSON(v)
+	})
+	// Refund all or part of one payment (owners only). Online payments with a card processor reference go back through
+	// that processor; everything else is recorded and given back by hand.
+	rt.staff("POST /catering-holds/{id}/payments/{paymentId}/refund", "owner", func(c *C) error {
+		b, err := c.Body(valid.Ordered("amountCents", valid.Int().Min(1).Max(100000000).Optional(), "reason", valid.String().Max(1000).Default("")))
+		if err != nil {
+			return err
+		}
+		h, err := hold(c)
+		if err != nil {
+			return err
+		}
+		var p store.Row
+		if pid, e := strconv.Atoi(c.Param("paymentId")); e == nil && pid > 0 {
+			if p, err = c.One(`SELECT * FROM catering_hold_payments WHERE id = ? AND hold_id = ?`, pid, h["id"]); err != nil {
+				return err
+			}
+		}
+		if p == nil {
+			return notFound("Not found")
+		}
+		reason := strings.TrimSpace(str(b["reason"]))
+		if reason == "" {
+			return bad("Say why you are giving the money back")
+		}
+		if len(utf16.Encode([]rune(reason))) > 200 {
+			return bad("Keep the reason under 200 characters")
+		}
+		done, err := c.Val(`SELECT COALESCE(SUM(amount_cents), 0) c FROM catering_hold_refunds WHERE payment_id = ?`, p["id"])
+		if err != nil {
+			return err
+		}
+		left := i64(p["amount_cents"]) - i64(done)
+		if left <= 0 {
+			return conflict("This payment was already refunded in full.")
+		}
+		amount := left
+		if b["amountCents"] != nil {
+			amount = i64(b["amountCents"])
+		}
+		if amount > left {
+			return conflict(fmt.Sprintf("That is more than the %s left of this payment to refund.", watchMoney(left)))
+		}
+		how := "manual"
+		if p["payment_id"] != nil && i64(p["payment_id"]) != 0 {
+			op, err := c.One(`SELECT refund_ref FROM payments WHERE id = ?`, p["payment_id"])
+			if err != nil {
+				return err
+			}
+			ref := ""
+			if op != nil {
+				ref = str(op["refund_ref"])
+			}
+			prov, id, _ := strings.Cut(ref, ":")
+			on := map[string]func() bool{"stripe": commerceStripeEnabled, "square": paymentsSquareEnabled, "paypal": paymentsPayPalEnabled}[prov]
+			if on != nil && id != "" {
+				if !on() {
+					if prov == "paypal" {
+						return fail(503, "PayPal is not set up.")
+					}
+					return fail(503, "Card payments are not set up.")
+				}
+				r, err := c.G("refundRef", ref, amount)
+				if err != nil {
+					return err
+				}
+				how = str(r)
+			}
+		}
+		name, ev := str(h["name"]), str(h["event_date"])
+		if _, err := c.Run(`INSERT INTO catering_hold_refunds (hold_id, payment_id, amount_cents, reason, how, refunded_on, user_id) VALUES (?,?,?,?,?,?,?)`,
+			h["id"], p["id"], amount, reason, how, opsToday(c), c.U.ID); err != nil {
+			return err
+		}
+		word, msg := "by hand", fmt.Sprintf("The %s refund is recorded. Give the money back by hand.", watchMoney(amount))
+		switch how {
+		case "card":
+			word, msg = "to the card", fmt.Sprintf("%s is on its way back to the client's card. It can take 5 to 10 days to show up.", watchMoney(amount))
+		case "paypal":
+			word, msg = "through PayPal", fmt.Sprintf("%s is on its way back to the client's PayPal.", watchMoney(amount))
+		}
+		if err := c.Audit("catering.refund", fmt.Sprintf("%s (%s): %s of the %s payment from %s given back %s: %s", name, ev, watchMoney(amount), watchMoney(i64(p["amount_cents"])), str(p["paid_on"]), word, reason)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(h["id"])
+		if err != nil {
+			return err
+		}
+		v["refund"] = M{"amountCents": amount, "how": how, "message": msg}
 		return c.JSON(v)
 	})
 	rt.staff("POST /catering-holds/{id}/release", "manager", func(c *C) error {

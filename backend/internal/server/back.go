@@ -52,6 +52,17 @@ func backNum(v string, def float64) float64 {
 }
 
 // backRound is round(n, d) = Math.round(n * 10^d) / 10^d.
+// backMedian is the middle value (the mean of the two middle values for an even count).
+func backMedian(xs []float64) float64 {
+	a := append([]float64(nil), xs...)
+	sort.Float64s(a)
+	n := len(a)
+	if n%2 == 1 {
+		return a[(n-1)/2]
+	}
+	return (a[n/2-1] + a[n/2]) / 2
+}
+
 func backRound(n float64, d int) float64 {
 	p := math.Pow(10, float64(d))
 	return float64(roundJS(n*p)) / p
@@ -309,7 +320,13 @@ func (c *C) backLaborAlerts() error {
 		return nil
 	}
 	breakAfter := backNum(s["break_after_hours"], 6)
-	open, err := c.All(`SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NULL`)
+	// Staff under 18 get the alert at their own break line (minor_break_after_hours, 0 = off).
+	minorAfter := 0.0
+	if ma, ok := huddleJSNumber(s["minor_break_after_hours"]); ok && !math.IsNaN(ma) && !math.IsInf(ma, 0) && ma > 0 {
+		minorAfter = ma
+	}
+	tz := opsTZ(c)
+	open, err := c.All(`SELECT s.*, u.name, m.birth_date FROM shifts s JOIN users u ON u.id = s.user_id LEFT JOIN minor_staff m ON m.user_id = s.user_id WHERE s.clock_out IS NULL`)
 	if err != nil {
 		return err
 	}
@@ -325,9 +342,14 @@ func (c *C) backLaborAlerts() error {
 	}
 	for _, sh := range open {
 		// Overtime coming up: see otheads.go (job "overtime heads-up"), which replaced the old "overtime soon" alert here.
-		if h := backHoursOf(sh); h >= breakAfter && !truthy(sh["break_minutes"]) {
+		minor := minorAfter > 0 && str(sh["birth_date"]) != "" && backbarAgeOn(str(sh["birth_date"]), str(sideworkLocalDateOf(sh["clock_in"], tz))) < 18
+		line, tail := breakAfter, ""
+		if minor {
+			line, tail = minorAfter, " They are under 18."
+		}
+		if h := backHoursOf(sh); h >= line && !truthy(sh["break_minutes"]) {
 			if err := fire("break:"+backJSStr(sh["id"]), s["business_name"]+": break needed",
-				fmt.Sprintf("%s has worked %s hours without a break.", str(sh["name"]), fmtJSNum(backRound(h, 1)))); err != nil {
+				fmt.Sprintf("%s has worked %s hours without a break.%s", str(sh["name"]), fmtJSNum(backRound(h, 1)), tail)); err != nil {
 				return err
 			}
 		}
@@ -743,6 +765,55 @@ func (a *App) registerBack(rt *router) {
 		out["lines"], out["totalCents"] = ls, roundJS(total)
 		return out, nil
 	}
+	// unusualPo is what looks unusual on a draft order, so the owner can check before sending: a line more than 3x that item's
+	// usual amount (the middle of its last 6 orders, needing at least 3), or a total more than 2x the usual total for this
+	// supplier (same rule). Only earlier orders that were sent or received count.
+	unusualPo := func(c *C, po store.Row) ([]M, error) {
+		out := []M{}
+		lines, err := c.All(`SELECT l.ingredient_id, SUM(l.qty) qty, MIN(l.id) firstid, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? GROUP BY l.ingredient_id, g.name, g.unit ORDER BY firstid`, po["id"])
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range lines {
+			rows, err := c.All(`SELECT SUM(l.qty) q FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id WHERE l.ingredient_id = ? AND p.id < ? AND p.status IN ('sent','received') GROUP BY p.id ORDER BY p.id DESC LIMIT 6`, l["ingredient_id"], po["id"])
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) < 3 {
+				continue
+			}
+			past := []float64{}
+			for _, r := range rows {
+				past = append(past, f64(r["q"]))
+			}
+			usual, qty := backRound(backMedian(past), 1), backRound(f64(l["qty"]), 2)
+			if usual > 0 && qty > 3*usual {
+				name, unit := str(l["name"]), str(l["unit"])
+				out = append(out, M{"item": name, "ingredientId": l["ingredient_id"], "qty": qty, "usual": usual, "unit": unit,
+					"text": fmt.Sprintf("%s: %s %s, usually about %s %s.", name, fmtJSNum(qty), unit, fmtJSNum(usual), unit)})
+			}
+		}
+		rows, err := c.All(`SELECT SUM(l.qty * l.cost_cents) t FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id WHERE p.supplier_id = ? AND p.id < ? AND p.status IN ('sent','received') GROUP BY p.id ORDER BY p.id DESC LIMIT 6`, po["supplier_id"], po["id"])
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) >= 3 {
+			totals := []float64{}
+			for _, r := range rows {
+				totals = append(totals, float64(roundJS(f64(r["t"]))))
+			}
+			t, err := c.One(`SELECT COALESCE(SUM(qty * cost_cents), 0) t FROM po_lines WHERE po_id = ?`, po["id"])
+			if err != nil {
+				return nil, err
+			}
+			total, usual := roundJS(f64(t["t"])), roundJS(backMedian(totals))
+			if usual > 0 && total > 2*usual {
+				out = append(out, M{"item": "Order total", "ingredientId": nil, "qty": total, "usual": usual, "unit": "cents",
+					"text": fmt.Sprintf("Order total: %s, usually about %s.", backroomMoney(total), backroomMoney(usual))})
+			}
+		}
+		return out, nil
+	}
 	rt.staff("GET /purchase-orders", "manager", func(c *C) error {
 		pos, err := c.All(`SELECT * FROM purchase_orders ORDER BY id DESC LIMIT 50`)
 		if err != nil {
@@ -753,6 +824,11 @@ func (a *App) registerBack(rt *router) {
 			v, err := poView(c, po)
 			if err != nil {
 				return err
+			}
+			if str(po["status"]) == "draft" {
+				if v["unusual"], err = unusualPo(c, po); err != nil {
+					return err
+				}
 			}
 			list = append(list, v)
 		}
@@ -838,6 +914,13 @@ func (a *App) registerBack(rt *router) {
 		if err != nil {
 			return err
 		}
+		po := store.Row{}
+		for k, x := range v {
+			po[k] = x
+		}
+		if v["unusual"], err = unusualPo(c, po); err != nil {
+			return err
+		}
 		return c.JSON(v)
 	})
 	rt.staff("POST /purchase-orders/{id}/send", "manager", func(c *C) error {
@@ -853,6 +936,10 @@ func (a *App) registerBack(rt *router) {
 			return conflict("This order was already sent")
 		}
 		v, err := poView(c, po)
+		if err != nil {
+			return err
+		}
+		odd, err := unusualPo(c, po)
 		if err != nil {
 			return err
 		}
@@ -882,7 +969,16 @@ func (a *App) registerBack(rt *router) {
 		if err := c.Audit("po.send", "PO "+backJSStr(po["id"])+suffix); err != nil {
 			return err
 		}
-		return c.JSON(M{"ok": true, "emailed": emailed})
+		if len(odd) > 0 {
+			texts := []string{}
+			for _, u := range odd {
+				texts = append(texts, str(u["text"]))
+			}
+			if err := c.Audit("po.send_unusual", "PO "+backJSStr(po["id"])+" sent anyway: "+strings.Join(texts, " ")); err != nil {
+				return err
+			}
+		}
+		return c.JSON(M{"ok": true, "emailed": emailed, "unusual": len(odd)})
 	})
 	recvSchema := valid.Ordered("lines", valid.Array(valid.Ordered("lineId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6), "costCents", valid.Number().Min(0).Max(1e6))))
 	rt.staff("POST /purchase-orders/{id}/receive", "manager", func(c *C) error {

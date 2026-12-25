@@ -133,7 +133,7 @@ function NewPoModal({ data, po, currency, onClose }: { data?: any; po?: any; cur
   const [notes, setNotes] = useState('');
   const byId = Object.fromEntries(data.ingredients.map((g) => [g.id, g]));
   const total = lines.reduce((a, l) => a + (byId[l.ingredientId]?.cost_cents || 0) * num(l.qty), 0);
-  const save = async () => { try { await api('/staff/purchase-orders', { method: 'POST', body: { supplierId: Number(supplierId), notes: notes || undefined, lines: lines.filter((l) => l.ingredientId && num(l.qty) > 0).map((l) => ({ ingredientId: Number(l.ingredientId), qty: num(l.qty) })) } }); toast('Order saved as a draft', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  const save = async () => { try { const r = await api('/staff/purchase-orders', { method: 'POST', body: { supplierId: Number(supplierId), notes: notes || undefined, lines: lines.filter((l) => l.ingredientId && num(l.qty) > 0).map((l) => ({ ingredientId: Number(l.ingredientId), qty: num(l.qty) })) } }); toast(r.unusual?.length ? `Saved as a draft. Check it before sending: ${r.unusual.map((u) => u.text).join(' ')}` : 'Order saved as a draft', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
   return (
     <Modal title="New supplier order" onClose={onClose} width={560}>
       <label className="field"><span>Supplier</span><select className="input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>{data.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
@@ -181,7 +181,7 @@ export function Purchasing() {
   if (!d || !pos) return null;
   const close = () => { setModal(null); reload(); reloadPos(); };
   const count = async (g, mode) => { try { await api(`/staff/ingredients/${g.id}/count`, { method: 'POST', body: { qty: num(qty[g.id]), mode } }); setQty({ ...qty, [g.id]: '' }); reload(); } catch (e) { toast(e.message, 'err'); } };
-  const send = async (po) => { try { const r = await api(`/staff/purchase-orders/${po.id}/send`, { method: 'POST', body: { email: true } }); toast(r.emailed ? `Emailed to ${po.supplier.name}` : 'Marked as sent. Call or text it to your supplier.', 'ok'); reloadPos(); } catch (e) { toast(e.message, 'err'); } };
+  const send = async (po, sure = false) => { if (!sure && po.unusual?.length) { setModal({ kind: 'odd', po }); return; } setModal(null); try { const r = await api(`/staff/purchase-orders/${po.id}/send`, { method: 'POST', body: { email: true } }); toast(r.emailed ? `Emailed to ${po.supplier.name}` : 'Marked as sent. Call or text it to your supplier.', 'ok'); reloadPos(); } catch (e) { toast(e.message, 'err'); } };
   const low = d.ingredients.filter((g) => g.low);
   const fromSuggested = (supplierId) => ({ supplierId, lines: pos.suggested.filter((s) => !supplierId || s.supplierId === supplierId).map((s) => ({ ingredientId: s.ingredientId, qty: String(s.qty) })) });
   return (
@@ -236,7 +236,8 @@ export function Purchasing() {
                 <tbody>{pos.orders.map((po) => (
                   <tr key={po.id}><td className="num">#{po.id}<div className="dim" style={{ fontSize: 12 }}>{new Date(`${po.created_at.replace(' ', 'T')}Z`).toLocaleDateString()}</div></td><td>{po.supplier?.name}</td>
                     <td className="muted" style={{ fontSize: 13.5 }}>{po.lines.map((l) => `${l.received_qty ?? l.qty} ${l.unit} ${l.name}`).join(', ')}</td><td className="num">{money(po.totalCents, cur)}</td>
-                    <td><span className={`chip ${po.status === 'received' ? 'teal' : po.status === 'sent' ? 'amber' : po.status === 'cancelled' ? '' : 'blue'}`} style={{ textTransform: 'capitalize' }}>{po.status === 'draft' ? 'Draft' : po.status}</span></td>
+                    <td><span className={`chip ${po.status === 'received' ? 'teal' : po.status === 'sent' ? 'amber' : po.status === 'cancelled' ? '' : 'blue'}`} style={{ textTransform: 'capitalize' }}>{po.status === 'draft' ? 'Draft' : po.status}</span>
+                      {po.unusual?.length > 0 && <div><span className="chip amber" title={po.unusual.map((u) => u.text).join(' ')}>Check amounts</span></div>}</td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {po.status === 'draft' && <button className="btn sm" onClick={() => send(po)}>{pos.emailEnabled && po.supplier?.email ? 'Email it' : 'Mark sent'}</button>}
                       {['draft', 'sent'].includes(po.status) && <button className="btn sm primary" onClick={() => setModal({ kind: 'recv', po })}>Receive</button>}
@@ -253,6 +254,15 @@ export function Purchasing() {
       {modal?.kind === 'recipe' && <RecipeModal item={modal.item} ingredients={d.ingredients} currency={cur} onClose={close} />}
       {modal?.kind === 'po' && <NewPoModal data={d} po={modal.po} currency={cur} onClose={close} />}
       {modal?.kind === 'recv' && <ReceiveModal po={modal.po} currency={cur} onClose={close} />}
+      {modal?.kind === 'odd' && (
+        <Modal title="This order looks bigger than usual" onClose={() => setModal(null)} width={460}>
+          <div className="stack">
+            {modal.po.unusual.map((u, i) => <div key={i}>{u.text}</div>)}
+            <div className="dim" style={{ fontSize: 13 }}>Send anyway? If it is right, go ahead. It is noted in the activity log.</div>
+            <div className="row"><span className="grow" /><button className="btn" onClick={() => setModal(null)}>Go back</button><button className="btn primary" onClick={() => send(modal.po, true)}>Send anyway</button></div>
+          </div>
+        </Modal>
+      )}
       {modal?.kind === 'issues' && <DeliveryCheck po={modal.po} onClose={close} />}
     </>
   );

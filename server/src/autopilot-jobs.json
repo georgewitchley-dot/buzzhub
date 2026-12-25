@@ -468,6 +468,15 @@
   "scope": "account"
  },
  {
+  "run": "catering feedback",
+  "key": "catering-feedback",
+  "name": "Catering rating requests",
+  "desc": "Emails the client of a catering event a short rating link a day after it (or keeps it waiting until email is set up), once per event, and tells owners about low ratings.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering repeats",
   "key": "catering-repeats",
   "name": "Catering repeat reminders",

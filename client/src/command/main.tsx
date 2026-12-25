@@ -795,7 +795,7 @@ function Catering() {
   const total = (xs: any[], k: string) => xs.reduce((a, x) => a + (x[k] || 0), 0);
   const prep = d ? d.holds.filter((x: any) => x.prepOn >= d.today && x.prepOn <= shiftDay(d.today, 3)) : [];
   // payments with no staff member on them came in through the online pay link
-  const online = d ? [...d.holds, ...d.done].flatMap((x: any) => (x.payments || []).filter((pm: any) => !pm.by && pm.paidOn >= shiftDay(d.today, -30)).map((pm: any) => ({ ...pm, name: x.name, id: x.id }))) : [];
+  const online = d ? [...d.holds, ...d.done].flatMap((x: any) => (x.payments || []).filter((pm: any) => (pm.online ?? !pm.by) && pm.paidOn >= shiftDay(d.today, -30)).map((pm: any) => ({ ...pm, name: x.name, id: x.id }))) : [];
   return (
     <div className="cols">
       <section className="card"><h2>Catering, next 30 days <small>{soon.length ? `${soon.length} event${soon.length === 1 ? '' : 's'}` : ''}</small></h2>
@@ -805,12 +805,15 @@ function Catering() {
           <>
             <div className="strip">
               <div className="kpi"><span>Quoted</span><b>{money(total(soon, 'priceCents'))}</b></div>
+              {total(soon, 'serviceCents') > 0 && <div className="kpi"><span>Service charges</span><b>{money(total(soon, 'serviceCents'))}</b></div>}
               <div className="kpi"><span>Paid</span><b>{money(total(soon, 'paidCents'))}</b></div>
+              {total(soon, 'refundedCents') > 0 && <div className="kpi"><span>Refunded</span><b>{money(total(soon, 'refundedCents'))}</b></div>}
               <div className="kpi"><span>Still owed</span><b>{money(total(soon, 'owedCents'))}</b></div>
             </div>
             <ul className="plain-list">{soon.map((x: any) => (
               <li key={x.id} className="row"><div><b>{x.name || 'Catering event'}</b> <span className="row-m">· {longDay(x.eventDate)}</span>
-                <div className="row-m">{x.priceCents === null ? 'No price set' : `${money(x.priceCents)} quoted · ${x.paidCents ? `${money(x.paidCents)} paid` : 'nothing paid'} · ${money(x.owedCents)} owed`}</div></div>
+                <div className="row-m">{x.priceCents === null ? 'No price set' : `${money(x.priceCents)} quoted${x.serviceCents ? ` + ${x.servicePct}% service ${money(x.serviceCents)}` : ''} · ${x.paidCents ? `${money(x.paidCents)} paid` : 'nothing paid'} · ${money(x.owedCents)} owed`}</div>
+                {x.tipCents > 0 && <div className="row-m">Suggested gratuity {x.tipPct}%: {money(x.tipCents)} (not owed)</div>}</div>
                 {x.noDeposit && <b className="warn-t">No deposit yet</b>}
               </li>
             ))}</ul>
@@ -958,12 +961,14 @@ function LocLabor() {
         <>
           <p className="row-m">{d.summary}</p>
           <div className="tbl-wrap"><table className="tbl">
-            <thead><tr><th>Location</th><th>Target</th><th>Today</th><th>This week</th><th>Last week</th><th>Rest of week</th></tr></thead>
+            <thead><tr><th>Location</th><th>Target</th><th>Today</th><th>This week</th><th>Last week</th><th>Rest of week</th><th>Suggested target</th></tr></thead>
             <tbody>{d.locations.map((l: any) => (
-              <tr key={l.slug}><td>{l.name}</td><td>{l.targetPct}%</td><td>{cell(l.today)}</td><td>{cell(l.week)}</td><td>{cell(l.lastWeek)}</td><td>{l.rest && l.rest.pct !== null ? `${l.rest.pct}%` : '–'}</td></tr>
+              <tr key={l.slug}><td>{l.name}</td><td>{l.targetPct}%</td><td>{cell(l.today)}</td><td>{cell(l.week)}</td><td>{cell(l.lastWeek)}</td><td>{l.rest && l.rest.pct !== null ? `${l.rest.pct}%` : '–'}</td>
+                <td>{l.suggest && l.suggest.suggestedPct !== null && l.suggest.suggestedPct !== undefined ? <>{l.suggest.suggestedPct}%{l.suggest.stretchPct !== null && l.suggest.stretchPct !== undefined ? <span className="row-m"> (stretch {l.suggest.stretchPct}%)</span> : null}</> : <span className="row-m">–</span>}</td></tr>
             ))}</tbody>
           </table></div>
-          <ul className="plain-list">{d.locations.map((l: any) => <li key={l.slug} className="row-m">{l.line}{l.forecast ? ` ${l.forecast}` : ''}</li>)}</ul>
+          <ul className="plain-list">{d.locations.map((l: any) => <li key={l.slug} className="row-m">{l.line}{l.forecast ? ` ${l.forecast}` : ''}{l.suggest && l.suggest.text ? <><br />{d.locations.length > 1 ? `${l.name}: ` : ''}{l.suggest.text}</> : null}</li>)}</ul>
+          <p className="row-m">Suggested targets come from each location's last 12 pay weeks. Change a target in that location's Settings.</p>
         </>
       )}
     </section>
@@ -1006,6 +1011,7 @@ function Waste() {
   const [days, setDays] = useState(7);
   const { d, msg } = useLoad(`/staff/waste?days=${days}`, 'waste');
   const { d: w } = useLoad('/staff/waste/watch', 'the waste alert');
+  const { d: pp } = useLoad(`/staff/waste/people?days=${days}`, 'waste by person');
   return (
     <section className="card">
       <div className="w-bar"><h2>Waste <small>{d && d.pctOfSales !== null ? `${d.pctOfSales}% of sales` : 'what was thrown away'}</small></h2>
@@ -1022,6 +1028,22 @@ function Waste() {
           </div>
         </>
       ))}
+      {pp && pp.people && pp.people.length > 0 && (
+        <>
+          <h3>By person</h3>
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>Person</th><th>Waste</th><th>Entries</th><th>Share</th><th>Per hour worked</th><th>Most on</th><th></th></tr></thead>
+            <tbody>{pp.people.map((x: any) => (
+              <tr key={x.userId}><td>{x.name}</td><td>{money(x.totalCents)}</td><td>{x.count}</td><td>{x.sharePct}%</td>
+                <td>{x.centsPerHour === null || x.centsPerHour === undefined ? '–' : money(x.centsPerHour)}</td>
+                <td>{x.shifts && x.shifts.length ? x.shifts[0].label : '–'}</td>
+                <td>{x.flag ? <b className="warn-t" title={x.flagText || ''}>Check in</b> : null}</td></tr>
+            ))}</tbody>
+          </table></div>
+          {pp.team && pp.team.centsPerHour !== null && pp.team.centsPerHour !== undefined && <p className="row-m">Team: {money(pp.team.centsPerHour)} of waste per hour worked.</p>}
+          <p className="row-m">{pp.note}</p>
+        </>
+      )}
       {w && (w.on
         ? <p className="row-m">Alert line: <b>{w.alertPct}% of sales</b>. Last 7 days: {w.pct === null ? 'no sales yet' : <b className={w.over ? 'warn-t' : 'ok-t'}>{w.pct}%</b>}{w.over ? (w.alertedThisWeek ? ' · alert sent this week' : ' · over the line') : ''}.</p>
         : <p className="row-m">The waste alert is off. The owner can set a line on the Waste log page.</p>)}

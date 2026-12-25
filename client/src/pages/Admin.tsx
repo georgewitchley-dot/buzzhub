@@ -357,7 +357,7 @@ const SECTIONS: SettingsSection[] = [
   { id: 'upkeep', group: 'team', title: 'Temperature checks and team days', words: 'temperature fridge freezer missed check alert hours birthday anniversary lineup', render: ({ f, setF }) => <UpkeepPanel f={f} setF={setF} /> },
   { id: 'oil', group: 'kitchen', title: 'Fryer oil', words: 'fryer oil test strip polar tpm change', render: ({ f, setF }) => <OilPanel f={f} setF={setF} /> },
   { id: 'mileage', group: 'team', title: 'Driver mileage', words: 'delivery driver miles reimbursement rate gas car round trip', render: ({ f, setF }) => <MileagePanel f={f} setF={setF} /> },
-  { id: 'minors', group: 'team', title: 'Staff under 18', words: 'minor teen child labor hours school curfew age 16 17', render: ({ f, setF }) => <MinorsPanel f={f} setF={setF} /> },
+  { id: 'minors', group: 'team', title: 'Staff under 18', words: 'minor teen child labor hours school curfew age 16 17 meal break', render: ({ f, setF }) => <MinorsPanel f={f} setF={setF} /> },
   { id: 'survey', group: 'team', title: 'Staff survey', words: 'pulse anonymous feedback morale engagement questions monthly', render: ({ f, setF }) => <SurveyPanel f={f} setF={setF} /> },
   { id: 'pto', group: 'team', title: 'Paid time off', words: 'pto sick leave vacation accrual hours earned cap balance', render: ({ f, setF }) => <PtoPanel f={f} setF={setF} /> },
   { id: 'complimit', group: 'payments', title: 'Comp allowance', words: 'comp limit monthly manager owner approve allowance free food', render: ({ f, setF }) => <CompLimitPanel f={f} setF={setF} /> },
