@@ -53,7 +53,7 @@ export function AccountantInvoices() {
           <table className="list"><thead><tr><th>Invoice</th><th>Customer</th><th>Event</th><th>Total</th><th>Paid</th><th>Still owed</th><th>Status</th><th /></tr></thead>
             <tbody>{d.invoices.map((i: any) => (
               <tr key={i.id} style={{ opacity: i.status === 'cancelled' ? 0.5 : 1 }}>
-                <td><b>{i.title}</b>{i.creditedCents > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Credited {money(i.creditedCents, cur)}</div>}{i.remindersText && <div className="dim" style={{ fontSize: 12.5 }}>{i.remindersText}</div>}</td><td>{i.customer_name}</td><td className="muted">{i.event_date || ''}</td>
+                <td><b>{i.title}</b>{i.creditedCents > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Credited {money(i.creditedCents, cur)}</div>}{i.remindersText && <div className="dim" style={{ fontSize: 12.5 }}>{i.remindersText}</div>}{i.plan?.length > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Payment plan: {i.plan.filter((p: any) => p.status === 'paid').length} of {i.plan.length} paid{i.nextPaymentText ? ` · ${i.nextPaymentText}` : ''}</div>}</td><td>{i.customer_name}</td><td className="muted">{i.event_date || ''}</td>
                 <td className="num">{money(i.totalCents, cur)}</td><td className="num">{money(i.paidCents, cur)}</td><td className="num">{money(i.dueCents, cur)}</td>
                 <td><span className={`chip ${i.status === 'paid' ? 'teal' : i.status === 'sent' ? 'amber' : ''}`}>{LABEL[i.status] || i.status}</span></td>
                 <td style={{ textAlign: 'right' }}>{i.credits?.length > 0 && <button className="btn sm ghost" onClick={() => setCredits(i)}>Credits ({i.credits.length})</button>}</td></tr>

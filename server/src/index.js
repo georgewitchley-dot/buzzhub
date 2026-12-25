@@ -79,6 +79,7 @@ import { registerPriceCreep } from './pricecreep.js';
 import { registerWarranty } from './warranty.js';
 import { registerEquipCare } from './equipcare.js';
 import { registerInvCredit } from './invcredit.js';
+import { registerInvPlan } from './invplan.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
 import { registerPoExpect } from './poexpect.js';
@@ -797,6 +798,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     weekly_report_emails: z.string().trim().max(600).refine((v) => { if (!v) return true; const xs = v.split(',').map((e) => e.trim()); return xs.length <= 5 && xs.every((e) => /^\S+@\S+\.\S+$/.test(e)); }, 'Enter up to 5 email addresses separated by commas'),
     weekly_report_mail: z.enum(['0', '1']),
     invoice_reminders: z.enum(['0', '1']),
+    invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1483,6 +1485,7 @@ registerBack({ app, staff, h: G });
 registerPayments({ app, staff, io, h: G });
 registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
+registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });
 registerExtras({ app, staff, io, h: G });

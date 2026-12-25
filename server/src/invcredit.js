@@ -19,6 +19,7 @@ import { emailGuest, emailEnabled } from './notify.js';
 import { every } from './autopilot.js';
 import { invoiceTotals } from './club.js';
 import { warrantyDay } from './warranty.js';
+import { planReminderInfo, planReminderSweep, planOverdue } from './invplan.js';
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS invoice_credits (
@@ -54,11 +55,15 @@ export function invoiceExtras(inv, t) {
   const sent = sentList(inv.reminders_sent);
   const step = Number(inv.reminder_step) || 0;
   const nextStep = INVOICE_REMIND_STEPS.find((s) => s > step);
-  const can = getSettings().invoice_reminders === '1' && Number(inv.remind ?? 1) === 1 && OPEN.includes(inv.status) && goodDate(inv.due_date) && Boolean(inv.email) && t.dueCents > 0;
+  const on = getSettings().invoice_reminders === '1' && Number(inv.remind ?? 1) === 1 && OPEN.includes(inv.status) && Boolean(inv.email) && t.dueCents > 0;
+  const can = on && goodDate(inv.due_date);
+  // round 62: with a payment plan (invplan.js) the reminders follow each payment's due date
+  const pl = planReminderInfo(inv, t, on);
+  const parts = [...sent.map((s) => `day ${s}`), ...(pl ? pl.sent : [])];
   return {
     remindersSent: sent,
-    remindersText: sent.length ? `Reminders sent: ${sent.map((s) => `day ${s}`).join(', ')}` : null,
-    nextReminderOn: can && nextStep ? addDays(inv.due_date, nextStep) : null,
+    remindersText: parts.length ? `Reminders sent: ${parts.join(', ')}` : null,
+    nextReminderOn: pl ? pl.next : can && nextStep ? addDays(inv.due_date, nextStep) : null,
     credits: invoiceCredits(inv.id),
   };
 }
@@ -76,7 +81,7 @@ export async function invoiceReminderSweep(today = localToday()) {
   const s = getSettings();
   if (s.invoice_reminders !== '1') return [];
   const out = [];
-  const rows = db.prepare(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND remind = 1 AND due_date IS NOT NULL AND email IS NOT NULL AND email <> '' AND reminder_step < ? ORDER BY id`)
+  const rows = db.prepare(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND remind = 1 AND due_date IS NOT NULL AND email IS NOT NULL AND email <> '' AND reminder_step < ? AND NOT EXISTS (SELECT 1 FROM invoice_plan_items p WHERE p.invoice_id = invoices.id) ORDER BY id`)
     .all(INVOICE_REMIND_STEPS[INVOICE_REMIND_STEPS.length - 1]);
   for (const inv of rows) {
     if (!goodDate(inv.due_date)) continue;
@@ -94,13 +99,14 @@ export async function invoiceReminderSweep(today = localToday()) {
     audit(null, 'invoice.reminder', `${inv.title}: day ${step} reminder sent (${fmt(t.dueCents)} owed)`, null);
     out.push({ id: inv.id, title: inv.title, step, owedCents: t.dueCents, text: `Day ${step} reminder sent to ${inv.customer_name} for ${inv.title}` });
   }
-  return out;
+  // round 62: invoices with a payment plan (invplan.js)
+  return [...out, ...(await planReminderSweep(today))];
 }
 
 /** "Needs you": invoices still owed after the last (14-day) reminder. */
 export function invoicesOverdue() {
   const last = INVOICE_REMIND_STEPS[INVOICE_REMIND_STEPS.length - 1];
-  return db.prepare("SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND reminder_step >= ? ORDER BY id").all(last).map((inv) => {
+  const own = db.prepare("SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND reminder_step >= ? AND NOT EXISTS (SELECT 1 FROM invoice_plan_items p WHERE p.invoice_id = invoices.id) ORDER BY id").all(last).map((inv) => {
     const t = invoiceTotals(inv);
     if (t.dueCents <= 0) return null;
     return {
@@ -109,6 +115,8 @@ export function invoicesOverdue() {
       detail: `${fmt(t.dueCents)} still owed. It was due on ${warrantyDay(inv.due_date)} and the last reminder went out${inv.last_reminder_on ? ` on ${warrantyDay(inv.last_reminder_on)}` : ''}. Call them, record a payment or issue a credit on the Catering page.`,
     };
   }).filter(Boolean);
+  // round 62: a payment of a plan still owed after its 14-day reminder (invplan.js)
+  return [...own, ...planOverdue()].sort((a, b) => a.id - b.id);
 }
 
 const HOUR = new Map();

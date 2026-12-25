@@ -7,6 +7,7 @@ import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringPackages } from './Smart';
 import { CateringFeedback } from './Desk';
 import { InvoiceCredits, InvoiceReminders } from './InvoiceCredits';
+import { DepositReminder, InvoicePlanModal } from './InvoicePlan';
 import { LangSwitch, useLang } from '../i18n';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
@@ -185,6 +186,7 @@ export function Catering() {
   const [edit, setEdit] = useState(undefined);
   const [paying, setPaying] = useState(null);
   const [credits, setCredits] = useState<any>(null);
+  const [planFor, setPlanFor] = useState<any>(null);
   if (!d || !menu) return null;
   const remind = (inv, on) => api(`/staff/invoices/${inv.id}/remind`, { method: 'PUT', body: { on } }).then(() => { toast(on ? 'Reminders on for this invoice.' : 'No reminders for this invoice.', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
   const send = async (inv) => { try { const r = await api(`/staff/invoices/${inv.id}/send`, { method: 'POST' }); navigator.clipboard?.writeText(r.link).catch(() => {}); toast(r.emailed ? `Emailed to ${inv.email}. Link copied too.` : 'Link copied. Text or email it to the customer.', 'ok'); reload(); } catch (e) { toast(e.message, 'err'); } };
@@ -197,6 +199,7 @@ export function Catering() {
         <button className="btn primary" onClick={() => setEdit(null)}>New quote</button>
       </PageHead>
       <InvoiceReminders onChecked={reload} />
+      <DepositReminder onChecked={reload} />
       <section className="panel">
         {d.invoices.length === 0 ? <div className="panel-b muted">Quote big orders, events, parties or services. Send a link, the customer accepts and pays a deposit, then the balance.</div> : (
           <table className="list"><thead><tr><th>Quote</th><th>Customer</th><th>Event</th><th>Total</th><th>Paid</th><th>Status</th><th /></tr></thead>
@@ -204,13 +207,15 @@ export function Catering() {
               <tr key={i.id} style={{ opacity: i.status === 'cancelled' ? 0.5 : 1 }}>
                 <td><b>{i.title}</b>{i.accepted_name && <div className="dim" style={{ fontSize: 12.5 }}>Accepted by {i.accepted_name}</div>}
                   {i.remindersText && <div className="dim" style={{ fontSize: 12.5 }}>{i.remindersText}</div>}
+                  {i.plan?.length > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Payment plan: {i.plan.filter((p) => p.status === 'paid').length} of {i.plan.length} paid{i.nextPaymentText ? ` · ${i.nextPaymentText}` : ''}{i.plan.some((p) => p.status === 'late') && <span className="chip red" style={{ marginLeft: 6 }}>Late</span>}</div>}
+                  {i.depositReminderText && <div className="dim" style={{ fontSize: 12.5 }}>{i.depositReminderText}</div>}
                   {i.creditedCents > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Credited {money(i.creditedCents, cur)} ({i.credits.map((c) => c.number).join(', ')})</div>}
                   {settings.invoice_reminders === '1' && ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.due_date && i.email && (
                     <label className="row dim" style={{ gap: 6, fontSize: 12.5 }}><input type="checkbox" checked={i.remind !== 0} onChange={(e) => remind(i, e.target.checked)} />Payment reminders{i.nextReminderOn ? `, next ${i.nextReminderOn}` : ''}</label>)}</td><td>{i.customer_name}</td><td className="muted">{i.event_date || ''}</td>
                 <td className="num">{money(i.totalCents, cur)}</td><td className="num">{money(i.paidCents, cur)}</td>
                 <td><span className={`chip ${i.status === 'paid' ? 'teal' : ['accepted', 'deposit_paid'].includes(i.status) ? 'blue' : i.status === 'sent' ? 'amber' : ''}`}>{label[i.status]}</span></td>
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  {!['paid', 'cancelled'].includes(i.status) && <><button className="btn sm" onClick={() => send(i)}>{i.status === 'draft' ? 'Send' : 'Send again'}</button><button className="btn sm ghost" onClick={() => setPaying(i)}>Record payment</button><button className="btn sm ghost" onClick={() => setEdit(i)}>Edit</button></>}
+                  {!['paid', 'cancelled'].includes(i.status) && <><button className="btn sm" onClick={() => send(i)}>{i.status === 'draft' ? 'Send' : 'Send again'}</button><button className="btn sm ghost" onClick={() => setPaying(i)}>Record payment</button>{i.status !== 'draft' && (i.dueCents > 0 || i.plan?.length > 0) && <button className="btn sm ghost" onClick={() => setPlanFor(i)}>{i.plan?.length ? 'Payment plan' : 'Split into payments'}</button>}<button className="btn sm ghost" onClick={() => setEdit(i)}>Edit</button></>}
                   {!['draft', 'cancelled'].includes(i.status) && (i.dueCents > 0 || i.creditedCents > 0) && <button className="btn sm ghost" onClick={() => setCredits(i)}>{i.dueCents > 0 ? 'Issue a credit' : 'Credits'}</button>}
                   <a className="btn sm ghost" href={i.link} target="_blank" rel="noreferrer">View</a>
                   {!['paid', 'cancelled'].includes(i.status) && <button className="btn sm ghost danger" onClick={() => confirm('Cancel this quote?') && api(`/staff/invoices/${i.id}/cancel`, { method: 'POST' }).then(reload)}>Cancel</button>}
@@ -220,6 +225,7 @@ export function Catering() {
       </section>
       {edit !== undefined && <InvoiceModal inv={edit} menu={menu} settings={settings} onClose={() => { setEdit(undefined); reload(); }} />}
       {paying && <InvPayModal inv={paying} currency={cur} onClose={() => { setPaying(null); reload(); }} />}
+      {planFor && <InvoicePlanModal inv={planFor} onClose={() => { setPlanFor(null); reload(); }} />}
       {credits && <InvoiceCredits inv={credits} onClose={() => { setCredits(null); reload(); }} />}
       <CateringPackages />
       <CateringFeedback />
@@ -261,6 +267,15 @@ export function InvoicePage() {
             {d.creditedCents > 0 && <tr><td>{t('Credit')}</td><td>−{money(d.creditedCents, cur)}</td></tr>}
             {(d.paidCents > 0 || d.creditedCents > 0) && <tr><td><b>{t('Balance')}</b></td><td><b>{money(d.dueCents, cur)}</b></td></tr>}
           </tbody></table>
+          {d.plan?.length > 0 && (
+            <>
+              <h4 style={{ margin: '14px 0 4px' }}>{t('Payment plan')}</h4>
+              <table><tbody>{d.plan.map((p) => (
+                <tr key={p.n}><td>{p.dueOn}{p.status === 'paid' ? ` · ${t('Paid')}` : p.status === 'late' ? ` · ${t('Late')}` : ''}</td><td>{money(p.amountCents, cur)}</td></tr>
+              ))}</tbody></table>
+              {d.nextPaymentText && d.status !== 'paid' && <p style={{ fontSize: 14, fontWeight: 600 }}>{d.nextPaymentText}</p>}
+            </>
+          )}
           {d.eventNotes && <p style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{d.eventNotes}</p>}
           {d.acceptedName && <p className="receipt-meta">{t('Accepted by')} {d.acceptedName}</p>}
         </div>
@@ -274,7 +289,8 @@ export function InvoicePage() {
               </>
             )}
             {d.acceptedName && d.payOnline && d.depositDueCents > 0 && <button className="btn primary lg block" disabled={busy} onClick={() => pay('deposit')}>{t('Pay deposit')} {money(d.depositDueCents, cur)}</button>}
-            {d.acceptedName && d.payOnline && d.dueCents > 0 && <button className={`btn lg block ${d.depositDueCents > 0 ? '' : 'primary'}`} disabled={busy} onClick={() => pay('balance')}>{t('Pay the full balance')} {money(d.dueCents, cur)}</button>}
+            {d.acceptedName && d.payOnline && d.nextInstalment && d.nextInstalment.leftCents < d.dueCents && <button className={`btn lg block ${d.depositDueCents > 0 ? '' : 'primary'}`} disabled={busy} onClick={() => pay('instalment')}>{t('Pay the next payment')} {money(d.nextInstalment.leftCents, cur)}</button>}
+            {d.acceptedName && d.payOnline && d.dueCents > 0 && <button className={`btn lg block ${d.depositDueCents > 0 || (d.nextInstalment && d.nextInstalment.leftCents < d.dueCents) ? '' : 'primary'}`} disabled={busy} onClick={() => pay('balance')}>{t('Pay the full balance')} {money(d.dueCents, cur)}</button>}
             {d.acceptedName && !d.payOnline && <span className="muted">{t('We will be in touch about payment.')}</span>}
           </div>
         )}

@@ -282,7 +282,7 @@ export function registerClub({ app, staff, h }) {
     lines: z.array(z.object({ name: z.string().trim().min(1).max(80), qty: z.number().min(0.01).max(10000), cents: z.number().int().min(0).max(10000000) })).min(1).max(60),
     taxRate: z.number().min(0).max(30), depositPct: z.number().min(0).max(100), feeCents: z.number().int().min(0).max(1000000).default(0),
   });
-  const view = (inv, base) => { const t = invoiceTotals(inv); return { ...inv, ...t, link: base ? `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` : undefined, payments: db.prepare('SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id').all(inv.id), ...(base && h.invoiceExtras ? h.invoiceExtras(inv, t) : {}) }; };
+  const view = (inv, base) => { const t = invoiceTotals(inv); return { ...inv, ...t, link: base ? `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` : undefined, payments: db.prepare('SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id').all(inv.id), ...(base && h.invoiceExtras ? h.invoiceExtras(inv, t) : {}), ...(base && h.invoicePlanExtras ? h.invoicePlanExtras(inv, t) : {}) }; };
   staff.get('/invoices', mgr, (req, res) => res.json({ invoices: db.prepare('SELECT * FROM invoices ORDER BY id DESC LIMIT 200').all().map((i) => view(i, publicBase(req))), emailEnabled: emailEnabled(), payOnline: h.onlinePayEnabled?.() || false }));
   staff.post('/invoices', mgr, (req, res) => {
     const b = parse(invSchema, req.body);
@@ -316,11 +316,13 @@ export function registerClub({ app, staff, h }) {
   staff.post('/invoices/:id/cancel', mgr, (req, res) => { db.prepare("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status <> 'paid'").run(idParam(req)); audit(req.user, 'invoice.cancel', `#${req.params.id}`, clientIp(req)); res.json({ ok: true }); });
 
   const invByToken = (t) => (/^[A-Za-z0-9_-]{16,30}$/.test(t || '') ? db.prepare("SELECT * FROM invoices WHERE token = ? AND status <> 'draft'").get(t) : null);
+  // round 62: the payment plan (invplan.js) on the client's page
+  const planPublic = (inv, t) => { const p = h.invoicePlan ? h.invoicePlan(inv, t) : { plan: [], nextInstalment: null }; return { ...p, nextPaymentText: h.nextPaymentText ? h.nextPaymentText(p.nextInstalment) : null }; };
   app.get('/api/i/:token', publicLimiter, (req, res) => {
     const inv = invByToken(req.params.token); if (!inv) return res.status(404).json({ error: 'This quote link is not valid.' });
     const s = getSettings(); const v = view(inv);
     res.json({ title: inv.title, customerName: inv.customer_name, eventDate: inv.event_date, eventNotes: inv.event_notes, dueDate: inv.due_date, status: inv.status, acceptedName: inv.accepted_name, acceptedAt: inv.accepted_at,
-      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, creditedCents: v.creditedCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents,
+      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, creditedCents: v.creditedCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents, ...planPublic(inv, v),
       business: { name: s.business_name, accent: s.accent, logo: s.logo_version !== '0' ? `/api/public/logo?l=${currentSlug()}&v=${s.logo_version}` : null, address: s.business_address || '' }, currency: s.currency, payOnline: h.onlinePayEnabled?.() || false });
   });
   app.post('/api/i/:token/accept', publicLimiter, (req, res) => {
@@ -334,12 +336,19 @@ export function registerClub({ app, staff, h }) {
   app.post('/api/i/:token/pay', publicLimiter, wrap(async (req, res) => {
     const inv = invByToken(req.params.token); if (!inv || ['cancelled', 'paid'].includes(inv.status)) throw err('Nothing to pay on this invoice', 409);
     if (!h.onlinePayEnabled?.()) throw err('Online payment is not set up. Contact us to pay.', 503);
-    const { part } = parse(z.object({ part: z.enum(['deposit', 'balance']) }), req.body);
-    const t = invoiceTotals(inv); const cents = part === 'deposit' ? t.depositDueCents : t.dueCents;
+    const { part } = parse(z.object({ part: z.enum(['deposit', 'balance', 'instalment']) }), req.body);
+    const t = invoiceTotals(inv); let cents = part === 'deposit' ? t.depositDueCents : t.dueCents;
+    // round 62: the next payment of a payment plan (invplan.js); paying the full balance stays possible
+    let what = part === 'deposit' ? 'deposit' : 'balance';
+    if (part === 'instalment') {
+      const nx = h.invoicePlan ? h.invoicePlan(inv, t).nextInstalment : null;
+      if (!nx) throw err('This invoice has no payment plan.', 409);
+      cents = Math.min(nx.leftCents, t.dueCents); what = `payment ${nx.n} of ${nx.of}`;
+    }
     if (cents <= 0) throw err('Nothing left to pay', 409);
     const pid = db.prepare("INSERT INTO payments (kind, amount_cents, method, label, meta) VALUES ('invoice', ?, 'card', ?, ?)").run(cents, `${inv.title} ${part}`, JSON.stringify({ invoiceId: inv.id, part })).lastInsertRowid;
     const base = publicBase(req); const back = `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`;
-    res.json({ url: h.startPay(pid, { base, lines: [{ name: `${inv.title} (${part === 'deposit' ? 'deposit' : 'balance'})`, cents }], successUrl: back, cancelUrl: back, email: inv.email, descr: `${inv.title} ${part}` }) });
+    res.json({ url: h.startPay(pid, { base, lines: [{ name: `${inv.title} (${what})`, cents }], successUrl: back, cancelUrl: back, email: inv.email, descr: `${inv.title} ${part}` }) });
   }));
 
   /* ===== wallet cards ===== */
