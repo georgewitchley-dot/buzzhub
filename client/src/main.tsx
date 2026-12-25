@@ -10,6 +10,7 @@ import { PrintAgentPage } from './pages/Devices';
 import { PublicRooms, RoomBooking } from './pages/Crew';
 import PayPage from './pages/PayPage';
 import CateringQuote from './pages/CateringQuote';
+import SupplierOrder from './pages/SupplierOrder';
 import Receipt from './pages/Receipt';
 import Kiosk from './pages/Kiosk';
 import { StrictMode } from 'react';
@@ -56,6 +57,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/rate/:token" element={<RateCatering />} />
           <Route path="/rate-event/:token" element={<RateCatering event />} />
           <Route path="/quote/:token" element={<CateringQuote />} />
+          <Route path="/supplier-order/:token" element={<SupplierOrder />} />
           <Route path="/kds" element={<KdsScreen />} />
           <Route path="/print-agent" element={<PrintAgentPage />} />
           <Route path="/menuboard" element={<MenuBoard />} />

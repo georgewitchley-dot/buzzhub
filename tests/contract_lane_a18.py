@@ -71,6 +71,7 @@ def strip(v):
     if isinstance(v, str) and TS.match(v): return 'TS'
     if isinstance(v, str):
         v = re.sub(r'https?://(localhost|127\.0\.0\.1):\d+', 'BASE', v)
+        v = re.sub(r'/supplier-order/[A-Za-z0-9_-]+', '/supplier-order/TOKEN', v)  # round 62: the supplier's confirm link
         v = re.sub(r'(po-late-|stock-late-|Order #|order #|PO )\d+', r'\1N', v)
         return v
     return v

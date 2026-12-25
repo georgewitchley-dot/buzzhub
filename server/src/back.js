@@ -251,7 +251,9 @@ export function registerBack({ app, staff, h }) {
   function poView(po) {
     const lines = db.prepare('SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? ORDER BY l.id').all(po.id);
     const sup = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(po.supplier_id);
-    return { ...po, supplier: sup ? { ...sup, ...supplierDeliveryFields(sup) } : sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)), ...poExpectFields(po) };
+    return { ...po, supplier: sup ? { ...sup, ...supplierDeliveryFields(sup) } : sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)), ...poExpectFields(po),
+      // round 62: the supplier's confirmation (supconfirm.js) and the credit request for a short delivery (pocredit.js)
+      ...(h.supplierConfirmFields ? h.supplierConfirmFields(po) : {}), ...(h.creditRequestFields ? h.creditRequestFields(po) : {}) };
   }
   /** Makes one draft supplier order ({supplierId, notes?, lines:[{ingredientId, qty, costCents?}]}) and audits it; gives the order view.
    * Used by POST /purchase-orders and by catering orders (recipescale.js, as h.createDraftPo). */
@@ -314,9 +316,11 @@ export function registerBack({ app, staff, h }) {
     if (req.body?.email && v.supplier?.email && emailEnabled()) {
       const text = v.lines.map((l) => `${round(l.qty)} ${l.unit} ${l.name}`).join('\n');
       const csv = v.supplier.attachCsv; // round 61: the order as a spreadsheet too (supdelivery.js)
-      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}${po.expected_on ? `\n\nPlease deliver by ${deliverBy(po.expected_on)}.` : ''}${csv ? '\n\nThe order is attached as a spreadsheet.' : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name,
+      const confirm = h.supplierLink(po.id, h.publicBase(req)); // round 62: the supplier confirms from this link (supconfirm.js)
+      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}${po.expected_on ? `\n\nPlease deliver by ${deliverBy(po.expected_on)}.` : ''}${csv ? '\n\nThe order is attached as a spreadsheet.' : ''}\n\nPlease confirm the order, or tell us a different delivery date, with the link below.\n\nThank you.`, link: confirm, accent: s.accent, button: 'Confirm the order',
         attachments: csv ? [{ filename: `order-${po.id}.csv`, contentType: 'text/csv', content: supplierOrderCsv(po.id) }] : undefined }).catch(() => ({ ok: false }));
       emailed = r.ok;
+      if (emailed) h.supplierLinkEmailed(po.id);
     }
     db.prepare("UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(po.id);
     audit(req.user, 'po.send', `PO ${po.id}${emailed ? ' emailed' : ''}`, clientIp(req));
