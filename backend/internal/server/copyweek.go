@@ -277,6 +277,16 @@ func (c *C) copyweekInto(o copyweekOpts) (M, error) {
 	for _, r := range have {
 		taken[fmt.Sprintf("%d|%s", i64(r["user_id"]), str(r["start_local"]))] = true
 	}
+	// Round 59: days the business is closed. A shift starting that day is left out; an overnight shift starting the
+	// day before is kept.
+	shut, err := c.All(`SELECT day, reason FROM closures WHERE day >= ? AND day <= ?`, o.toWeek, addDays(o.toWeek, 6))
+	if err != nil {
+		return nil, err
+	}
+	closed := map[string]string{}
+	for _, r := range shut {
+		closed[str(r["day"])] = str(r["reason"])
+	}
 	shifts, skipped := []M{}, []M{}
 	added := []copyweekRow{}
 	people := []*copyweekPerson{}
@@ -294,7 +304,10 @@ func (c *C) copyweekInto(o copyweekOpts) (M, error) {
 			tm := schedcheckRangeText(start, end)
 			key := fmt.Sprintf("%d|%s", i64(r.userID), r.startLocal)
 			reason := ""
+			why, isClosed := closed[newDay]
 			switch {
+			case isClosed:
+				reason = "Closed that day (" + why + ")"
 			case str(r.name) == "" || i64(r.active) != 1:
 				reason = "No longer on the team"
 			case taken[key]:

@@ -436,6 +436,8 @@ var settingsFields = []field{
 	{"catering_quote_followup_days", valid.Coerce().Int().Min(0).Max(60)},
 	{"sales_tax_filing", valid.Enum("off", "monthly", "quarterly", "yearly")},
 	{"sales_tax_due_day", valid.Coerce().Int().Min(1).Max(28)},
+	{"equipment_replace_pct", valid.Coerce().Int().Min(0).Max(500)},
+	{"equipment_life_years", valid.Coerce().Int().Min(0).Max(50)},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},

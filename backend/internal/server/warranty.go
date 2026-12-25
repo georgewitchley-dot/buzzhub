@@ -113,7 +113,12 @@ func (a *App) registerWarranty(rt *router) {
 			return nil
 		}
 		list, err := c.warrantySweep()
-		if err == nil && len(list) > 0 {
+		if err != nil {
+			return err
+		}
+		// round 59: the same run tells owners about machines that may be worth replacing (equipcare.go)
+		more, err := c.equipcareSweep()
+		if err == nil && len(list)+len(more) > 0 {
 			c.Notify("equipment")
 		}
 		return err

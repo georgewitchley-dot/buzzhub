@@ -77,6 +77,7 @@ import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
 import { registerPriceCreep } from './pricecreep.js';
 import { registerWarranty } from './warranty.js';
+import { registerEquipCare } from './equipcare.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerRefundStuck } from './refundstuck.js';
 import { registerOtWeeks } from './otweeks.js';
@@ -780,6 +781,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_quote_followup_days: z.coerce.number().int().min(0).max(60),
     sales_tax_filing: z.enum(['off', 'monthly', 'quarterly', 'yearly']),
     sales_tax_due_day: z.coerce.number().int().min(1).max(28),
+    equipment_replace_pct: z.coerce.number().int().min(0).max(500),
+    equipment_life_years: z.coerce.number().int().min(0).max(50),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1455,6 +1458,7 @@ registerExtras({ app, staff, io, h: G });
 registerHouse({ app, staff, io, h: G });
 registerPlus({ app, staff, io, h: G });
 registerMore({ app, staff, io, h: G });
+registerEquipCare({ staff, h: G }); // before owner.js: GET /equipment/claims must not be read as /equipment/:id
 registerOwner({ app, staff, io, h: G });
 registerSmart({ app, staff, io, h: G });
 registerTimeClock({ app, staff, io, h: G });

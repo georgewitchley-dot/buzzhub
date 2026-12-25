@@ -16,6 +16,8 @@
 // Round 58: undoing a copy into a posted week logs each removal right away, like deleting one shift (shiftrules.js
 // logScheduleRemovals), but people still get only the one "Shifts removed from the schedule" alert. Templates can go
 // on the schedule by themselves (PUT /schedule/templates/:id/auto, job "schedule templates").
+// Round 59: copies, templates and automatic templates leave out shifts that start on a day the business is closed
+// (closures), with the reason "Closed that day (<reason>)".
 
 registerSchema((db) => {
   db.exec(`
@@ -112,6 +114,9 @@ const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').g
 function copyInto(who, { toWeek, items, dryRun, notifyOpt, source, label, auditAction, auditText }) {
   const taken = new Set(db.prepare('SELECT user_id, start_local FROM schedule WHERE substr(start_local, 1, 10) >= ? AND substr(start_local, 1, 10) <= ?')
     .all(toWeek, addDays(toWeek, 6)).map((r) => `${r.user_id}|${r.start_local}`));
+  // Round 59: days the business is closed (office.js closures). A shift starting that day is left out; an overnight
+  // shift starting the day before is kept.
+  const closed = new Map(db.prepare('SELECT day, reason FROM closures WHERE day >= ? AND day <= ?').all(toWeek, addDays(toWeek, 6)).map((r) => [r.day, r.reason]));
   const ins = db.prepare('INSERT INTO schedule (user_id, start_local, end_local, role_note) VALUES (?, ?, ?, ?)');
   const shifts = []; const skipped = []; const added = [];
   const mine = new Map(); // user id -> { name, items: ['Mon 9 am–5 pm', ...] } in schedule order
@@ -124,7 +129,8 @@ function copyInto(who, { toWeek, items, dryRun, notifyOpt, source, label, auditA
         const name = r.name || 'Someone'; const time = shiftRangeText(start, end);
         const key = `${r.user_id}|${r.startLocal}`;
         let reason = null;
-        if (!r.name || r.active !== 1) reason = 'No longer on the team';
+        if (closed.has(newDay)) reason = `Closed that day (${closed.get(newDay)})`;
+        else if (!r.name || r.active !== 1) reason = 'No longer on the team';
         else if (taken.has(key)) reason = 'Already has a shift starting then';
         else reason = copyWeekBlock(r.user_id, newDay, start, end);
         if (reason) { skipped.push({ name, day: newDay, time, reason }); continue; }

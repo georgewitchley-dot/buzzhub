@@ -624,7 +624,7 @@
   "run": "equipment warranty",
   "key": "equipment-warranty",
   "name": "Warranty ending soon",
-  "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free.",
+  "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free. Also tells owners once when a machine's repairs or age say it may be worth replacing.",
   "every": "1h",
   "group": "Safety and upkeep",
   "scope": "account"

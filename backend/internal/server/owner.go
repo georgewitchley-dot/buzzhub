@@ -666,6 +666,14 @@ func (c *C) ownerEqView(e store.Row) (store.Row, error) {
 	for k, v := range warrantyFields(e, today) {
 		e[k] = v
 	}
+	// round 59: repairs in the last 12 months, the replace hint and open claims (equipcare.go)
+	more, err := c.equipcareFields(e, today)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range more {
+		e[k] = v
+	}
 	return e, nil
 }
 
@@ -970,6 +978,9 @@ func (a *App) registerOwner(rt *router) {
 		if e["events"], err = c.All(`SELECT v.*, u.name by_name FROM equipment_events v LEFT JOIN users u ON u.id = v.user_id WHERE equipment_id = ? ORDER BY v.id DESC`, e["id"]); err != nil {
 			return err
 		}
+		if e["claims"], err = c.equipcareClaimsFor(e["id"]); err != nil {
+			return err
+		}
 		return c.JSON(e)
 	})
 	dateOrEmpty := func() valid.Schema { return valid.String().Regex(ownerDateRE).Optional().Or(valid.Literal("")) }
@@ -977,20 +988,24 @@ func (a *App) registerOwner(rt *router) {
 		return valid.Ordered("name", valid.String().Trim().Min(1).Max(60), "location", valid.String().Trim().Max(60).Optional(), "makeModel", valid.String().Trim().Max(80).Optional(),
 			"serial", valid.String().Trim().Max(60).Optional(), "vendor", valid.String().Trim().Max(60).Optional(), "vendorPhone", valid.String().Trim().Max(30).Optional(),
 			"warrantyUntil", dateOrEmpty(), "serviceEveryDays", valid.Int().Min(1).Max(1095).Nullable().Optional(), "lastService", dateOrEmpty(), "notes", valid.String().Trim().Max(500).Optional(),
-			"warrantyNote", valid.String().Trim().Max(300).Optional())
+			"warrantyNote", valid.String().Trim().Max(300).Optional(),
+			"purchaseCents", valid.Int().Min(0).Max(100_000_000).Nullable().Optional(), "purchasedOn", dateOrEmpty())
 	}
 	eqArgs := func(b valid.M) []any {
-		return []any{b["name"], orNil(b["location"]), orNil(b["makeModel"]), orNil(b["serial"]), orNil(b["vendor"]), orNil(b["vendorPhone"]), orNil(b["warrantyUntil"]), b["serviceEveryDays"], orNil(b["lastService"]), orNil(b["notes"]), orNil(b["warrantyNote"])}
+		return []any{b["name"], orNil(b["location"]), orNil(b["makeModel"]), orNil(b["serial"]), orNil(b["vendor"]), orNil(b["vendorPhone"]), orNil(b["warrantyUntil"]), b["serviceEveryDays"], orNil(b["lastService"]), orNil(b["notes"]), orNil(b["warrantyNote"]), b["purchaseCents"], orNil(b["purchasedOn"])}
 	}
 	rt.staff("POST /equipment", "manager", func(c *C) error {
 		b, err := c.Body(eqSchema())
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`INSERT INTO equipment (name, location, make_model, serial, vendor, vendor_phone, warranty_until, service_every_days, last_service, notes, warranty_note) VALUES (?,?,?,?,?,?,?,?,?,?,?)`, eqArgs(b)...); err != nil {
+		if _, err := c.Run(`INSERT INTO equipment (name, location, make_model, serial, vendor, vendor_phone, warranty_until, service_every_days, last_service, notes, warranty_note, purchase_cents, purchased_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, eqArgs(b)...); err != nil {
 			return err
 		}
 		if err := c.Audit("equipment.add", str(b["name"])); err != nil {
+			return err
+		}
+		if _, err := c.equipcareSweep(); err != nil {
 			return err
 		}
 		c.Notify("equipment")
@@ -1005,7 +1020,10 @@ func (a *App) registerOwner(rt *router) {
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=?, warranty_note=? WHERE id=?`, append(eqArgs(b), id)...); err != nil {
+		if _, err := c.Run(`UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=?, warranty_note=?, purchase_cents=?, purchased_on=? WHERE id=?`, append(eqArgs(b), id)...); err != nil {
+			return err
+		}
+		if _, err := c.equipcareSweep(); err != nil {
 			return err
 		}
 		c.Notify("equipment")
@@ -1098,6 +1116,11 @@ func (a *App) registerOwner(rt *router) {
 		}
 		if err := c.Audit("equipment."+kind, str(e["name"])); err != nil {
 			return err
+		}
+		if kind == "repair" || kind == "service" { // round 59: may be worth replacing now (equipcare.go)
+			if _, err := c.equipcareSweep(); err != nil {
+				return err
+			}
 		}
 		c.Notify("equipment")
 		// still under warranty: say so before anyone pays for a repair (warranty.go)

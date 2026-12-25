@@ -217,8 +217,14 @@ export function Equipment() {
   const [open, setOpen] = useState(null);
   const [ev, setEv] = useState<any>({ kind: 'issue', notes: '', cost: '', cert: '', photo: null });
   const [detail, reloadDetail] = useLive(['equipment'], () => (open ? api(`/staff/equipment/${open}`) : Promise.resolve(null)), [open]);
+  const [claim, setClaim] = useState<any>(null);
   if (!list) return null;
-  const save = () => api(edit.id ? `/staff/equipment/${edit.id}` : '/staff/equipment', { method: edit.id ? 'PUT' : 'POST', body: { name: edit.name, location: edit.location || undefined, makeModel: edit.make_model || undefined, serial: edit.serial || undefined, vendor: edit.vendor || undefined, vendorPhone: edit.vendor_phone || undefined, warrantyUntil: edit.warranty_until || '', serviceEveryDays: edit.service_every_days ? Number(edit.service_every_days) : null, lastService: edit.last_service || '', notes: edit.notes || undefined, warrantyNote: edit.warranty_note || undefined } }).then(() => { setEdit(null); reload(); }).catch((e) => toast(e.message, 'err'));
+  // what it cost new: typed in dollars, kept in cents
+  const priceOf = (x) => (x.purchase_price !== undefined ? (String(x.purchase_price).trim() === '' ? null : dollars(x.purchase_price)) : x.purchase_cents ?? null);
+  const startClaim = () => api(`/staff/equipment/${open}/claims`, { method: 'POST', body: { issue: claim.issue, claimNumber: claim.claimNumber || undefined, vendorContact: claim.vendorContact || undefined, openedOn: claim.openedOn || '' } })
+    .then((r) => { setClaim(null); reloadDetail(); reload(); toast(r.warning || 'Warranty claim started', r.warning ? 'err' : 'ok'); }).catch((e) => toast(e.message, 'err'));
+  const replaceCount = list.filter((e) => e.replaceHint).length;
+  const save = () => api(edit.id ? `/staff/equipment/${edit.id}` : '/staff/equipment', { method: edit.id ? 'PUT' : 'POST', body: { name: edit.name, location: edit.location || undefined, makeModel: edit.make_model || undefined, serial: edit.serial || undefined, vendor: edit.vendor || undefined, vendorPhone: edit.vendor_phone || undefined, warrantyUntil: edit.warranty_until || '', serviceEveryDays: edit.service_every_days ? Number(edit.service_every_days) : null, lastService: edit.last_service || '', notes: edit.notes || undefined, warrantyNote: edit.warranty_note || undefined, purchaseCents: priceOf(edit), purchasedOn: edit.purchased_on || '' } }).then(() => { setEdit(null); reload(); }).catch((e) => toast(e.message, 'err'));
   const logEv = async () => {
     try {
       const withCert = ev.kind === 'service' || ev.kind === 'repair';
@@ -241,6 +247,7 @@ export function Equipment() {
         {can('manager') && <button className="btn primary" onClick={() => setEdit({ name: '' })}>Add equipment</button>}
       </PageHead>
       <RequiredServices onOpen={setOpen} />
+      {replaceCount > 0 && <div className="panel-b" style={{ border: '1px solid var(--amber)', borderRadius: 'var(--r-md)', fontSize: 14 }}><b>{replaceCount === 1 ? '1 machine may be worth replacing' : `${replaceCount} machines may be worth replacing`}.</b> Its repairs or its age say so. Open it to see why.</div>}
       {list.length === 0 && <div className="panel empty"><b>No equipment yet</b><span>Add your fridges, ovens, fryers, ice and coffee machines to track service and repairs.</span></div>}
       <div className="grid-2">{list.map((e) => (
         <section key={e.id} className="panel" style={{ cursor: 'pointer' }} onClick={() => setOpen(e.id)}>
@@ -249,16 +256,32 @@ export function Equipment() {
             <div className="row wrap" style={{ gap: 6 }}>{dueChip(e)}{warrantyChip(e)}</div>
             {e.vendor && <span className="muted">{e.vendor}{e.vendor_phone ? `, ${e.vendor_phone}` : ''}</span>}
             {can('manager') && e.spentYearCents > 0 && <span className="dim">{money(e.spentYearCents, cur)} on repairs and service this year</span>}
+            {e.openClaims > 0 && <span className="chip amber" style={{ alignSelf: 'flex-start' }}>{e.openClaims} warranty claim{e.openClaims === 1 ? '' : 's'} open</span>}
+            {e.replaceHint && <span style={{ color: 'var(--amber)' }}>{e.replaceHint}</span>}
           </div>
         </section>
       ))}</div>
       {open && detail && (
-        <Modal title={detail.name} onClose={() => setOpen(null)} width={600}>
+        <Modal title={detail.name} onClose={() => { setOpen(null); setClaim(null); }} width={600}>
           <div className="row wrap" style={{ gap: 6 }}>{dueChip(detail)}{detail.location && <span className="chip">{detail.location}</span>}{detail.make_model && <span className="chip">{detail.make_model}</span>}{detail.serial && <span className="chip">SN {detail.serial}</span>}</div>
           {detail.underWarranty && <div className="panel-b" style={{ border: '1px solid var(--teal)', borderRadius: 'var(--r-md)', fontSize: 13.5 }}>
             <b>Under warranty until {wDay(detail.warrantyUntil)}.</b> Call {detail.vendor || 'the vendor'}{detail.vendor_phone ? ` (${detail.vendor_phone})` : ''} before paying for a repair.{detail.warranty_note ? ` ${detail.warranty_note}` : ''}</div>}
           {!detail.underWarranty && detail.warrantyUntil && <div className="dim" style={{ fontSize: 13 }}>Warranty ended {wDay(detail.warrantyUntil)}.{detail.warranty_note ? ` ${detail.warranty_note}` : ''}</div>}
+          {detail.replaceHint && <div className="panel-b" style={{ border: '1px solid var(--amber)', borderRadius: 'var(--r-md)', fontSize: 13.5 }}><b>Repair or replace?</b> {detail.replaceHint}</div>}
+          {can('manager') && (detail.repairs12mCount > 0 || detail.purchase_cents > 0 || detail.purchased_on) && <div className="dim" style={{ fontSize: 13 }}>
+            {detail.repairs12mCount > 0 ? `Repairs and service in the last 12 months: ${money(detail.repairs12mCents, cur)} (${detail.repairs12mCount} time${detail.repairs12mCount === 1 ? '' : 's'}).` : 'No repairs or service in the last 12 months.'}
+            {detail.purchase_cents > 0 ? ` Cost ${money(detail.purchase_cents, cur)} new` : ''}{detail.purchased_on ? `${detail.purchase_cents > 0 ? ',' : ' Bought'} on ${wDay(detail.purchased_on)}` : ''}{detail.purchase_cents > 0 || detail.purchased_on ? '.' : ''}</div>}
           <DowntimeBox id={detail.id} onChange={reloadDetail} />
+          <WarrantyClaims claims={detail.claims || []} canEdit={can('manager')} cur={cur} onChange={() => { reloadDetail(); reload(); }} wDay={wDay} />
+          {can('manager') && !claim && <button className="btn ghost" onClick={() => setClaim({ issue: '', claimNumber: '', vendorContact: [detail.vendor, detail.vendor_phone].filter(Boolean).join(', '), openedOn: today() })}>Start a warranty claim</button>}
+          {can('manager') && claim && <div className="stack" style={{ gap: 6, border: '1px solid var(--line)', borderRadius: 'var(--r-md)', padding: 10 }}>
+            <b>Start a warranty claim</b>
+            {!detail.underWarranty && <span className="dim" style={{ fontSize: 13 }}>{detail.warrantyUntil ? `The warranty ended on ${wDay(detail.warrantyUntil)}. You can still ask.` : 'No warranty end date is on file for this machine.'}</span>}
+            <input className="input" placeholder="What went wrong?" value={claim.issue} onChange={(e) => setClaim({ ...claim, issue: e.target.value })} maxLength={500} />
+            <div className="row"><input className="input grow" placeholder="Claim number (if they gave one)" value={claim.claimNumber} onChange={(e) => setClaim({ ...claim, claimNumber: e.target.value })} maxLength={60} /><input className="input" type="date" value={claim.openedOn} max={today()} onChange={(e) => setClaim({ ...claim, openedOn: e.target.value })} /></div>
+            <input className="input" placeholder="Who you spoke to, their phone or email" value={claim.vendorContact} onChange={(e) => setClaim({ ...claim, vendorContact: e.target.value })} maxLength={120} />
+            <div className="row"><button className="btn primary" disabled={!claim.issue.trim()} onClick={startClaim}>Start claim</button><button className="btn ghost" onClick={() => setClaim(null)}>Cancel</button></div>
+          </div>}
           {detail.vendor_phone && <a className="btn" href={`tel:${detail.vendor_phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={16} />Call {detail.vendor || 'the vendor'}</a>}
           <div className="seg" style={{ width: '100%' }}>{[['issue', 'Report a problem'], ['service', 'Serviced'], ['repair', 'Repaired'], ['note', 'Note']].map(([k, l]) => <button key={k} aria-pressed={ev.kind === k} onClick={() => setEv({ ...ev, kind: k })} style={{ flex: 1 }}>{l}</button>)}</div>
           <div className="row"><input className="input grow" placeholder={ev.kind === 'issue' ? "What's wrong?" : 'What was done?'} value={ev.notes} onChange={(e) => setEv({ ...ev, notes: e.target.value })} maxLength={500} />{can('manager') && ev.kind !== 'issue' && ev.kind !== 'note' && <input className="input" style={{ width: 100 }} inputMode="decimal" placeholder="Cost" value={ev.cost} onChange={(e) => setEv({ ...ev, cost: e.target.value })} />}<button className="btn primary" onClick={logEv}>Save</button></div>
@@ -274,11 +297,70 @@ export function Equipment() {
           <div className="row">{F('vendor', 'Service company')}{F('vendor_phone', 'Their phone', 'tel')}</div>
           <div className="row">{F('service_every_days', 'Service every (days)', 'number', '90')}{F('last_service', 'Last serviced', 'date')}{F('warranty_until', 'Warranty until', 'date')}</div>
           <label className="field"><span>What the warranty covers, who to call</span><input className="input" value={edit.warranty_note || ''} onChange={(e) => setEdit({ ...edit, warranty_note: e.target.value })} maxLength={300} placeholder="Parts and labor, call the number on the sticker" /></label>
+          <div className="row"><label className="field grow"><span>What it cost new</span><input className="input" inputMode="decimal" placeholder="2000" value={edit.purchase_price ?? (edit.purchase_cents != null ? (edit.purchase_cents / 100).toFixed(2) : '')} onChange={(e) => setEdit({ ...edit, purchase_price: e.target.value })} /></label>{F('purchased_on', 'Bought on', 'date')}</div>
           <label className="field"><span>Notes</span><input className="input" value={edit.notes || ''} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} maxLength={500} /></label>
           <button className="btn primary lg block" disabled={!edit.name} onClick={save}>Save</button>
         </Modal>
       )}
+      {can('owner') && <ReplaceSettings />}
     </>
+  );
+}
+
+/* Repair or replace: when a machine's repairs or age say it may be worth replacing (owners). */
+function ReplaceSettings() {
+  const { settings } = useCC(); const toast = useToast();
+  const [pct, setPct] = useState(String(settings.equipment_replace_pct ?? '50'));
+  const [years, setYears] = useState(String(settings.equipment_life_years ?? '0'));
+  const save = () => api('/staff/settings', { method: 'PUT', body: { equipment_replace_pct: pct === '' ? '0' : pct, equipment_life_years: years === '' ? '0' : years } })
+    .then(() => toast('Saved', 'ok')).catch((e) => toast(e.message, 'err'));
+  const check = () => api('/staff/equipment/replace-check', { method: 'POST', body: {} })
+    .then((r) => toast(r.count ? `Told you about ${r.count} machine${r.count === 1 ? '' : 's'}` : 'Nothing new to tell you', 'ok')).catch((e) => toast(e.message, 'err'));
+  return (
+    <section className="panel">
+      <div className="panel-h"><h3 className="grow">Repair or replace</h3></div>
+      <div className="panel-b stack" style={{ gap: 8, fontSize: 14 }}>
+        <span className="muted">You get one alert per machine when it may be cheaper to replace it than keep fixing it. Use 0 to turn either check off.</span>
+        <div className="row wrap">
+          <label className="field"><span>Repairs in 12 months reach (% of what it cost new)</span><input className="input" inputMode="numeric" value={pct} onChange={(e) => setPct(e.target.value.replace(/\D/g, ''))} style={{ width: 120 }} /></label>
+          <label className="field"><span>Or it is this many years old</span><input className="input" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value.replace(/\D/g, ''))} style={{ width: 120 }} /></label>
+        </div>
+        <div className="row"><button className="btn primary" onClick={save}>Save</button><button className="btn ghost" onClick={check}>Check now</button></div>
+      </div>
+    </section>
+  );
+}
+
+/* Warranty claims on one machine, with their status (managers can change it). */
+const CLAIM_STATUS = [['open', 'Open'], ['waiting', 'Waiting on them'], ['approved', 'Approved'], ['denied', 'Turned down'], ['closed', 'Closed']];
+function WarrantyClaims({ claims, canEdit, cur, onChange, wDay }: { claims: any[]; canEdit: boolean; cur: string; onChange: () => void; wDay: (d: string) => string }) {
+  const toast = useToast();
+  const [ed, setEd] = useState<any>(null);
+  if (!claims.length) return null;
+  const save = () => api(`/staff/equipment-claims/${ed.id}`, { method: 'PUT', body: { status: ed.status, outcome: ed.outcome ?? '', note: ed.note ?? '', refundCents: String(ed.refund ?? '').trim() === '' ? null : dollars(ed.refund) } })
+    .then(() => { setEd(null); onChange(); }).catch((e) => toast(e.message, 'err'));
+  const label = (st) => CLAIM_STATUS.find((x) => x[0] === st)?.[1] || st;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <b style={{ fontSize: 14 }}>Warranty claims</b>
+      {claims.map((c) => (
+        <div key={c.id} className="stack" style={{ gap: 4, fontSize: 13.5, borderTop: '1px solid var(--line)', paddingTop: 6 }}>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <span className={`chip ${c.stale ? 'rose' : c.status === 'approved' ? 'teal' : c.status === 'denied' ? '' : c.status === 'closed' ? '' : 'amber'}`}>{label(c.status)}</span>
+            <span className="grow">{c.issue}{c.claimNumber ? <span className="dim"> · Claim {c.claimNumber}</span> : null}</span>
+            {canEdit && ed?.id !== c.id && <button className="btn sm ghost" onClick={() => setEd({ id: c.id, status: c.status, outcome: c.outcome || '', note: c.note || '', refund: c.refundCents != null ? (c.refundCents / 100).toFixed(2) : '' })}>Update</button>}
+          </div>
+          <span className="dim">Opened {wDay(c.openedOn)}{c.vendorContact ? ` with ${c.vendorContact}` : ''}{c.byName ? ` by ${c.byName}` : ''}{c.afterWarranty ? ' (after the warranty ended)' : ''}.{c.stale ? ` No answer for ${c.quietDays} days.` : ''}</span>
+          {(c.outcome || c.refundCents > 0 || c.note) && <span>{c.outcome}{c.refundCents > 0 ? `${c.outcome ? ' · ' : ''}${money(c.refundCents, cur)} back` : ''}{c.note ? <span className="dim">{c.outcome || c.refundCents > 0 ? ' · ' : ''}{c.note}</span> : null}</span>}
+          {ed?.id === c.id && <div className="stack" style={{ gap: 6 }}>
+            <div className="seg" style={{ width: '100%', flexWrap: 'wrap' }}>{CLAIM_STATUS.map(([k, l]) => <button key={k} aria-pressed={ed.status === k} onClick={() => setEd({ ...ed, status: k })} style={{ flex: 1 }}>{l}</button>)}</div>
+            <div className="row"><input className="input grow" placeholder="What they decided" value={ed.outcome} onChange={(e) => setEd({ ...ed, outcome: e.target.value })} maxLength={300} /><input className="input" style={{ width: 110 }} inputMode="decimal" placeholder="Money back" value={ed.refund} onChange={(e) => setEd({ ...ed, refund: e.target.value })} /></div>
+            <input className="input" placeholder="Note (optional)" value={ed.note} onChange={(e) => setEd({ ...ed, note: e.target.value })} maxLength={500} />
+            <div className="row"><button className="btn primary sm" onClick={save}>Save</button><button className="btn ghost sm" onClick={() => setEd(null)}>Cancel</button></div>
+          </div>}
+        </div>
+      ))}
+    </div>
   );
 }
 
