@@ -151,7 +151,7 @@ export function registerMore({ app, staff, io, h }) {
     const bonusCents = p.bonus_cents * times;
     const card = h.issueCard({ cents: bonusCents, name: `Bonus: ${name || 'guest'}`, email, source: 'bonus', userId, method: 'comp' });
     db.prepare('UPDATE gift_cards SET valid_from = ?, valid_until = ? WHERE id = ?').run(p.bonus_from || null, p.bonus_until || null, card.id);
-    if (email && emailEnabled()) { const s = s0(); emailGuest(email, { businessName: s.business_name, subject: 'Your bonus card', message: `Thanks for buying a gift card! Here's your $${(bonusCents / 100).toFixed(2)} bonus card. Code: ${card.code}.${p.bonus_from ? ` Good from ${p.bonus_from}` : ''}${p.bonus_until ? ` until ${p.bonus_until}` : ''}.`, accent: s.accent }).catch(() => {}); }
+    if (email && emailEnabled()) { const s = s0(); emailGuest(email, { kind: 'bonus-card', businessName: s.business_name, subject: 'Your bonus card', message: `Thanks for buying a gift card! Here's your $${(bonusCents / 100).toFixed(2)} bonus card. Code: ${card.code}.${p.bonus_from ? ` Good from ${p.bonus_from}` : ''}${p.bonus_until ? ` until ${p.bonus_until}` : ''}.`, accent: s.accent }).catch(() => {}); }
     audit(null, 'gift.bonus', `${p.name}: $${(bonusCents / 100).toFixed(2)} …${card.code.slice(-4)}`, null);
     return { code: card.code, cents: bonusCents, validFrom: p.bonus_from, validUntil: p.bonus_until, promo: p.name };
   };

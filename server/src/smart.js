@@ -246,7 +246,7 @@ export function registerSmart({ app, staff, io, h }) {
     audit(null, 'catering.online', `${b.name} ${fmt(sub)} for ${b.when}`, clientIp(req));
     pushToUsers(['manager', 'owner'], { title: `${s.business_name}: new catering order`, body: `${b.name}, ${fmt(sub)} for ${b.when}. Waiting for the deposit.`, tag: `cat-${id}`, url: '/catering' }).catch(() => {});
     const link = `${publicBase(req)}/i/${token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`;
-    if (emailEnabled()) emailGuest(b.email, { businessName: s.business_name, subject: 'Your catering order', message: `Hi ${b.name.split(' ')[0]},\n\nThanks for your catering order for ${b.when}. Open the link to review it and pay the deposit to lock in your date.`, link, accent: s.accent, button: 'Review and pay the deposit' }).catch(() => {});
+    if (emailEnabled()) emailGuest(b.email, { kind: 'catering-order', businessName: s.business_name, subject: 'Your catering order', message: `Hi ${b.name.split(' ')[0]},\n\nThanks for your catering order for ${b.when}. Open the link to review it and pay the deposit to lock in your date.`, link, accent: s.accent, button: 'Review and pay the deposit' }).catch(() => {});
     notifyStaff('invoices'); res.json({ link });
   }));
 

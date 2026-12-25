@@ -103,6 +103,8 @@ import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
 import { registerSalesTaxReport } from './salestax.js';
 import { registerTaxFiling } from './taxfiling.js';
+import { registerEmailLog } from './emaillog.js';
+import { registerAcctPack } from './acctpack.js';
 import { registerPriceSchedule } from './priceschedule.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
@@ -264,7 +266,7 @@ async function alertGuest(g, { title, body, tag, kind }) {
   const push = await pushToGuest(g.id, { title, body, tag, url: `/b/${g.token}`, kind }).catch(() => ({ sent: 0 }));
   let email = null;
   if (g.email && g.notify_email && emailEnabled()) {
-    email = await emailGuest(g.email, { businessName: s.business_name, subject: title, message: body, link: linkFor(g), accent: s.accent }).catch((e) => { console.error('email failed', e.message); return { ok: false }; });
+    email = await emailGuest(g.email, { kind: 'guest-alert', businessName: s.business_name, subject: title, message: body, link: linkFor(g), accent: s.accent }).catch((e) => { console.error('email failed', e.message); return { ok: false }; });
   }
   return { push, email };
 }
@@ -784,6 +786,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     sales_tax_due_day: z.coerce.number().int().min(1).max(28),
     equipment_replace_pct: z.coerce.number().int().min(0).max(500),
     equipment_life_years: z.coerce.number().int().min(0).max(50),
+    accountant_email: z.string().trim().max(200).refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), 'Enter one email address'),
+    accountant_pack: z.enum(['0', '1']),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -805,6 +809,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
   if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
+  if (['accountant_email', 'accountant_pack'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the accountant summary'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
   audit(req.user, 'settings.update', Object.keys(body).join(', '), clientIp(req));
@@ -1403,7 +1408,7 @@ every('booking-reminders', 60_000, () => forEachLocation(async () => {
       const when = new Date(`${b.start_local.replace(' ', 'T')}:00Z`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
       const body = `See you at ${when}${b.service_name ? ` for ${b.service_name}` : ''}. When you arrive, open the app and tap "I'm here" to check in.`;
       await pushToCustomer(b.customer_id, { title: `${s.business_name}: appointment reminder`, body, tag: `booking-${b.id}`, url: currentSlug() === 'main' ? '/account' : `/account?l=${currentSlug()}` }).catch(() => {});
-      if (emailEnabled()) await emailGuest(b.email, { businessName: s.business_name, subject: 'Appointment reminder', message: body, link: `${process.env.PUBLIC_URL || ''}/account`, accent: s.accent }).catch(() => {});
+      if (emailEnabled()) await emailGuest(b.email, { kind: 'appointment-reminder', businessName: s.business_name, subject: 'Appointment reminder', message: body, link: `${process.env.PUBLIC_URL || ''}/account`, accent: s.accent }).catch(() => {});
     }
   } catch (e) { console.error('reminders', e); }
 }));
@@ -1533,6 +1538,8 @@ registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });
 registerSalesTaxReport({ staff, h: G });
 registerTaxFiling({ staff, h: G });
+registerEmailLog({ staff, h: G });
+registerAcctPack({ staff, h: G });
 registerPriceSchedule({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });

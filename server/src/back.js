@@ -275,7 +275,7 @@ export function registerBack({ app, staff, h }) {
     const v = poView(po); const s = getSettings(); let emailed = false; const odd = unusualPo(po);
     if (req.body?.email && v.supplier?.email && emailEnabled()) {
       const text = v.lines.map((l) => `${round(l.qty)} ${l.unit} ${l.name}`).join('\n');
-      const r = await emailGuest(v.supplier.email, { businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
+      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
       emailed = r.ok;
     }
     db.prepare("UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(po.id);

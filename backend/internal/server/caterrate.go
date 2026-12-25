@@ -106,7 +106,7 @@ func (c *C) caterrateReviewSweep(mail bool) (int, int, error) {
 	}
 	for _, x := range rows {
 		subj, msg := caterrateReviewMsg(x)
-		ok, _ := emailGuest(str(x["client_email"]), emailMsg{BusinessName: s["business_name"], Subject: subj, Message: msg, Link: url, Accent: s["accent"], Button: "Leave us a review"})
+		ok, _ := emailGuest(str(x["client_email"]), emailMsg{Kind: "catering-review-ask", Slug: c.Slug(), BusinessName: s["business_name"], Subject: subj, Message: msg, Link: url, Accent: s["accent"], Button: "Leave us a review"})
 		if !ok {
 			continue
 		}
@@ -168,7 +168,7 @@ func (c *C) caterrateSweep(base string) (int, int, int, int, error) {
 		}
 		for _, x := range rows {
 			first := caterrateFirst(x)
-			ok, _ := emailGuest(str(x["client_email"]), emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("How did we do, %s?", first),
+			ok, _ := emailGuest(str(x["client_email"]), emailMsg{Kind: "catering-feedback", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("How did we do, %s?", first),
 				Message: fmt.Sprintf("Hi %s,\n\nThank you for having us cater %s on %s. How did we do? It takes 10 seconds, and it helps a lot.", first, str(x["name"]), caterholdDayLabel(str(x["event_date"]))),
 				Link:    c.caterrateLink(base, x["token"]), Accent: s["accent"], Button: "Rate your catering"})
 			if !ok {

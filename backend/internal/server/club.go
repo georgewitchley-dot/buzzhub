@@ -376,7 +376,7 @@ func (c *C) clubRenewals() error {
 		msg := fmt.Sprintf("Your %s membership renews on %s. Tap to renew for %s.", plan, until, clubFmt(price))
 		c.a.pushToCustomer(c.Ctx, c.Tx, i64(m["customer_id"]), M{"title": s["business_name"] + ": time to renew", "body": msg, "tag": "renew", "url": strings.Replace(url, base, "", 1)})
 		if emailEnabled() && truthy(m["email"]) {
-			_, _ = emailGuest(str(m["email"]), emailMsg{BusinessName: s["business_name"], Subject: "Renew your " + plan + " membership", Message: msg, Link: url, Accent: s["accent"], Button: "Renew now"})
+			_, _ = emailGuest(str(m["email"]), emailMsg{Kind: "membership-renewal", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Renew your " + plan + " membership", Message: msg, Link: url, Accent: s["accent"], Button: "Renew now"})
 		}
 	}
 	return nil
@@ -877,7 +877,7 @@ func (a *App) registerClub(rt *router) {
 			if d := i64(v["depositCents"]); d != 0 {
 				dep = ", with a " + clubFmt(d) + " deposit to confirm"
 			}
-			emailed, _ = emailGuest(str(inv["email"]), emailMsg{BusinessName: s["business_name"], Subject: kind + ": " + str(inv["title"]),
+			emailed, _ = emailGuest(str(inv["email"]), emailMsg{Kind: "invoice", Slug: c.Slug(), BusinessName: s["business_name"], Subject: kind + ": " + str(inv["title"]),
 				Message: fmt.Sprintf("Hi %s,\n\nHere is your %s for %s%s. Review it and pay securely at the link below.", str(inv["customer_name"]), str(inv["title"]), clubFmt(i64(v["totalCents"])), dep),
 				Link:    str(v["link"]), Accent: s["accent"], Button: "View and pay"})
 		}

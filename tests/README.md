@@ -97,6 +97,10 @@ does that for that file. Every email (`emailGuest`) is then posted as JSON (`fro
 override: ignored (and logged) without `BUZZHUB_TEST_PROVIDERS=1`, on a production or Railway server,
 without a `mk_test_` key, or for any address other than localhost / 127.0.0.1.
 
+`contract_lane_a17.py` uses the same override with its own fake mail server on `127.0.0.1:18212`
+(`FAKE_MAIL_PORT`; `run_all.sh` passes `FAKE_MAIL_PORT_A17`): the monthly accountant summary email, and the
+sent emails log with the fake answering 500 to check failed emails and "try again".
+
 ## When a check fails
 
 The Node server is live, so it is the reference: normally the Go side is changed to match. If Node

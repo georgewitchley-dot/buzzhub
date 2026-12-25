@@ -690,7 +690,7 @@ func (a *App) registerTeam(rt *router) {
 				reached[cid] = true
 			}
 			if b["email"] == true && emailEnabled() {
-				sent, err := emailGuest(str(cu["email"]), emailMsg{BusinessName: s["business_name"], Subject: str(b["title"]), Message: body, Link: base + u, Accent: s["accent"], Button: button,
+				sent, err := emailGuest(str(cu["email"]), emailMsg{Kind: "campaign", Slug: c.Slug(), BusinessName: s["business_name"], Subject: str(b["title"]), Message: body, Link: base + u, Accent: s["accent"], Button: button,
 					Unsubscribe: fmt.Sprintf("%s/api/unsub/%s/%d/%s?l=%s", base, slug, cid, a.teamUnsubSig(cid, slug), slug)})
 				if sent && err == nil {
 					emailed++

@@ -171,7 +171,19 @@ func saveSubscription(ctx context.Context, tx *store.Tx, guestID, customerID any
 
 type emailMsg struct {
 	BusinessName, Subject, Message, Link, Accent, Button, Unsubscribe string
+	// Kind is a short label for the sent emails log (emaillog.go), e.g. "receipt"; "email" when empty. Slug is the
+	// location whose log it goes in. Mono keeps the message's line breaks and lines it up like a table.
+	Kind, Slug string
+	Mono       bool
 }
+
+// emailBuilt is an email ready to go out (and what the sent emails log keeps to send it again).
+type emailBuilt struct {
+	From, To, Subject, Text, HTML, Unsubscribe string
+}
+
+// emailLogger records each attempt in the sent emails log (set by emaillog.go). Returns the log row id.
+var emailLogger func(slug, kind string, m emailBuilt, sendErr error, retryOf, userID any) int64
 
 // emailGuest sends a simple branded email. Returns false when email isn't set up.
 func emailGuest(to string, m emailMsg) (bool, error) {
@@ -185,10 +197,6 @@ func emailGuest(to string, m emailMsg) (bool, error) {
 	}
 	if m.Button == "" {
 		m.Button = "Open my buzzer"
-	}
-	port, _ := strconv.Atoi(os.Getenv("SMTP_PORT"))
-	if port == 0 {
-		port = 587
 	}
 	from := os.Getenv("SMTP_FROM")
 	if from == "" {
@@ -207,19 +215,53 @@ func emailGuest(to string, m emailMsg) (bool, error) {
 	if m.Unsubscribe != "" {
 		foot += ` · <a href="` + esc(m.Unsubscribe) + `" style="color:#888">Unsubscribe from offers</a>`
 	}
-	htmlBody := `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px"><h2 style="margin:0 0 8px">` + esc(m.Subject) + `</h2><p style="font-size:16px;color:#333">` + esc(m.Message) +
+	size := "16px"
+	if m.Mono {
+		size = "13px;white-space:pre-wrap;font-family:ui-monospace,Menlo,Consolas,monospace"
+	}
+	htmlBody := `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px"><h2 style="margin:0 0 8px">` + esc(m.Subject) + `</h2><p style="font-size:` + size + `;color:#333">` + esc(m.Message) +
 		`</p><p><a href="` + esc(m.Link) + `" style="display:inline-block;background:` + esc(m.Accent) + `;color:#1a1406;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">` + esc(m.Button) + `</a></p><p style="color:#888;font-size:12px">` + foot + `</p></div>`
+	kind := m.Kind
+	if kind == "" {
+		kind = "email"
+	}
+	_, err := emailSendBuilt(m.Slug, kind, emailBuilt{From: from, To: to, Subject: m.BusinessName + ": " + m.Subject, Text: text, HTML: htmlBody, Unsubscribe: m.Unsubscribe}, nil, nil)
+	return true, err
+}
+
+// emailSendBuilt sends a built email (SMTP, or the test mail catcher) and records the attempt in the sent emails log;
+// a resend from that log comes here too (retryOf: the first attempt, userID: who asked). Returns the log row id.
+func emailSendBuilt(slug, kind string, e emailBuilt, retryOf, userID any) (int64, error) {
+	host, user, pass := os.Getenv("SMTP_HOST"), os.Getenv("SMTP_USER"), os.Getenv("SMTP_PASS")
+	fake := mailTestBase()
+	var err error
 	if fake != "" {
-		return true, sendTestMail(fake, M{"from": from, "to": to, "subject": m.BusinessName + ": " + m.Subject, "text": text, "html": htmlBody, "unsubscribe": orNil(m.Unsubscribe)})
+		err = sendTestMail(fake, M{"from": e.From, "to": e.To, "subject": e.Subject, "text": e.Text, "html": orNil(e.HTML), "unsubscribe": orNil(e.Unsubscribe)})
+	} else if host == "" || user == "" || pass == "" {
+		err = fmt.Errorf("Email is not set up.")
+	} else {
+		port, _ := strconv.Atoi(os.Getenv("SMTP_PORT"))
+		if port == 0 {
+			port = 587
+		}
+		boundary := fmt.Sprintf("bh%d", time.Now().UnixNano())
+		var b strings.Builder
+		fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nDate: %s\r\n", e.From, e.To, mimeHeader(e.Subject), time.Now().Format(time.RFC1123Z))
+		if e.Unsubscribe != "" {
+			fmt.Fprintf(&b, "List-Unsubscribe: <%s>\r\n", e.Unsubscribe)
+		}
+		if e.HTML == "" {
+			fmt.Fprintf(&b, "Content-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", e.Text)
+		} else {
+			fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%s\r\n\r\n--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, boundary, e.Text, boundary, e.HTML, boundary)
+		}
+		err = sendMail(host, port, user, pass, user, []string{e.To}, []byte(b.String()))
 	}
-	boundary := fmt.Sprintf("bh%d", time.Now().UnixNano())
-	var b strings.Builder
-	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nDate: %s\r\n", from, to, mimeHeader(m.BusinessName+": "+m.Subject), time.Now().Format(time.RFC1123Z))
-	if m.Unsubscribe != "" {
-		fmt.Fprintf(&b, "List-Unsubscribe: <%s>\r\n", m.Unsubscribe)
+	var id int64
+	if emailLogger != nil {
+		id = emailLogger(slug, kind, e, err, retryOf, userID)
 	}
-	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%s\r\n\r\n--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, boundary, text, boundary, htmlBody, boundary)
-	return true, sendMail(host, port, user, pass, user, []string{to}, []byte(b.String()))
+	return id, err
 }
 
 // sendTestMail (TEST ONLY): posts the email to the contract test's fake mail server (mailTestBase in fakeproviders.go).

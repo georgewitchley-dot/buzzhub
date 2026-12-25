@@ -470,7 +470,7 @@ func (c *C) ownerSendReport(week string) (M, error) {
 			if addr == "" {
 				continue
 			}
-			ok, err := emailGuest(addr, emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("%s: weekly report, %s to %s", s["business_name"], r["from"], r["to"]), Message: text, Accent: s["accent"], Button: "Open the command center", Link: c.a.cfg.PublicURL})
+			ok, err := emailGuest(addr, emailMsg{Kind: "weekly-report", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("%s: weekly report, %s to %s", s["business_name"], r["from"], r["to"]), Message: text, Accent: s["accent"], Button: "Open the command center", Link: c.a.cfg.PublicURL})
 			if ok && err == nil {
 				emailed++
 			}

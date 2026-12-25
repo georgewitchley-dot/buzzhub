@@ -58,7 +58,7 @@ export function registerPriceQuestion({ staff, h }) {
       throw err(`You already asked ${q.sup.name} about prices on ${dayT(last.asked_on)}. You can ask again from ${dayT(addDays(last.asked_on, ASK_AGAIN_DAYS))}.`, 409);
     }
     const s = getSettings();
-    const r = await emailGuest(q.to, { businessName: s.business_name, subject: q.subject, message: q.body, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name })
+    const r = await emailGuest(q.to, { kind: 'price-question', businessName: s.business_name, subject: q.subject, message: q.body, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name })
       .catch(() => ({ ok: false }));
     if (!r?.ok) throw err('The email could not be sent. Try again in a minute.', 502);
     db.prepare('INSERT INTO supplier_price_questions (supplier_id, asked_on, to_email, subject, body, items, by_id) VALUES (?,?,?,?,?,?,?)')

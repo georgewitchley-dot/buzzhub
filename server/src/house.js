@@ -204,7 +204,7 @@ export function registerHouse({ app, staff, io, h }) {
   function sendTicket(t, e, url) {
     if (!emailEnabled() || !t.email) return;
     const s = getSettings();
-    emailGuest(t.email, { businessName: s.business_name, subject: `Your tickets: ${e.title}`, message: `Hi ${t.name.split(' ')[0]},\n\nYou're going to ${e.title} on ${e.starts_local}. ${t.qty} ticket${t.qty === 1 ? '' : 's'}. Show the QR code at the door.`, link: url, accent: s.accent, button: 'Show my ticket' }).catch(() => {});
+    emailGuest(t.email, { kind: 'tickets', businessName: s.business_name, subject: `Your tickets: ${e.title}`, message: `Hi ${t.name.split(' ')[0]},\n\nYou're going to ${e.title} on ${e.starts_local}. ${t.qty} ticket${t.qty === 1 ? '' : 's'}. Show the QR code at the door.`, link: url, accent: s.accent, button: 'Show my ticket' }).catch(() => {});
   }
   h.payHooks = h.payHooks || {};
   h.payHooks.ticket = (p) => {

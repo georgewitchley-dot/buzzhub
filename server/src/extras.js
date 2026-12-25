@@ -109,8 +109,8 @@ export function registerExtras({ app, staff, io, h }) {
       pushToCustomer(c.referred_by, { title: `${s.business_name}: your friend came in`, body: `${c.name.split(' ')[0]} joined from your link. Here's ${off} off: code ${giver}.`, tag: 'referral', url: '/account' }).catch(() => {});
       if (emailEnabled()) {
         const r = db.prepare('SELECT email FROM customers WHERE id = ?').get(c.referred_by);
-        if (c.email) emailGuest(c.email, { businessName: s.business_name, subject: `${off} off your next visit`, message: `Thanks for visiting ${s.business_name}! Use code ${friend} for ${off} off within 60 days.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: 'Visit us' }).catch(() => {});
-        if (r?.email) emailGuest(r.email, { businessName: s.business_name, subject: 'Your friend came in', message: `${c.name.split(' ')[0]} joined from your link. Use code ${giver} for ${off} off within 60 days.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: 'Visit us' }).catch(() => {});
+        if (c.email) emailGuest(c.email, { kind: 'referral', businessName: s.business_name, subject: `${off} off your next visit`, message: `Thanks for visiting ${s.business_name}! Use code ${friend} for ${off} off within 60 days.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: 'Visit us' }).catch(() => {});
+        if (r?.email) emailGuest(r.email, { kind: 'referral', businessName: s.business_name, subject: 'Your friend came in', message: `${c.name.split(' ')[0]} joined from your link. Use code ${giver} for ${off} off within 60 days.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: 'Visit us' }).catch(() => {});
       }
       audit(null, 'referral.reward', `${c.ref_name} → ${c.name}: ${off} each`, null);
     }
@@ -136,7 +136,7 @@ export function registerExtras({ app, staff, io, h }) {
     let reached = 0;
     pushToGuest(f.guest_id, { title: `${s.business_name}: we're sorry`, body: text, tag: 'recovery', url: '/account' }).then((r) => { if (r?.sent) db.prepare('UPDATE recoveries SET reached = 1 WHERE feedback_id = ?').run(f.id); }).catch(() => {});
     const email = f.customer_id ? db.prepare('SELECT email FROM customers WHERE id = ?').get(f.customer_id)?.email : db.prepare('SELECT email FROM guests WHERE id = ?').get(f.guest_id)?.email;
-    if (email && emailEnabled()) { emailGuest(email, { businessName: s.business_name, subject: "We're sorry", message: text, link: process.env.PUBLIC_URL || '', accent: s.accent, button: `Visit ${s.business_name}` }).catch(() => {}); reached = 1; }
+    if (email && emailEnabled()) { emailGuest(email, { kind: 'apology', businessName: s.business_name, subject: "We're sorry", message: text, link: process.env.PUBLIC_URL || '', accent: s.accent, button: `Visit ${s.business_name}` }).catch(() => {}); reached = 1; }
     db.prepare('INSERT INTO recoveries (feedback_id, code, reached) VALUES (?, ?, ?)').run(f.id, code, reached);
     audit(null, 'recovery.sent', `${f.name} (${rating}/5): ${off}`, null);
     void comment;

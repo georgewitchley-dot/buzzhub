@@ -69,6 +69,7 @@ import { Donations, Meters, NoShows, Substitutions, SupplierContracts } from './
 import WatchReports from './WatchReports';
 import { WatchAlerts } from './WatchAlerts';
 import { PriceDesk } from './PriceDesk';
+import { SentEmails } from './SentEmails';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -254,6 +255,7 @@ const NAV = [
   { g: 'upkeep', to: '/meters', icon: 'chart', label: 'Utility meters', min: 'manager' },
   { g: 'admin', to: '/security', icon: 'shield', label: 'Security', min: 'manager' },
   { g: 'admin', to: '/devices', icon: 'print', label: 'Devices', min: 'manager' },
+  { g: 'admin', to: '/sent-emails', icon: 'bell', label: 'Sent emails', min: 'manager' },
   { g: 'admin', to: '/settings', icon: 'gear', label: 'Settings', min: 'manager' },
 ];
 const NAV_GROUPS = [
@@ -693,6 +695,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="menu" element={<MenuAdmin />} />}
                   {can('manager') && <Route path="staff" element={<StaffAdmin />} />}
                   {can('manager') && <Route path="security" element={<Security />} />}
+                  {can('manager') && <Route path="sent-emails" element={<SentEmails />} />}
                   {can('manager') && <Route path="settings" element={<SettingsAdmin />} />}
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>

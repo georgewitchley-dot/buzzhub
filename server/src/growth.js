@@ -127,7 +127,7 @@ export function registerGrowth({ app, staff, io, h }) {
         db.prepare('UPDATE feedback SET sent_at = ? WHERE id = ?').run(now(), f.id);
         const payload = { title: `${s.business_name}`, body: `Thanks for coming in, ${f.name.split(' ')[0]}. How was everything? It takes 10 seconds.`, tag: 'feedback', url: `/f/${f.token}` };
         await pushToGuest(f.guest_id, payload).catch(() => {});
-        if (f.email && emailEnabled()) await emailGuest(f.email, { businessName: s.business_name, subject: 'How was your visit?', message: payload.body, link: `${process.env.PUBLIC_URL || ''}/f/${f.token}`, accent: s.accent }).catch(() => {});
+        if (f.email && emailEnabled()) await emailGuest(f.email, { kind: 'visit-feedback', businessName: s.business_name, subject: 'How was your visit?', message: payload.body, link: `${process.env.PUBLIC_URL || ''}/f/${f.token}`, accent: s.accent }).catch(() => {});
       }
     } catch (e) { console.error('feedback', e); }
   }));
