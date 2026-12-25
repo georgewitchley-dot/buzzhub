@@ -522,7 +522,7 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		return nil, nil, err
 	}
 	for _, x := range claimsStale {
-		add(fmt.Sprintf("eq-claim-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
+		add(fmt.Sprintf("eq-claim-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store/equipment")
 	}
 	overContract, err := c.supplierscoreOverRecent()
 	if err != nil {

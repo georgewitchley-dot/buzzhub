@@ -62,7 +62,7 @@ const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['emails', 'Emails'], ['catering', 'Catering']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['emails', 'Emails'], ['equipment', 'Equipment'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -1194,6 +1194,47 @@ function EmailsCard() {
     </section>
   );
 }
+function EquipmentCard() {
+  const yr = new Date().getFullYear();
+  const [year, setYear] = useState(yr);
+  const { d: down } = useLoad('/staff/equipment-down', 'machines down');
+  const { d: cl, msg } = useLoad('/staff/equipment/claims?status=active', 'warranty claims');
+  const { d: plan, msg: pmsg } = useLoad(`/staff/equipment/replace-plan?year=${year}`, 'replacement plan');
+  const ago = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`);
+  return (
+    <section className="card"><h2>Equipment</h2>
+      <h3>Down now</h3>
+      {!down && <p className="row-m">Loading…</p>}
+      {down && (down.length === 0
+        ? <p className="empty">Nothing is marked down.</p>
+        : <ul className="list">{down.map((x: any) => <li key={x.id} className="warn-t">{x.name}: down {ago(x.minutes)}{x.items && x.items.length ? `, ${x.items.length} menu item${x.items.length === 1 ? '' : 's'} off` : ''}</li>)}</ul>)}
+      <h3>Warranty claims {cl ? <small>{cl.openCount} open{cl.staleCount ? `, ${cl.staleCount} with no answer for 14 days` : ''}</small> : null}</h3>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {cl && (cl.claims.length === 0
+        ? <p className="empty">No open warranty claims.</p>
+        : <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>Machine</th><th>Issue</th><th>Opened</th><th>Status</th><th>Reminders</th></tr></thead>
+          <tbody>{cl.claims.map((c: any) => (
+            <tr key={c.id}><td>{c.equipment || '—'}</td><td className="row-m">{c.issue}{c.claimNumber ? ` (claim ${c.claimNumber})` : ''}</td><td>{c.openedOn}</td>
+              <td className={c.stale ? 'warn-t' : ''}>{c.status === 'waiting' ? 'Waiting' : 'Open'}{c.stale ? `, quiet ${c.quietDays} days` : ''}</td>
+              <td className="row-m">{c.reminderText || (c.nextReminderOn ? `First reminder ${c.nextReminderOn}` : c.vendorEmail ? 'Off' : 'No vendor email')}</td></tr>
+          ))}</tbody>
+        </table></div>)}
+      <h3>Replacement plan <select aria-label="Year" value={year} onChange={(e) => setYear(Number(e.target.value))}>{[0, 1, 2, 3].map((k) => <option key={k} value={yr + k}>{yr + k}</option>)}</select></h3>
+      {pmsg && <p className="err" role="alert">{pmsg}</p>}
+      {plan && (plan.items.length === 0
+        ? <p className="empty">Nothing is due for replacement in {year}.</p>
+        : <><p className={plan.count ? 'warn-t' : 'row-m'}>{plan.text}</p>
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>Machine</th><th>When</th><th>Cost new</th><th>Why</th></tr></thead>
+            <tbody>{plan.items.map((x: any) => (
+              <tr key={x.id}><td>{x.name}</td><td>{x.monthName}</td><td>{x.needsPrice ? 'Set the price' : money(x.purchaseCents)}</td><td className="row-m">{x.why}</td></tr>
+            ))}</tbody>
+          </table></div></>)}
+      <p className="row-m">Machines, claims and prices are on the Equipment page in the staff app.</p>
+    </section>
+  );
+}
 function StuckRefunds() {
   const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
   const { d, msg } = useLoad(`/staff/refunds/stuck?r=${n}`, 'stuck refunds');
@@ -1573,6 +1614,7 @@ function Store({ d, section }: any) {
   if (section === 'stuckref') return <StuckRefunds />;
   if (section === 'suppliers') return <SuppliersCard />;
   if (section === 'emails') return <EmailsCard />;
+  if (section === 'equipment') return <EquipmentCard />;
   if (section === 'tax') return <SalesTaxFiling />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
