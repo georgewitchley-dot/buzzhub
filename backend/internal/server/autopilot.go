@@ -492,6 +492,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add(fmt.Sprintf("cert-renewal-%d", i64(x["id"])), "soon", fmt.Sprintf("%s sent a renewed %s", str(x["name"]), str(x["kind"])),
 			fmt.Sprintf("New expiry date %s. Check the photo, then approve it on the Certificates page.", str(x["expires"])), now, "store")
 	}
+	autoSkipped, err := c.copyweekAutoSkipped()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range autoSkipped {
+		add(fmt.Sprintf("template-auto-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"
