@@ -101,32 +101,50 @@ export function SupplierCredits() {
 }
 
 /* ================= Sales tax ================= */
+// Month by month (GET /staff/reports/sales-tax, owners and managers): taxable sales, tax from paid orders, tax on
+// catering events, the rate(s) in effect, refunds listed apart. Print (print CSS) and a CSV download.
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const monthName = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' });
 export function SalesTax() {
   const { settings } = useCC(); const cur = settings.currency;
-  const y0 = new Date().getFullYear(); const q0 = Math.ceil((new Date().getMonth() + 1) / 3);
-  const [p, setP] = useState<any>({ period: 'quarter', year: y0, n: q0 });
-  const qs = `period=${p.period}&year=${p.year}&n=${p.n}`;
-  const [d] = useLive(['orders'], () => api(`/staff/sales-tax?${qs}`), [qs]);
-  if (!d) return null;
-  const t = d.totals;
+  const now = new Date(); const y0 = now.getFullYear();
+  const last12 = { from: ym(new Date(y0, now.getMonth() - 11, 1)), to: ym(now) };
+  const [p, setP] = useState<any>(last12);
+  const [err, setErr] = useState('');
+  const qs = `from=${p.from}&to=${p.to}`;
+  const [d] = useLive(['orders', 'menu'], () => api(`/staff/reports/sales-tax?${qs}`).then((x) => { setErr(''); return x; }).catch((e) => { setErr(e.message); return null; }), [qs]);
+  const t = d?.totals;
+  const rates = (rs: number[]) => rs.map((r) => `${r}%`).join(', ');
+  const quick = [['Last 12 months', last12], ['This year', { from: `${y0}-01`, to: ym(now) }], ['Last year', { from: `${y0 - 1}-01`, to: `${y0 - 1}-12` }]] as const;
   return (
-    <>
-      <PageHead title="Sales tax" sub={`${d.from} to ${d.periodTo}. Paid orders only, after discounts. Your tax rate is ${d.rate}%.`}>
-        <div className="seg">{[['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']].map(([k, l]) => <button key={k} aria-pressed={p.period === k} onClick={() => setP({ ...p, period: k, n: k === 'month' ? new Date().getMonth() + 1 : q0 })}>{l}</button>)}</div>
-        {p.period !== 'year' && <select className="input" style={{ width: 110 }} value={p.n} onChange={(e) => setP({ ...p, n: Number(e.target.value) })} aria-label="Which">{(p.period === 'month' ? Array.from({ length: 12 }, (_, i) => [i + 1, new Date(2000, i, 1).toLocaleDateString([], { month: 'short' })]) : [[1, 'Q1'], [2, 'Q2'], [3, 'Q3'], [4, 'Q4']]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
-        <select className="input" style={{ width: 100 }} value={p.year} onChange={(e) => setP({ ...p, year: Number(e.target.value) })} aria-label="Year">{[y0, y0 - 1, y0 - 2].map((y) => <option key={y}>{y}</option>)}</select>
-        <a className="btn" href={`/api/staff/sales-tax?${qs}&format=csv`}>Download CSV</a>
+    <div className="sales-tax">
+      <PageHead title="Sales tax" sub={d ? d.text : 'Month by month: taxable sales and the tax you collected on orders and catering.'}>
+        <div className="seg">{quick.map(([l, v]) => <button key={l} aria-pressed={p.from === v.from && p.to === v.to} onClick={() => setP(v)}>{l}</button>)}</div>
+        <input className="input" type="month" style={{ width: 150 }} value={p.from} max={p.to} onChange={(e) => e.target.value && setP({ ...p, from: e.target.value })} aria-label="From month" />
+        <input className="input" type="month" style={{ width: 150 }} value={p.to} min={p.from} onChange={(e) => e.target.value && setP({ ...p, to: e.target.value })} aria-label="To month" />
+        <button className="btn" onClick={() => printPage('Sales tax')}><Icon name="print" size={16} />Print</button>
+        <a className="btn" href={`/api/staff/reports/sales-tax?${qs}&format=csv`}>Download CSV</a>
       </PageHead>
-      <div className="kpis" style={{ marginBottom: 18 }}>
-        <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.taxCents, cur)}</div><div className="l">Tax collected</div></div>
-        <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.taxableCents, cur)}</div><div className="l">Taxable sales</div></div>
-        <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.exemptCents, cur)}</div><div className="l">Non-taxable sales</div></div>
-        <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.netCents, cur)}</div><div className="l">Net sales</div></div>
-      </div>
-      <section className="panel"><table className="list"><thead><tr><th>Month</th><th>Orders</th><th>Gross</th><th>Discounts</th><th>Net</th><th>Taxable</th><th>Non-taxable</th><th>Tax</th><th>Refunds</th></tr></thead>
-        <tbody>{d.months.map((m) => <tr key={m.month}><td>{new Date(`${m.month}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' })}</td><td className="num">{m.orders}</td><td className="num">{money(m.grossCents, cur)}</td><td className="num muted">{money(m.discountCents, cur)}</td><td className="num">{money(m.netCents, cur)}</td><td className="num">{money(m.taxableCents, cur)}</td><td className="num muted">{money(m.exemptCents, cur)}</td><td className="num"><b>{money(m.taxCents, cur)}</b></td><td className="num muted">{money(m.refundsCents, cur)}</td></tr>)}</tbody></table></section>
-      <p className="dim" style={{ fontSize: 12.5 }}>Tips and service fees are listed in the CSV and are usually not taxable; check your state's rules. Refunds shown here were given back to customers in that month. This report helps you file; it isn't tax advice.</p>
-    </>
+      {err && <div className="panel empty"><b>{err}</b></div>}
+      {d && <>
+        <div className="print-only" style={{ marginBottom: 8 }}><b>{settings.business_name}</b>: sales tax, {monthName(d.from)} to {monthName(d.to)}</div>
+        <div className="kpis" style={{ marginBottom: 18 }}>
+          <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.taxCents, cur)}</div><div className="l">Tax collected</div></div>
+          <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.totalTaxableCents, cur)}</div><div className="l">Taxable sales</div></div>
+          <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{money(t.cateringTaxCents, cur)}</div><div className="l">Of it on catering</div></div>
+          <div className="kpi"><div className="v" style={{ fontSize: '1.7rem' }}>{rates(t.rates)}</div><div className="l">Tax rate{t.rates.length === 1 ? '' : 's'}</div></div>
+        </div>
+        <section className="panel"><table className="list"><thead><tr><th>Month</th><th>Orders</th><th>Taxable sales</th><th>Non-taxable</th><th>Tax on orders</th><th>Tax on catering</th><th>Total tax</th><th>Rate</th><th>Refunds</th></tr></thead>
+          <tbody>{d.months.map((m: any) => <tr key={m.month} title={m.text}><td>{monthName(m.month)}</td><td className="num">{m.orders}</td><td className="num">{money(m.totalTaxableCents, cur)}</td>
+            <td className="num muted">{money(m.exemptCents, cur)}</td><td className="num">{money(m.orderTaxCents, cur)}</td>
+            <td className="num">{money(m.cateringTaxCents, cur)}{m.cateringEvents > 0 && <div className="dim" style={{ fontSize: 11.5 }}>{m.cateringEvents} event{m.cateringEvents === 1 ? '' : 's'}</div>}</td>
+            <td className="num"><b>{money(m.taxCents, cur)}</b></td><td className="num muted">{rates(m.rates)}</td><td className="num muted">{m.refundsCents ? money(m.refundsCents, cur) : '-'}</td></tr>)}
+            <tr><td><b>Total</b></td><td className="num"><b>{t.orders}</b></td><td className="num"><b>{money(t.totalTaxableCents, cur)}</b></td><td className="num muted">{money(t.exemptCents, cur)}</td>
+              <td className="num"><b>{money(t.orderTaxCents, cur)}</b></td><td className="num"><b>{money(t.cateringTaxCents, cur)}</b></td><td className="num"><b>{money(t.taxCents, cur)}</b></td>
+              <td className="num muted">{rates(t.rates)}</td><td className="num muted">{t.refundsCents ? money(t.refundsCents, cur) : '-'}</td></tr></tbody></table></section>
+        <p className="dim" style={{ fontSize: 12.5 }}>{d.note}{d.serviceTaxed ? ' Catering tax includes the tax on service charges.' : ''} Tips and service fees on orders are not counted as taxable sales. This report helps you file; it isn't tax advice.</p>
+      </>}
+    </div>
   );
 }
 

@@ -408,6 +408,8 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	if v["accepted"], err = c.catquoteAccepted(h, m["totalCents"]); err != nil {
 		return nil, err
 	}
+	c.catquoteTermsView(v, h, today)
+	v["quoteFollowupAt"], v["quoteFollowupEmailed"] = orNil(h["quote_followup_at"]), i64(h["quote_followup_emailed"]) == 1
 	return v, nil
 }
 
@@ -682,6 +684,8 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 		return nil, err
 	}
 	out["requireAccept"] = c.catquoteRequire()
+	until, expired, _ := c.catquoteTerms(h, today)
+	out["quoteValidUntil"], out["quoteExpired"] = orNil(until), expired
 	return out, nil
 }
 
@@ -1214,6 +1218,9 @@ func (a *App) registerCaterHold(rt *router) {
 				extra = fmt.Sprintf(" You can pay the %s of %s there too.", str(v["payPart"]), watchMoney(i64(v["payCents"])))
 			}
 			lines = append(lines, "", "See your quote and accept it online with the button below."+extra)
+			if u := str(v["quoteValidUntil"]); u != "" {
+				lines = append(lines, "This quote is valid until "+caterholdDayLabel(u)+".")
+			}
 			link, button = str(v["quoteLink"]), "See and accept the quote"
 		} else if v["payLink"] != nil {
 			lines = append(lines, "", fmt.Sprintf("Pay the %s of %s online with the button below.", str(v["payPart"]), watchMoney(i64(v["payCents"]))))

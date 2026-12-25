@@ -9,9 +9,14 @@ package server
 // accept the new total. With the catering_require_accept setting on (default off), the /cpay pay link sends the client
 // to the quote page to accept first.
 // GET /api/catering-quote/{token}, POST /api/catering-quote/{token}/accept {name, agree}.
+// Quote expiry (round 57, migrations/0070): a quote is valid for catering_quote_valid_days (default 14, 0 = never) days
+// from quote_sent_on (the day its link was first made), unless the manager set their own date (quote_valid_until,
+// PUT /catering-holds/{id}/quote-valid) or renewed it (POST /catering-holds/{id}/quote-renew: today + the setting's days).
+// After that day the page says it expired and accepting is refused (410). Accepted quotes never expire.
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf16"
 
@@ -39,6 +44,38 @@ func (c *C) catquoteAccepted(h store.Row, total any) (any, error) {
 	return M{"name": str(h["accepted_name"]), "at": h["accepted_at"], "totalCents": at, "changed": changed, "times": n}, nil
 }
 
+// catquoteValidDays: how many days a quote stays valid after it was sent (0 = never expires).
+func (c *C) catquoteValidDays() int {
+	n := ownerNum(c.S()["catering_quote_valid_days"])
+	if math.IsNaN(n) || n < 0 || n != math.Trunc(n) {
+		return 14
+	}
+	return int(n)
+}
+
+// catquoteTerms is quoteTerms(): until when the quote can be accepted ("" = no end), whether that day has passed
+// (accepted quotes never expire), and whether the manager set the date.
+func (c *C) catquoteTerms(h store.Row, today string) (until string, expired, set bool) {
+	n := c.catquoteValidDays()
+	until = str(h["quote_valid_until"])
+	set = until != ""
+	if until == "" && str(h["quote_sent_on"]) != "" && n > 0 {
+		until = addDays(str(h["quote_sent_on"]), n)
+	}
+	expired = str(h["accepted_at"]) == "" && until != "" && today > until
+	return
+}
+
+// catquoteTermsView adds quoteSentOn, quoteValidUntil, quoteValidSet and quoteExpired to an event's answer.
+func (c *C) catquoteTermsView(v M, h store.Row, today string) {
+	until, expired, set := c.catquoteTerms(h, today)
+	v["quoteSentOn"], v["quoteValidUntil"], v["quoteValidSet"], v["quoteExpired"] = orNil(h["quote_sent_on"]), orNil(until), set, expired
+}
+
+func catquoteExpiredMsg(until string) string {
+	return fmt.Sprintf("This quote expired on %s. Contact us and we will send you a new one.", caterholdDayLabel(until))
+}
+
 func (c *C) catquoteRequire() bool { return c.S()["catering_require_accept"] == "1" }
 
 // catquoteOpen: the client can accept the quote of a booked event with a price.
@@ -55,10 +92,14 @@ func (c *C) catquoteLink(h store.Row, base string) (string, error) {
 	t := str(h["quote_token"])
 	if t == "" {
 		t = caterholdToken(18)
-		if _, err := c.Run(`UPDATE catering_holds SET quote_token = ? WHERE id = ?`, t, h["id"]); err != nil {
+		on := str(h["quote_sent_on"])
+		if on == "" {
+			on = opsToday(c)
+		}
+		if _, err := c.Run(`UPDATE catering_holds SET quote_token = ?, quote_sent_on = ? WHERE id = ?`, t, on, h["id"]); err != nil {
 			return "", err
 		}
-		h["quote_token"] = t
+		h["quote_token"], h["quote_sent_on"] = t, on
 	}
 	return base + "/quote/" + t + c.caterholdLocQ(), nil
 }
@@ -92,6 +133,17 @@ func (c *C) catquotePublic(x store.Row) (M, error) {
 		acc = M{"name": a["name"], "at": a["at"], "totalCents": a["totalCents"], "changed": a["changed"]}
 		canAccept = open && a["changed"] == true
 	}
+	expired := v["quoteExpired"] == true
+	if expired {
+		canAccept = false
+	}
+	var validDay, expiredText any
+	if u := str(v["quoteValidUntil"]); u != "" {
+		validDay = caterholdDayLabel(u)
+		if expired {
+			expiredText = catquoteExpiredMsg(u)
+		}
+	}
 	return M{"kind": v["kind"], "number": v["number"], "issuedOn": v["issuedOn"],
 		"business": M{"name": biz["name"], "address": biz["address"], "phone": biz["phone"], "accent": c.S()["accent"]},
 		"event":    M{"name": ev["name"], "eventDate": ev["eventDate"], "day": ev["day"], "booked": open},
@@ -99,7 +151,8 @@ func (c *C) catquotePublic(x store.Row) (M, error) {
 		"taxCents": v["taxCents"], "taxLabel": v["taxLabel"], "servicePct": v["servicePct"], "serviceCents": v["serviceCents"], "totalCents": v["totalCents"],
 		"tipText": v["tipText"], "paidCents": v["paidCents"], "balanceCents": v["balanceCents"],
 		"deposit": M{"pct": dep["pct"], "dueCents": dep["dueCents"], "dueOn": dep["dueOn"]}, "payLink": v["payLink"], "payPart": v["payPart"], "payCents": v["payCents"],
-		"accepted": acc, "canAccept": canAccept, "requireAccept": v["requireAccept"], "currency": c.S()["currency"]}, nil
+		"accepted": acc, "canAccept": canAccept, "requireAccept": v["requireAccept"], "currency": c.S()["currency"],
+		"validUntil": v["quoteValidUntil"], "validDay": validDay, "expired": expired, "expiredText": expiredText}, nil
 }
 
 func (a *App) registerCatQuote(rt *router) {
@@ -143,6 +196,9 @@ func (a *App) registerCatQuote(rt *router) {
 		}
 		if x["price_cents"] == nil {
 			return conflict("This quote has no price yet. Contact us.")
+		}
+		if until, expired, _ := c.catquoteTerms(x, opsToday(c)); expired {
+			return fail(410, catquoteExpiredMsg(until))
 		}
 		name := strings.Join(strings.Fields(str(b["name"])), " ")
 		if n := len(utf16.Encode([]rune(name))); n < 2 {
@@ -194,4 +250,101 @@ func (a *App) registerCatQuote(rt *router) {
 		}
 		return c.JSON(v)
 	}, a.publicLim())
+
+	// How long the quote can be accepted: the manager's own date (null clears it), or renew it from today.
+	hold := func(c *C) (store.Row, error) {
+		id, err := c.ID()
+		if err != nil {
+			return nil, err
+		}
+		h, err := c.One(`SELECT * FROM catering_holds WHERE id = ?`, id)
+		if err != nil {
+			return nil, err
+		}
+		if h == nil {
+			return nil, notFound("Not found")
+		}
+		if st := str(h["status"]); st != "held" && st != "used" {
+			return nil, conflict("This event is no longer booked")
+		}
+		if str(h["accepted_at"]) != "" {
+			return nil, conflict("The client already accepted this quote, so it does not expire.")
+		}
+		return h, nil
+	}
+	rt.staff("PUT /catering-holds/{id}/quote-valid", "manager", func(c *C) error {
+		b, err := c.Body(valid.Ordered("validUntil", valid.String().Max(20).Nullable()))
+		if err != nil {
+			return err
+		}
+		x, err := hold(c)
+		if err != nil {
+			return err
+		}
+		today := opsToday(c)
+		var set any
+		if b["validUntil"] != nil {
+			d := str(b["validUntil"])
+			if !caterholdValidDay(d) {
+				return bad("Pick the date the quote is valid until")
+			}
+			if d < today {
+				return bad("Pick today or a later date")
+			}
+			if d > addDays(today, 366) {
+				return bad("Pick a date within a year")
+			}
+			set = d
+		}
+		if _, err := c.Run(`UPDATE catering_holds SET quote_valid_until = ? WHERE id = ?`, set, x["id"]); err != nil {
+			return err
+		}
+		what := ""
+		if set != nil {
+			what = "quote valid until " + str(set)
+		} else {
+			y := store.Row{}
+			for k, v := range x {
+				y[k] = v
+			}
+			y["quote_valid_until"] = nil
+			if after, _, _ := c.catquoteTerms(y, today); after != "" {
+				what = "own date cleared, quote valid until " + after
+			} else {
+				what = "own date cleared, quote does not expire"
+			}
+		}
+		if err := c.Audit("catering.quote_valid", fmt.Sprintf("%s (%s): %s", str(x["name"]), str(x["event_date"]), what)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(x["id"])
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
+	rt.staff("POST /catering-holds/{id}/quote-renew", "manager", func(c *C) error {
+		x, err := hold(c)
+		if err != nil {
+			return err
+		}
+		n := c.catquoteValidDays()
+		if n == 0 {
+			return conflict("Quotes are set to never expire, so there is nothing to renew.")
+		}
+		until := addDays(opsToday(c), n)
+		if _, err := c.Run(`UPDATE catering_holds SET quote_valid_until = ? WHERE id = ?`, until, x["id"]); err != nil {
+			return err
+		}
+		if err := c.Audit("catering.quote_renew", fmt.Sprintf("%s (%s): quote renewed, valid until %s", str(x["name"]), str(x["event_date"]), until)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		v, err := c.caterholdViewID(x["id"])
+		if err != nil {
+			return err
+		}
+		return c.JSON(v)
+	})
 }
