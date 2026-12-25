@@ -441,6 +441,56 @@ export function TableCalls() {
   );
 }
 
+/* Weekly report by email (round 61, owners): up to 5 addresses get last week's report every Monday from 7:00 with a
+   spreadsheet attached. Settings weekly_report_emails / weekly_report_mail; GET /staff/weekly-report/email,
+   POST /staff/weekly-report/email/send-now. */
+function WeeklyMail() {
+  const toast = useToast();
+  const { settings, reloadSettings, user } = useCC() as any;
+  const owner = user?.role === 'owner';
+  const [d, reload] = useLive(['emails'], () => (owner ? api('/staff/weekly-report/email').catch(() => null) : Promise.resolve(null)), [owner, settings.weekly_report_emails, settings.weekly_report_mail]);
+  const [emails, setEmails] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!owner) return null;
+  const save = async (body: any) => {
+    try { await api('/staff/settings', { method: 'PUT', body }); toast('Saved.', 'ok'); setEmails(null); reloadSettings?.(); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const sendNow = async () => {
+    if (!d || !confirm(`Email the report for ${d.week.from} to ${d.week.to} to ${d.emails.join(', ')} now?`)) return;
+    setBusy(true);
+    try { const r = await api('/staff/weekly-report/email/send-now', { method: 'POST', body: { week: d.week.from } }); toast(r.failed ? `Sent to ${r.sent} of ${r.sent + r.failed}. See Sent emails.` : 'Sent.', r.failed ? 'err' : 'ok'); reload(); } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const on = settings.weekly_report_mail === '1';
+  const val = emails ?? (settings.weekly_report_emails || '');
+  const nice = (x: string) => new Date(`${x}T12:00:00`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+  return (
+    <section className="panel no-print" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">Weekly report by email</h3>
+        <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={on} disabled={!settings.weekly_report_emails} onChange={(e) => save({ weekly_report_mail: e.target.checked ? '1' : '0' })} />Email it every Monday</label>
+      </div>
+      <div className="panel-b stack">
+        <span className="muted">Every Monday from 7 AM we email last week's report to the addresses below, with the numbers as a spreadsheet attached. If an email does not go through, we try again (up to 3 times).</span>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <input className="input grow" placeholder="you@example.com, partner@example.com" value={val} onChange={(e) => setEmails(e.target.value)} maxLength={600} aria-label="Email addresses, up to 5" />
+          {emails !== null && emails.trim() !== (settings.weekly_report_emails || '') && <button className="btn primary" onClick={() => save({ weekly_report_emails: emails.trim() })}>Save</button>}
+        </div>
+        <span className="dim" style={{ fontSize: 12.5 }}>Up to 5 addresses, separated by commas.</span>
+        {d && <>
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span className="grow" style={{ fontSize: 14 }}>{d.text}{d.nextOn ? ` Next: ${nice(d.nextOn)}.` : ''}{!d.emailEnabled ? ' Email is not set up yet.' : ''}</span>
+            <button className="btn primary" disabled={busy || !d.emails.length || !d.emailEnabled} onClick={sendNow}>{busy ? 'Sending…' : 'Send last week now'}</button>
+          </div>
+          {d.sends.length > 0 && <table className="list"><thead><tr><th>Week</th><th>To</th><th>How it went</th></tr></thead><tbody>
+            {d.sends.slice(0, 10).map((x: any, i: number) => <tr key={i}><td>{x.weekFrom} to {x.weekTo}</td><td>{x.to}</td>
+              <td>{x.status === 'sent' ? <span className="chip teal">Sent{x.auto ? '' : ` by ${x.by || 'an owner'}`}</span> : <span className="chip rose">{x.attempts >= 3 ? 'Gave up after 3 tries' : `Failed (try ${x.attempts} of 3)`}</span>}</td></tr>)}
+          </tbody></table>}
+        </>}
+      </div>
+    </section>
+  );
+}
+
 /* ================= Weekly report ================= */
 export function WeeklyReport() {
   const { settings } = useCC(); const cur = settings.currency; const toast = useToast();
@@ -477,6 +527,7 @@ export function WeeklyReport() {
         </div></section>
       </div>
       <ReportExtras d={d} cur={cur} />
+      <WeeklyMail />
     </>
   );
 }

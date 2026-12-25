@@ -481,6 +481,10 @@ func (c *C) backbarRunSo(x store.Row, userID any) (int64, int, error) {
 	if _, err := c.Run(`UPDATE standing_orders SET last_run = ? WHERE id = ?`, opsToday(c), x["id"]); err != nil {
 		return 0, 0, err
 	}
+	// round 61: the supplier's next delivery day (supdelivery.go)
+	if _, err := c.supdeliverySetDefault(r.LastID); err != nil {
+		return 0, 0, err
+	}
 	c.Notify("purchasing")
 	return r.LastID, len(lines), nil
 }
@@ -1351,8 +1355,14 @@ func (a *App) registerBackbar(rt *router) {
 			for _, l := range ls {
 				lines = append(lines, l.view())
 			}
+			// round 61: the delivery day an order placed on the next run arrives (supdelivery.go)
+			sup, err := c.One(`SELECT * FROM suppliers WHERE id = ?`, x["supplier_id"])
+			if err != nil {
+				return err
+			}
+			next := backbarNextRun(x, today)
 			out = append(out, M{"id": x["id"], "supplierId": x["supplier_id"], "supplier": str(x["supplier"]), "name": x["name"], "dow": x["dow"], "mode": x["mode"], "notes": str(x["notes"]),
-				"lastRun": orNil(x["last_run"]), "nextRun": backbarNextRun(x, today), "lines": lines})
+				"lastRun": orNil(x["last_run"]), "nextRun": next, "lines": lines, "arrivesOn": supdeliveryFrom(sup, str(next))})
 		}
 		return c.JSON(out)
 	})

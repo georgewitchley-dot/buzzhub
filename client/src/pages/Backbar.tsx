@@ -332,7 +332,7 @@ export function StandingOrders() {
         <div className="grid-2">{list.map((x: any) => (
           <section key={x.id} className="panel"><div className="panel-h"><h3>{x.name}</h3><span className="dim">{x.supplier} · every {DOW[x.dow]}</span></div>
             <div className="panel-b stack" style={{ gap: 6 }}>
-              <span className="dim" style={{ fontSize: 12.5 }}>{x.mode === 'par' ? 'Orders up to par from your current stock.' : 'Orders the same amounts each time.'} Next draft: {nice(x.nextRun)}.{x.lastRun ? ` Last: ${nice(x.lastRun)}.` : ''}</span>
+              <span className="dim" style={{ fontSize: 12.5 }}>{x.mode === 'par' ? 'Orders up to par from your current stock.' : 'Orders the same amounts each time.'} Next draft: {nice(x.nextRun)}.{x.arrivesOn ? ` Arrives ${nice(x.arrivesOn)}.` : ''}{x.lastRun ? ` Last: ${nice(x.lastRun)}.` : ''}</span>
               <table className="list"><tbody>{x.lines.map((l: any) => <tr key={l.ingredientId}><td>{l.name}</td><td className="num">{l.qty} {l.unit}</td></tr>)}</tbody></table>
               {x.notes && <span className="dim">{x.notes}</span>}
               <div className="row"><button className="btn sm primary" onClick={() => go(x)}>Make the draft now</button><span className="grow" />

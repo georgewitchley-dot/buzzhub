@@ -330,6 +330,7 @@ const DEFAULTS = {
   sales_tax_filing: 'off', sales_tax_due_day: '20',
   equipment_replace_pct: '50', equipment_life_years: '0',
   accountant_email: '', accountant_pack: '0',
+  weekly_report_emails: '', weekly_report_mail: '0',
   recovery_enabled: '1', recovery_max_rating: '2', recovery_kind: 'pct', recovery_value: '20', recovery_days: '30', recovery_message: '',
   chat_enabled: '1', chat_quick: '["Your table is almost ready","We have your order, it will be out soon","Running about 10 minutes behind, sorry!","Come to the host stand please"]',
   business_address: '', business_phone: '', acct_map: '{}',

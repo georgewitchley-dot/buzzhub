@@ -107,6 +107,7 @@ import { registerSalesTaxReport } from './salestax.js';
 import { registerTaxFiling } from './taxfiling.js';
 import { registerEmailLog } from './emaillog.js';
 import { registerAcctPack } from './acctpack.js';
+import { registerWeeklyMail } from './weeklymail.js';
 import { registerPriceSchedule } from './priceschedule.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
@@ -790,6 +791,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     equipment_life_years: z.coerce.number().int().min(0).max(50),
     accountant_email: z.string().trim().max(200).refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), 'Enter one email address'),
     accountant_pack: z.enum(['0', '1']),
+    weekly_report_emails: z.string().trim().max(600).refine((v) => { if (!v) return true; const xs = v.split(',').map((e) => e.trim()); return xs.length <= 5 && xs.every((e) => /^\S+@\S+\.\S+$/.test(e)); }, 'Enter up to 5 email addresses separated by commas'),
+    weekly_report_mail: z.enum(['0', '1']),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -812,6 +815,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
   if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
   if (['accountant_email', 'accountant_pack'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the accountant summary'), { status: 403 });
+  if (['weekly_report_emails', 'weekly_report_mail'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the weekly report email'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
   audit(req.user, 'settings.update', Object.keys(body).join(', '), clientIp(req));
@@ -1558,6 +1562,7 @@ registerSalesTaxReport({ staff, h: G });
 registerTaxFiling({ staff, h: G });
 registerEmailLog({ staff, h: G });
 registerAcctPack({ staff, h: G });
+registerWeeklyMail({ staff, h: G });
 registerPriceSchedule({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });

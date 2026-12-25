@@ -513,6 +513,15 @@
   "scope": "account"
  },
  {
+  "run": "weekly report email",
+  "key": "weekly-report-email",
+  "name": "Weekly report by email",
+  "desc": "When it is on, emails last week's report with a spreadsheet to the addresses you chose, every Monday from 7:00 (up to Wednesday if the server was off). A failed email is tried again, at most 3 times.",
+  "every": "15m",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",

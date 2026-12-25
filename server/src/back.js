@@ -9,6 +9,7 @@ import { every } from './autopilot.js';
 import { heldMap, heldQty } from './caterhold.js';
 import { ageOn } from './backbar.js';
 import { poExpectFields, expectedOnOf, deliverBy } from './poexpect.js';
+import { supplierDeliveryFields, setDefaultExpected, supplierOrderCsv, deliveryDaysArg, leadDaysArg } from './supdelivery.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -39,6 +40,13 @@ CREATE TABLE IF NOT EXISTS labor_alerts (
   // round 60 (poexpect.js): the day an order is expected, and when managers were told it is late
   const poCols = new Set(db.prepare('PRAGMA table_info(purchase_orders)').all().map((c) => c.name));
   for (const c of ['expected_on', 'late_warned_at']) if (!poCols.has(c)) db.exec(`ALTER TABLE purchase_orders ADD COLUMN ${c} TEXT`);
+  // round 61 (supdelivery.js): a supplier's delivery days, lead time and whether the order goes out as a spreadsheet too;
+  // the supplier's own code for an ingredient
+  const supCols = new Set(db.prepare('PRAGMA table_info(suppliers)').all().map((c) => c.name));
+  if (!supCols.has('delivery_days')) db.exec("ALTER TABLE suppliers ADD COLUMN delivery_days TEXT NOT NULL DEFAULT ''");
+  if (!supCols.has('lead_days')) db.exec('ALTER TABLE suppliers ADD COLUMN lead_days INTEGER NOT NULL DEFAULT 1');
+  if (!supCols.has('attach_csv')) db.exec('ALTER TABLE suppliers ADD COLUMN attach_csv INTEGER NOT NULL DEFAULT 1');
+  if (!db.prepare('PRAGMA table_info(ingredients)').all().some((c) => c.name === 'supplier_code')) db.exec('ALTER TABLE ingredients ADD COLUMN supplier_code TEXT');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -160,6 +168,7 @@ export function registerBack({ app, staff, h }) {
   const ingSchema = z.object({
     name: z.string().trim().min(1).max(60), unit: z.string().trim().min(1).max(12), costCents: z.number().min(0).max(1000000),
     low: z.number().min(0).max(1e6).default(0), par: z.number().min(0).max(1e6).nullable().optional(), supplierId: z.number().int().nullable().optional(), track: z.boolean().default(true),
+    supplierCode: z.string().trim().max(40).optional(),
   });
   function ingRows() {
     const used7 = Object.fromEntries(db.prepare("SELECT ingredient_id, -SUM(delta) u FROM ingredient_moves WHERE reason = 'sale' AND at > datetime('now','-7 days') GROUP BY ingredient_id").all().map((r) => [r.ingredient_id, r.u]));
@@ -183,17 +192,18 @@ export function registerBack({ app, staff, h }) {
   staff.get('/ingredients', mgr, (req, res) => {
     const items = costing(); const withRecipe = items.filter((i) => i.lines.length);
     const sales = withRecipe.reduce((a, i) => a + i.sold30 * i.priceCents, 0); const cost = withRecipe.reduce((a, i) => a + i.sold30 * i.costCents, 0);
-    res.json({ ingredients: ingRows(), items, suppliers: db.prepare('SELECT * FROM suppliers WHERE active = 1 ORDER BY name').all(), foodCostPct: sales ? round((cost / sales) * 100, 1) : null, target: Number(getSettings().food_cost_target) || 30 });
+    const today = localToday();
+    res.json({ ingredients: ingRows(), items, suppliers: db.prepare('SELECT * FROM suppliers WHERE active = 1 ORDER BY name').all().map((s) => ({ ...s, ...supplierDeliveryFields(s, today) })), foodCostPct: sales ? round((cost / sales) * 100, 1) : null, target: Number(getSettings().food_cost_target) || 30 });
   });
   staff.post('/ingredients', mgr, (req, res) => {
     const b = parse(ingSchema, req.body);
-    const id = db.prepare('INSERT INTO ingredients (name, unit, cost_cents, stock, low, par, supplier_id) VALUES (?,?,?,?,?,?,?)').run(b.name, b.unit, b.costCents, b.track ? 0 : null, b.low, b.par ?? null, b.supplierId || null).lastInsertRowid;
+    const id = db.prepare('INSERT INTO ingredients (name, unit, cost_cents, stock, low, par, supplier_id, supplier_code) VALUES (?,?,?,?,?,?,?,?)').run(b.name, b.unit, b.costCents, b.track ? 0 : null, b.low, b.par ?? null, b.supplierId || null, b.supplierCode || null).lastInsertRowid;
     audit(req.user, 'ingredient.add', b.name, clientIp(req)); notifyStaff('menu'); res.json({ id });
   });
   staff.put('/ingredients/:id', mgr, (req, res) => {
     const b = parse(ingSchema.partial(), req.body); const id = idParam(req);
     const g = db.prepare('SELECT * FROM ingredients WHERE id = ?').get(id); if (!g) throw err('Not found', 404);
-    db.prepare('UPDATE ingredients SET name=?, unit=?, cost_cents=?, low=?, par=?, supplier_id=?, stock=? WHERE id=?').run(b.name ?? g.name, b.unit ?? g.unit, b.costCents ?? g.cost_cents, b.low ?? g.low, b.par === undefined ? g.par : b.par, b.supplierId === undefined ? g.supplier_id : b.supplierId, b.track === false ? null : g.stock === null && b.track ? 0 : g.stock, id);
+    db.prepare('UPDATE ingredients SET name=?, unit=?, cost_cents=?, low=?, par=?, supplier_id=?, stock=?, supplier_code=? WHERE id=?').run(b.name ?? g.name, b.unit ?? g.unit, b.costCents ?? g.cost_cents, b.low ?? g.low, b.par === undefined ? g.par : b.par, b.supplierId === undefined ? g.supplier_id : b.supplierId, b.track === false ? null : g.stock === null && b.track ? 0 : g.stock, b.supplierCode === undefined ? g.supplier_code : b.supplierCode || null, id);
     notifyStaff('menu'); res.json({ ok: true });
   });
   staff.delete('/ingredients/:id', mgr, (req, res) => {
@@ -222,15 +232,26 @@ export function registerBack({ app, staff, h }) {
   });
 
   /* ================= Suppliers and purchase orders ================= */
-  const supSchema = z.object({ name: z.string().trim().min(1).max(60), email: z.string().trim().email().max(120).optional().or(z.literal('')), phone: z.string().trim().max(30).optional(), notes: z.string().trim().max(200).optional() });
-  staff.post('/suppliers', mgr, (req, res) => { const b = parse(supSchema, req.body); const id = db.prepare('INSERT INTO suppliers (name, email, phone, notes) VALUES (?,?,?,?)').run(b.name, b.email || null, b.phone || null, b.notes || null).lastInsertRowid; audit(req.user, 'supplier.add', b.name, clientIp(req)); res.json({ id }); });
-  staff.put('/suppliers/:id', mgr, (req, res) => { const b = parse(supSchema, req.body); db.prepare('UPDATE suppliers SET name=?, email=?, phone=?, notes=? WHERE id=?').run(b.name, b.email || null, b.phone || null, b.notes || null, idParam(req)); res.json({ ok: true }); });
+  // round 61 (supdelivery.js): deliveryDays ([1,4] or "1,4"), leadDays (0-14) and attachCsv; left out on a change = kept
+  const supSchema = z.object({ name: z.string().trim().min(1).max(60), email: z.string().trim().email().max(120).optional().or(z.literal('')), phone: z.string().trim().max(30).optional(), notes: z.string().trim().max(200).optional(),
+    deliveryDays: z.any().optional(), leadDays: z.any().optional(), attachCsv: z.boolean().optional() });
+  const supDelivery = (b) => ({ days: b.deliveryDays === undefined ? null : deliveryDaysArg(b.deliveryDays), lead: b.leadDays === undefined ? null : leadDaysArg(b.leadDays), csv: b.attachCsv === undefined ? null : b.attachCsv ? 1 : 0 });
+  staff.post('/suppliers', mgr, (req, res) => {
+    const b = parse(supSchema, req.body); const d = supDelivery(b);
+    const id = db.prepare('INSERT INTO suppliers (name, email, phone, notes, delivery_days, lead_days, attach_csv) VALUES (?,?,?,?,?,?,?)').run(b.name, b.email || null, b.phone || null, b.notes || null, d.days ?? '', d.lead ?? 1, d.csv ?? 1).lastInsertRowid;
+    audit(req.user, 'supplier.add', b.name, clientIp(req)); res.json({ id });
+  });
+  staff.put('/suppliers/:id', mgr, (req, res) => {
+    const b = parse(supSchema, req.body); const d = supDelivery(b);
+    db.prepare('UPDATE suppliers SET name=?, email=?, phone=?, notes=?, delivery_days=COALESCE(?, delivery_days), lead_days=COALESCE(?, lead_days), attach_csv=COALESCE(?, attach_csv) WHERE id=?').run(b.name, b.email || null, b.phone || null, b.notes || null, d.days, d.lead, d.csv, idParam(req));
+    res.json({ ok: true });
+  });
   staff.delete('/suppliers/:id', mgr, (req, res) => { db.prepare('UPDATE suppliers SET active = 0 WHERE id = ?').run(idParam(req)); res.json({ ok: true }); });
 
   function poView(po) {
     const lines = db.prepare('SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? ORDER BY l.id').all(po.id);
     const sup = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(po.supplier_id);
-    return { ...po, supplier: sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)), ...poExpectFields(po) };
+    return { ...po, supplier: sup ? { ...sup, ...supplierDeliveryFields(sup) } : sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)), ...poExpectFields(po) };
   }
   /** Makes one draft supplier order ({supplierId, notes?, lines:[{ingredientId, qty, costCents?}]}) and audits it; gives the order view.
    * Used by POST /purchase-orders and by catering orders (recipescale.js, as h.createDraftPo). */
@@ -241,6 +262,7 @@ export function registerBack({ app, staff, h }) {
       for (const l of b.lines) { const g = db.prepare('SELECT cost_cents FROM ingredients WHERE id = ?').get(l.ingredientId); if (g) db.prepare('INSERT INTO po_lines (po_id, ingredient_id, qty, cost_cents) VALUES (?,?,?,?)').run(pid, l.ingredientId, l.qty, l.costCents ?? g.cost_cents); }
       return pid;
     })();
+    setDefaultExpected(id); // round 61: the supplier's next delivery day (supdelivery.js)
     audit(user, 'po.create', `PO ${id}`, ip); return poView(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(id));
   }
   h.createDraftPo = createDraftPo;
@@ -287,10 +309,13 @@ export function registerBack({ app, staff, h }) {
     const po = db.prepare("SELECT * FROM purchase_orders WHERE id = ? AND status = 'draft'").get(idParam(req)); if (!po) throw err('This order was already sent', 409);
     // round 60: the expected delivery day can be set when sending (poexpect.js); left out, it is kept
     if (req.body?.expectedOn !== undefined) { const exp = expectedOnOf(req.body.expectedOn); db.prepare('UPDATE purchase_orders SET expected_on = ?, late_warned_at = NULL WHERE id = ?').run(exp, po.id); po.expected_on = exp; }
+    else if (!po.expected_on) po.expected_on = setDefaultExpected(po.id); // round 61: the supplier's next delivery day
     const v = poView(po); const s = getSettings(); let emailed = false; const odd = unusualPo(po);
     if (req.body?.email && v.supplier?.email && emailEnabled()) {
       const text = v.lines.map((l) => `${round(l.qty)} ${l.unit} ${l.name}`).join('\n');
-      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}${po.expected_on ? `\n\nPlease deliver by ${deliverBy(po.expected_on)}.` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
+      const csv = v.supplier.attachCsv; // round 61: the order as a spreadsheet too (supdelivery.js)
+      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}${po.expected_on ? `\n\nPlease deliver by ${deliverBy(po.expected_on)}.` : ''}${csv ? '\n\nThe order is attached as a spreadsheet.' : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name,
+        attachments: csv ? [{ filename: `order-${po.id}.csv`, contentType: 'text/csv', content: supplierOrderCsv(po.id) }] : undefined }).catch(() => ({ ok: false }));
       emailed = r.ok;
     }
     db.prepare("UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(po.id);

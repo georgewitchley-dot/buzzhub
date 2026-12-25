@@ -422,7 +422,8 @@ func (a *App) registerBack(rt *router) {
 		// zod 4 still applies defaults inside .partial(), so low and track keep their defaults
 		return valid.Ordered("name", name, "unit", unit, "costCents", cost,
 			"low", valid.Number().Min(0).Max(1e6).Default(0), "par", valid.Number().Min(0).Max(1e6).Nullable().Optional(),
-			"supplierId", valid.Int().Nullable().Optional(), "track", valid.Bool().Default(true))
+			"supplierId", valid.Int().Nullable().Optional(), "track", valid.Bool().Default(true),
+			"supplierCode", valid.String().Trim().Max(40).Optional()) // round 61 (supdelivery.go)
 	}
 	ingSchema, ingPartial := ingFields(false), ingFields(true)
 
@@ -536,6 +537,13 @@ func (a *App) registerBack(rt *router) {
 		if err != nil {
 			return err
 		}
+		// round 61: delivery days, lead time, next delivery (supdelivery.go)
+		today := c.ownerToday()
+		for _, s := range sups {
+			for k, v := range supdeliveryFields(s, today) {
+				s[k] = v
+			}
+		}
 		var fc any
 		if sales != 0 {
 			fc = backRound(cost/sales*100, 1)
@@ -551,7 +559,7 @@ func (a *App) registerBack(rt *router) {
 		if truthy(b["track"]) {
 			stock = int64(0)
 		}
-		r, err := c.Run(`INSERT INTO ingredients (name, unit, cost_cents, stock, low, par, supplier_id) VALUES (?,?,?,?,?,?,?)`, b["name"], b["unit"], b["costCents"], stock, b["low"], b["par"], orNil(b["supplierId"]))
+		r, err := c.Run(`INSERT INTO ingredients (name, unit, cost_cents, stock, low, par, supplier_id, supplier_code) VALUES (?,?,?,?,?,?,?,?)`, b["name"], b["unit"], b["costCents"], stock, b["low"], b["par"], orNil(b["supplierId"]), orNil(b["supplierCode"]))
 		if err != nil {
 			return err
 		}
@@ -597,8 +605,12 @@ func (a *App) registerBack(rt *router) {
 		} else if g["stock"] == nil && truthy(b["track"]) {
 			stock = int64(0)
 		}
-		if _, err := c.Run(`UPDATE ingredients SET name=?, unit=?, cost_cents=?, low=?, par=?, supplier_id=?, stock=? WHERE id=?`,
-			pick("name", g["name"]), pick("unit", g["unit"]), pick("costCents", g["cost_cents"]), pick("low", g["low"]), par, sup, stock, id); err != nil {
+		code := g["supplier_code"]
+		if v, ok := b["supplierCode"]; ok {
+			code = orNil(v)
+		}
+		if _, err := c.Run(`UPDATE ingredients SET name=?, unit=?, cost_cents=?, low=?, par=?, supplier_id=?, stock=?, supplier_code=? WHERE id=?`,
+			pick("name", g["name"]), pick("unit", g["unit"]), pick("costCents", g["cost_cents"]), pick("low", g["low"]), par, sup, stock, code, id); err != nil {
 			return err
 		}
 		c.Notify("menu")
@@ -692,14 +704,48 @@ func (a *App) registerBack(rt *router) {
 	})
 
 	/* ================= Suppliers and purchase orders ================= */
+	// round 61 (supdelivery.go): deliveryDays ([1,4] or "1,4"), leadDays (0-14) and attachCsv; left out on a change = kept
 	supSchema := valid.Ordered("name", valid.String().Trim().Min(1).Max(60), "email", valid.String().Trim().Email().Max(120).Optional().Or(valid.Literal("")),
-		"phone", valid.String().Trim().Max(30).Optional(), "notes", valid.String().Trim().Max(200).Optional())
+		"phone", valid.String().Trim().Max(30).Optional(), "notes", valid.String().Trim().Max(200).Optional(),
+		"deliveryDays", valid.Any(), "leadDays", valid.Any(), "attachCsv", valid.Bool().Optional())
+	supDelivery := func(b valid.M) (days, lead, csv any, err error) {
+		if v, ok := b["deliveryDays"]; ok {
+			if days, err = supdeliveryDaysArg(v); err != nil {
+				return
+			}
+		}
+		if v, ok := b["leadDays"]; ok {
+			if lead, err = supdeliveryLeadArg(v); err != nil {
+				return
+			}
+		}
+		if v, ok := b["attachCsv"]; ok {
+			csv = int64(0)
+			if v == true {
+				csv = int64(1)
+			}
+		}
+		return
+	}
 	rt.staff("POST /suppliers", "manager", func(c *C) error {
 		b, err := c.Body(supSchema)
 		if err != nil {
 			return err
 		}
-		r, err := c.Run(`INSERT INTO suppliers (name, email, phone, notes) VALUES (?,?,?,?)`, b["name"], orNil(b["email"]), orNil(b["phone"]), orNil(b["notes"]))
+		days, lead, csv, err := supDelivery(b)
+		if err != nil {
+			return err
+		}
+		if days == nil {
+			days = ""
+		}
+		if lead == nil {
+			lead = int64(1)
+		}
+		if csv == nil {
+			csv = int64(1)
+		}
+		r, err := c.Run(`INSERT INTO suppliers (name, email, phone, notes, delivery_days, lead_days, attach_csv) VALUES (?,?,?,?,?,?,?)`, b["name"], orNil(b["email"]), orNil(b["phone"]), orNil(b["notes"]), days, lead, csv)
 		if err != nil {
 			return err
 		}
@@ -717,7 +763,12 @@ func (a *App) registerBack(rt *router) {
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`UPDATE suppliers SET name=?, email=?, phone=?, notes=? WHERE id=?`, b["name"], orNil(b["email"]), orNil(b["phone"]), orNil(b["notes"]), id); err != nil {
+		days, lead, csv, err := supDelivery(b)
+		if err != nil {
+			return err
+		}
+		if _, err := c.Run(`UPDATE suppliers SET name=?, email=?, phone=?, notes=?, delivery_days=COALESCE(?, delivery_days), lead_days=COALESCE(?, lead_days), attach_csv=COALESCE(?, attach_csv) WHERE id=?`,
+			b["name"], orNil(b["email"]), orNil(b["phone"]), orNil(b["notes"]), days, lead, csv, id); err != nil {
 			return err
 		}
 		return c.OK()
@@ -760,6 +811,10 @@ func (a *App) registerBack(rt *router) {
 		if sup == nil {
 			out["supplier"] = nil
 		} else {
+			// round 61: delivery days, lead time, next delivery, attachCsv (supdelivery.go)
+			for k, v := range supdeliveryFields(sup, c.ownerToday()) {
+				sup[k] = v
+			}
 			out["supplier"] = sup
 		}
 		out["lines"], out["totalCents"] = ls, roundJS(total)
@@ -898,6 +953,10 @@ func (a *App) registerBack(rt *router) {
 				return nil, err
 			}
 		}
+		// round 61: the supplier's next delivery day (supdelivery.go)
+		if _, err := c.supdeliverySetDefault(pid); err != nil {
+			return nil, err
+		}
 		if err := c.Audit("po.create", fmt.Sprintf("PO %d", pid)); err != nil {
 			return nil, err
 		}
@@ -970,6 +1029,13 @@ func (a *App) registerBack(rt *router) {
 				po["expected_on"] = exp
 			}
 		}
+		rawBody, _ := c.Raw().(map[string]any)
+		if _, ok := rawBody["expectedOn"]; !ok && str(po["expected_on"]) == "" {
+			// round 61: the supplier's next delivery day (supdelivery.go)
+			if po["expected_on"], err = c.supdeliverySetDefault(po["id"]); err != nil {
+				return err
+			}
+		}
 		v, err := poView(c, po)
 		if err != nil {
 			return err
@@ -994,8 +1060,18 @@ func (a *App) registerBack(rt *router) {
 			if e := str(po["expected_on"]); e != "" {
 				notes += "\n\nPlease deliver by " + poexpectDeliverBy(e) + "."
 			}
+			// round 61: the order as a spreadsheet too (supdelivery.go)
+			var files []emailAttachment
+			if sup["attachCsv"] == true {
+				notes += "\n\nThe order is attached as a spreadsheet."
+				csv, err := c.supdeliveryCSV(po["id"])
+				if err != nil {
+					return err
+				}
+				files = []emailAttachment{{Filename: "order-" + backJSStr(po["id"]) + ".csv", ContentType: "text/csv", Content: []byte(csv)}}
+			}
 			emailed, _ = emailGuest(str(sup["email"]), emailMsg{Kind: "supplier-order", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("Order %s from %s", backJSStr(po["id"]), s["business_name"]),
-				Message: fmt.Sprintf("Hello %s,\n\nPlease send:\n%s%s\n\nThank you.", str(sup["name"]), strings.Join(parts, "\n"), notes), Link: c.a.cfg.PublicURL, Accent: s["accent"], Button: s["business_name"]})
+				Message: fmt.Sprintf("Hello %s,\n\nPlease send:\n%s%s\n\nThank you.", str(sup["name"]), strings.Join(parts, "\n"), notes), Link: c.a.cfg.PublicURL, Accent: s["accent"], Button: s["business_name"], Attachments: files})
 		}
 		if _, err := c.Run(`UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?`, po["id"]); err != nil {
 			return err
