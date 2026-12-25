@@ -495,6 +495,15 @@
   "scope": "account"
  },
  {
+  "run": "catering quote expiry",
+  "key": "catering-quote-expiry",
+  "name": "Catering quote ending soon",
+  "desc": "Emails the client once, 3 days before a catering quote they haven't accepted ends, with the quote link. From 9 in the morning.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "sales tax reminder",
   "key": "sales-tax-reminder",
   "name": "Sales tax reminder",

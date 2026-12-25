@@ -9,19 +9,23 @@ import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringInvoice, ClientForm } from './CateringInvoice';
 import { acceptedText } from './cateringAccept';
 import { CateringFeed, CateringPrepSection } from './CateringPrep';
+import { DietFields, DietLine, dietBody, dietForm, dietPreview } from './cateringDiet';
 
 type Row = { itemId: string; portions: string };
 const num = (v: number) => (v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 const amt = (x: any) => `${num(x.amount)} ${x.amountUnit}`;
 const mins = (m: number) => (m >= 90 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
 const plural = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
+/** "Mar 3" */
+const monDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
-function Sheet({ d, cur, forPrint }: { d: any; cur: string; forPrint?: boolean }) {
+function Sheet({ d, cur, forPrint, diet }: { d: any; cur: string; forPrint?: boolean; diet?: any }) {
   const c = (x: number | null) => (x === null || x === undefined ? '' : money(Math.round(x), cur));
   const anyOnOrder = d.shopping.some((s: any) => s.onOrder > 0);
   return (
     <div className="scale-sheet">
       {forPrint && <h1 style={{ margin: '0 0 4px' }}>{d.name || 'Catering prep sheet'}</h1>}
+      {diet?.dietaryText && <div style={{ marginBottom: 12 }}><h3 style={{ margin: '0 0 4px' }}>Dietary</h3><DietLine x={diet} red /></div>}
       {forPrint && <p style={{ margin: '0 0 12px' }}>{plural(d.portions, 'portion')} in all. Food cost {c(d.costCents)}{d.costPerPortionCents !== null ? `, ${c(d.costPerPortionCents)} a portion` : ''}.</p>}
       {d.missing.length > 0 && (
         <div className="claim" style={{ marginBottom: 14 }}>No recipe yet for {d.missing.join(', ')}. Add its ingredients in Purchasing to see amounts and cost. The totals below leave {d.missing.length === 1 ? 'it' : 'them'} out.</div>
@@ -243,6 +247,30 @@ function QuoteTerms({ onSaved }: { onSaved: () => void }) {
     Reminder after, days (0 = off):
     <input className="input" type="number" min={0} max={60} style={{ width: 70, height: 26 }} value={v.follow} onChange={(e) => setV({ ...v, follow: e.target.value })} />
     <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
+/* Round 61: the one "your quote ends soon" email, 3 days before a quote the client hasn't accepted ends. */
+function QuoteExpiry({ onSaved }: { onSaved: () => void }) {
+  const toast = useToast();
+  const { settings, reloadSettings } = useCC() as any;
+  const on = (settings.catering_quote_expiry_reminder ?? '1') !== '0';
+  const flip = async (v: boolean) => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_quote_expiry_reminder: v ? '1' : '0' } });
+      toast(v ? 'Clients get one email 3 days before their quote ends.' : 'No email when a quote is about to end.', 'ok');
+      reloadSettings?.();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const check = async () => {
+    try {
+      const r = await api('/staff/catering-holds/quote-expiry-check', { method: 'POST', body: {} });
+      toast(r.count ? r.reminded.map((x: any) => x.text).join(' ') : r.emailEnabled ? 'No quotes end in the next 3 days that need a reminder.' : "Email isn't set up, so no reminders can be sent.", 'ok');
+      onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <span><label className="row" style={{ display: 'inline-flex', gap: 4 }} title="One email to the client, from 9 in the morning, 3 days before a quote they haven't accepted ends. Only when they have an email address.">
+    <input type="checkbox" checked={on} onChange={(e) => flip(e.target.checked)} />Email clients 3 days before their quote ends</label>
+    {on && <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} title="Send the reminders that are due now" onClick={check}>Check now</button>}</span>;
 }
 
 /* Whether the client's pay link asks them to accept the quote first. */
@@ -505,6 +533,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
     <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
       {h.clientName && <div className="dim" style={{ fontSize: 12 }}>For {h.clientName}</div>}
       {h.guests > 0 && <div className="dim" style={{ fontSize: 12 }}>{h.guests} guest{h.guests === 1 ? '' : 's'}{h.perGuestCents !== null ? ` · about ${money(h.perGuestCents, cur)} a guest` : ''}</div>}
+      <DietLine x={h} style={{ fontSize: 12, ...(h.dietaryAllergy ? { color: '#b91c1c' } : {}) }} />
       {h.requestsOpen > 0 && <button className="chip amber" style={{ fontSize: 11.5, cursor: 'pointer', border: 0 }} onClick={() => setRequestsFor(h.id)}>Client asked for a change{h.requestsOpen > 1 ? ` (${h.requestsOpen})` : ''}</button>}
       {h.accepted && <div style={{ fontSize: 12 }} title={h.accepted.times > 1 ? `Accepted ${h.accepted.times} times. This is the latest.` : undefined}>{acceptedText(h.accepted, cur)}
         {h.accepted.changed && <span className="chip amber" style={{ fontSize: 11.5, marginLeft: 4 }} title={`The total is now ${h.totalCents === null ? 'not set' : money(h.totalCents, cur)}. The client can accept the new total from the quote link.`}>Changed since accepted</span>}</div>}
@@ -513,7 +542,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
           : <span className="dim">Quote valid until {dayName(h.quoteValidUntil)}</span>}
         {!done && <><button className="btn sm ghost" style={{ padding: '0 4px', height: 20 }} title="Give the client more time from today" onClick={() => renew(h)}>Renew</button>
           <button className="btn sm ghost" style={{ padding: '0 4px', height: 20 }} title="Pick the last day the client can accept" onClick={() => validTo(h)}>Change date</button></>}
-        {h.quoteFollowupAt && <div className="dim">{h.quoteFollowupEmailed ? 'Reminder emailed to the client' : 'Not accepted yet; owners were told'}</div>}</div>}
+        {h.quoteFollowupAt && <div className="dim">{h.quoteFollowupEmailed ? 'Reminder emailed to the client' : 'Not accepted yet; owners were told'}</div>}
+        {h.quoteExpiryRemindedOn && <div className="dim" title="The client was emailed that the quote ends soon">Reminder sent {monDay(h.quoteExpiryRemindedOn)}</div>}</div>}
       {h.priceCents !== null && !['released', 'expired'].includes(h.status) && (h.quoteViewedOn
         ? <div className="dim" style={{ fontSize: 12 }}>Client last looked at the quote {dayName(h.quoteViewedOn)}{h.quoteViews > 1 ? ` (${h.quoteViews} times)` : ''}</div>
         : h.quoteSentOn ? <div className="dim" style={{ fontSize: 12 }}>Client has not opened the quote link yet</div> : null)}
@@ -541,7 +571,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.
         {' '}{d.depositDays > 0 ? `Owners and managers get an alert when an event in the next ${d.depositDays} day${d.depositDays === 1 ? '' : 's'} has a price but no deposit yet.` : 'The no-deposit alert is off.'}
         {' '}<DepositDays days={d.depositDays} onSaved={reload} /></div>}
-      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /> <QuoteTerms onSaved={reload} /></div>
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /> <QuoteTerms onSaved={reload} /> <QuoteExpiry onSaved={reload} /></div>
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
@@ -555,6 +585,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
           <label className="field"><span>Event name</span><input className="input" value={again.name} maxLength={80} onChange={(e) => setAgain({ ...again, name: e.target.value })} /></label>
           <label className="field"><span>Event date</span><input className="input" type="date" min={d.today} value={again.date} onChange={(e) => setAgain({ ...again, date: e.target.value })} /></label>
           <label className="field"><span>Guests (optional)</span><input className="input" type="number" min={1} max={10000} step={1} style={{ width: 120 }} value={again.guests} onChange={(e) => setAgain({ ...again, guests: e.target.value })} /></label>
+          {again.h.dietaryText && <p className="dim" style={{ fontSize: 13 }}>Dietary needs carry over: {again.h.dietaryText}. Change them later with "Client details".</p>}
           <button className="btn primary lg block" disabled={!again.date} onClick={bookAgain}>Book it</button>
         </Modal>
       )}
@@ -592,6 +623,7 @@ export function CateringScale() {
   const [svc, setSvc] = useState<string | null>(null);
   const [tip, setTip] = useState('');
   const [holdGuests, setHoldGuests] = useState<string | null>(null);
+  const [diet, setDiet] = useState(dietForm(null));
   useEffect(() => {
     if (!printing) return;
     document.body.classList.add('printing-prep');
@@ -647,10 +679,12 @@ export function CateringScale() {
     if ((svc !== null && Number.isNaN(pct(svc))) || Number.isNaN(pct(tip))) { toast('Enter the service charge and gratuity as numbers, like 18.', 'err'); return; }
     const gs = (holdGuests ?? guests).trim(); const g = gs ? Number(gs) : null;
     if (g !== null && !(Number.isInteger(g) && g >= 1 && g <= 10000)) { toast('Enter the number of guests as a whole number, like 60.', 'err'); return; }
+    const dd = dietBody(diet);
+    if (dd.error) { toast(dd.error, 'err'); return; }
     setHolding(true);
     try {
       const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl, prepDayBefore, ...client,
-        ...(svc !== null ? { servicePct: pct(svc) } : {}), ...(tip.trim() ? { tipPct: pct(tip) } : {}), ...(g !== null ? { guests: g } : {}) } });
+        ...(svc !== null ? { servicePct: pct(svc) } : {}), ...(tip.trim() ? { tipPct: pct(tip) } : {}), ...(g !== null ? { guests: g } : {}), ...(dd.value ? { dietary: dd.value } : {}) } });
       setHoldId(h.id); reloadHolds();
       toast(`Set aside for ${h.name}. These amounts won't be counted as available until the event.`, 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
@@ -740,6 +774,8 @@ export function CateringScale() {
                   <label className="field"><span>Client phone</span><input className="input" type="tel" style={{ width: 130 }} maxLength={30} value={client.clientPhone} onChange={(e) => setClient({ ...client, clientPhone: e.target.value })} disabled={!!holdId} /></label>
                   <label className="field" title={`Added to what the client owes, on top of the price. ${settings.catering_service_taxed === '1' ? 'Sales tax goes on it too when sales tax is added.' : 'No sales tax is added on it.'}`}><span>Service charge %</span><input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 90 }} value={svc ?? String(Number(settings.catering_service_pct) || 0)} onChange={(e) => setSvc(e.target.value)} disabled={!!holdId} /></label>
                   <label className="field" title="Shown on the quote as a suggestion only. It is not added to what the client owes."><span>Suggested tip %</span><input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 90 }} value={tip} onChange={(e) => setTip(e.target.value)} placeholder="None" disabled={!!holdId} /></label>
+                  <div style={{ flexBasis: '100%' }}>{holdId ? <DietLine x={dietPreview(diet)} style={{ fontSize: 13 }} />
+                    : <DietFields f={diet} onChange={setDiet} total={Number((holdGuests ?? guests).trim()) || null} />}</div>
                   <span className="grow" />
                   {holdId ? <span className="dim" style={{ fontSize: 13 }}>Set aside. Supplier orders above still count it as on hand for this event.</span>
                     : <button className="btn primary" disabled={holding} onClick={setAside}>{holding ? 'Setting aside…' : 'Set aside'}</button>}
@@ -747,10 +783,10 @@ export function CateringScale() {
               </div>
             </section>
           )}
-          <Sheet d={sheet} cur={cur} />
+          <Sheet d={sheet} cur={cur} diet={dietPreview(diet)} />
         </>
       )}
-      {sheet && printing && createPortal(<div className="prep-print"><Sheet d={sheet} cur={cur} forPrint /></div>, document.body)}
+      {sheet && printing && createPortal(<div className="prep-print"><Sheet d={sheet} cur={cur} forPrint diet={dietPreview(diet)} /></div>, document.body)}
     </>
   );
 }

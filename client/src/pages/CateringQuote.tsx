@@ -5,11 +5,13 @@
 // it says the quote has expired and to contact the business, and it can't be accepted.
 // When something on the quote changed since the client last looked (or since they accepted), a "What changed since you
 // last looked" box lists it above Accept (changes from GET /api/catering-quote/:token).
+// Round 61: the dietary needs under the guest count.
 // Round 60: the guest count and what it comes to a guest ("For 60 guests · about $18.50 a guest"), and an "Ask for a
 // change" box (POST /api/catering-quote/:token/request) with the client's earlier requests and the business's answers.
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, applyAccent, money } from '../lib';
+import { DietLine } from './cateringDiet';
 
 const longDay = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }) : '');
 const whenDay = (ts: string) => new Date(`${String(ts).replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
@@ -53,6 +55,7 @@ export default function CateringQuote() {
         <div className="card stack" style={{ width: '100%', textAlign: 'left' }}>
           {v.client.note && <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{v.client.note}</p>}
           {v.guests > 0 && <div style={{ fontSize: 14 }}>For <b>{v.guests} guest{v.guests === 1 ? '' : 's'}</b>{v.perGuestCents !== null && v.perGuestCents !== undefined ? <> · about {m(v.perGuestCents)} a guest</> : null}</div>}
+          <DietLine x={v} style={{ fontSize: 14 }} />
           <table className="list" style={{ width: '100%' }}><tbody>
             {v.lines.map((l: any, i: number) => <tr key={i}><td>{l.label}</td><td className="num">{m(l.amountCents)}</td></tr>)}
             {v.serviceCents > 0 && <tr><td>Service charge ({v.servicePct}%)</td><td className="num">{m(v.serviceCents)}</td></tr>}
