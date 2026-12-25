@@ -741,11 +741,11 @@ func (a *App) registerHouse(rt *router) {
 		}
 		a0, _ := deskDayBounds(from, c.deskTZ())
 		_, z2 := deskDayBounds(to, c.deskTZ())
-		temps, err := c.All(`SELECT l.at, l.value, l.ok, l.note, l.corrective, t.name unit, t.scale, t.min_temp, t.max_temp, u.name by_name FROM temp_logs l JOIN temp_units t ON t.id = l.unit_id LEFT JOIN users u ON u.id = l.user_id WHERE l.at >= ? AND l.at < ? ORDER BY l.at`, a0, z2)
+		temps, err := c.All(`SELECT l.at, l.value, l.ok, l.note, l.corrective, t.name unit, t.scale, t.min_temp, t.max_temp, u.name by_name FROM temp_logs l JOIN temp_units t ON t.id = l.unit_id LEFT JOIN users u ON u.id = l.user_id WHERE l.at >= ? AND l.at < ? ORDER BY l.at, l.id`, a0, z2)
 		if err != nil {
 			return err
 		}
-		rows, err := c.All(`SELECT r.day, r.done, r.completed_at, t.name, t.items, u.name by_name FROM checklist_runs r JOIN checklist_templates t ON t.id = r.template_id LEFT JOIN users u ON u.id = r.completed_by WHERE r.day BETWEEN ? AND ? ORDER BY r.day, t.sort`, from, to)
+		rows, err := c.All(`SELECT r.day, r.done, r.completed_at, t.name, t.items, u.name by_name FROM checklist_runs r JOIN checklist_templates t ON t.id = r.template_id LEFT JOIN users u ON u.id = r.completed_by WHERE r.day BETWEEN ? AND ? ORDER BY r.day, t.sort, t.id`, from, to)
 		if err != nil {
 			return err
 		}
@@ -770,7 +770,7 @@ func (a *App) registerHouse(rt *router) {
 	}
 	rt.pub("GET /api/public/events", func(c *C) error {
 		s := c.S()
-		rows, err := c.All(`SELECT * FROM events WHERE active = 1 AND starts_local >= ? ORDER BY starts_local LIMIT 50`, c.deskToday()+" 00:00")
+		rows, err := c.All(`SELECT * FROM events WHERE active = 1 AND starts_local >= ? ORDER BY starts_local, id LIMIT 50`, c.deskToday()+" 00:00")
 		if err != nil {
 			return err
 		}
@@ -939,7 +939,7 @@ func (a *App) registerHouse(rt *router) {
 		"active", valid.Bool().Optional(),
 	)
 	rt.staff("GET /events", "manager", func(c *C) error {
-		rows, err := c.All(`SELECT * FROM events ORDER BY starts_local DESC LIMIT 100`)
+		rows, err := c.All(`SELECT * FROM events ORDER BY starts_local DESC, id DESC LIMIT 100`)
 		if err != nil {
 			return err
 		}
@@ -1097,7 +1097,7 @@ func (a *App) registerHouse(rt *router) {
 		if !dateOK(from) {
 			from = addDays(to, -13)
 		}
-		deps, err := c.All(`SELECT * FROM bank_deposits WHERE cover_to >= ? AND cover_from <= ? ORDER BY deposit_date DESC`, from, to)
+		deps, err := c.All(`SELECT * FROM bank_deposits WHERE cover_to >= ? AND cover_from <= ? ORDER BY deposit_date DESC, id DESC`, from, to)
 		if err != nil {
 			return err
 		}

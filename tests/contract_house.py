@@ -1,3 +1,4 @@
+import re
 from contractlib import *
 import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 from tablekit import pg, sqlite
@@ -107,7 +108,11 @@ same_get('/api/public/events', JN, JG, 'public events after')
 same('deposit bad', *both('POST', '/api/staff/deposits', {'source': 'gold', 'amountCents': 0}))
 same('deposit days reversed', *both('POST', '/api/staff/deposits', {'source': 'cash', 'amountCents': 100, 'depositDate': '2026-11-10', 'coverFrom': '2026-11-09', 'coverTo': '2026-11-01'}))
 same('deposit add', *both('POST', '/api/staff/deposits', {'source': 'card', 'amountCents': 12345, 'depositDate': '2026-11-10', 'coverFrom': '2026-11-05', 'coverTo': '2026-11-08', 'reference': 'CT'}), exact=True)
-a, b = both('GET', '/api/staff/deposits?from=2026-11-01&to=2026-11-20'); same('deposits after', a, b, exact=True)
+a, b = both('GET', '/api/staff/deposits?from=2026-11-01&to=2026-11-20')
+# created_at is the second each server saved the row: the two adds above can fall in different seconds (this made the
+# check fail now and then), so it is compared by its form only, and the rest exactly.
+noat = lambda r: (r[0], {**r[1], 'deposits': [{**x, 'created_at': bool(re.match(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$', x.get('created_at') or ''))} for x in r[1]['deposits']]} if r[0] == 200 else r[1])
+same('deposits after', noat(a), noat(b), exact=True)
 dn, dg = a[1]['deposits'][0]['id'], b[1]['deposits'][0]['id']
 same('deposit import', *both('POST', '/api/staff/deposits/import', {}), exact=True)
 same('deposit delete', *pair('DELETE', f'/api/staff/deposits/{dn}', f'/api/staff/deposits/{dg}'), exact=True)

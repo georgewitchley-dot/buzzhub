@@ -160,14 +160,19 @@ export function Certificates() {
   if (!d) return null;
   const save = async () => { try { const r = await api('/staff/certificates', { method: 'POST', body: { userId: f.userId ? Number(f.userId) : undefined, kind: f.kind, number: f.number || undefined, issued: f.issued || '', expires: f.expires || '' } }); if (f.file) await api(`/staff/certificates/${r.id}/photo`, { method: 'PUT', body: { dataUrl: await fileToDataUrl(f.file) } }); setF(null); reload(); } catch (e) { toast(e.message, 'err'); } };
   const toggleReq = (k) => { const next = d.required.includes(k) ? d.required.filter((x) => x !== k) : [...d.required, k]; api('/staff/settings', { method: 'PUT', body: { required_certs: JSON.stringify(next) } }).then(() => { reloadSettings?.(); reload(); }); };
-  const chip = (c) => (c.daysLeft === null ? <span className="chip">No expiry</span> : c.daysLeft < 0 ? <span className="chip rose">Expired {-c.daysLeft} days ago</span> : c.daysLeft <= 30 ? <span className="chip amber">Expires in {c.daysLeft} days</span> : <span className="chip teal">Good to {c.expires}</span>);
+  const days = (n) => `${n} day${n === 1 ? '' : 's'}`;
+  const chip = (c) => (c.daysLeft === null ? <span className="chip">No expiry</span> : c.daysLeft < 0 ? <span className="chip rose">Expired {days(-c.daysLeft)} ago</span> : c.daysLeft === 0 ? <span className="chip rose">Expires today</span> : c.daysLeft <= 30 ? <span className="chip amber">Expires in {days(c.daysLeft)}</span> : <span className="chip teal">Good to {c.expires}</span>);
+  // expired ones and the ones running out in the next 30 days, soonest first (the list comes sorted by expiry date)
+  const soon = d.certificates.filter((c) => c.daysLeft !== null && c.daysLeft <= 30);
   return (
     <>
-      <PageHead title="Certificates" sub="Food handler cards, alcohol server permits and other required training, with reminders 30 and 7 days before they expire.">
+      <PageHead title="Certificates" sub="Food handler cards, alcohol server permits and other required training. Managers and the person get a reminder 30 and 7 days before one expires, and on the day.">
         <button className="btn primary" onClick={() => setF({ userId: can('manager') ? d.team[0]?.id : '', kind: d.kinds[0], number: '', issued: '', expires: '' })}>{can('manager') ? 'Add a certificate' : 'Add mine'}</button>
       </PageHead>
       {can('manager') && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Required for everyone</h3></div><div className="panel-b row wrap" style={{ gap: 6 }}>{d.kinds.filter((k) => k !== 'Other').map((k) => <button key={k} className={`chip ${d.required.includes(k) ? 'teal' : ''}`} style={{ border: 0, cursor: 'pointer' }} aria-pressed={d.required.includes(k)} onClick={() => toggleReq(k)}>{k}</button>)}</div>
         {d.missing.length > 0 && <div className="panel-b" style={{ paddingTop: 0 }}><b className="rose-text">Missing:</b> <span className="muted">{d.missing.map((m) => `${m.name} (${m.kind})`).join(', ')}</span></div>}</section>}
+      {soon.length > 0 && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3 className="grow">Expiring soon</h3><span className="muted" style={{ fontSize: 13 }}>Expired, or running out in the next 30 days</span></div>
+        <div className="panel-b stack" style={{ gap: 6 }}>{soon.map((c) => <div key={c.id} className="row wrap" style={{ fontSize: 14 }}><b className="grow">{c.name}: {c.kind}</b>{chip(c)}<span className="muted">{c.daysLeft < 0 ? 'Ask for the renewed one' : `Ends ${c.expires}`}</span></div>)}</div></section>}
       <section className="panel">{d.certificates.length === 0 ? <div className="panel-b muted">No certificates on file yet.</div> : (
         <table className="list"><thead><tr><th>Person</th><th>Certificate</th><th>Number</th><th>Status</th><th>Checked</th><th /></tr></thead>
           <tbody>{d.certificates.map((c) => <tr key={c.id}><td><b>{c.name}</b></td><td>{c.kind}</td><td className="muted">{c.number || '—'}</td><td>{chip(c)}</td><td className="muted">{c.verified_name ? `by ${c.verified_name.split(' ')[0]}` : can('manager') ? <button className="btn sm" onClick={() => api(`/staff/certificates/${c.id}/verify`, { method: 'POST' }).then(reload)}>Mark checked</button> : 'Not yet'}</td>
