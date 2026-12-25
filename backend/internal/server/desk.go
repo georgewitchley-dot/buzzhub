@@ -273,6 +273,11 @@ func (c *C) deskSalesTax(from, to string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Round 61: credit notes on invoices (invcredit.go) by their at, the same range.
+	invCredits, err := c.N(`SELECT COALESCE(SUM(amount_cents),0) FROM invoice_credits WHERE at >= ? AND at < ?`, a, z2)
+	if err != nil {
+		return nil, err
+	}
 	byM := map[string]M{}
 	keys := []string{}
 	for _, r := range rows {
@@ -307,7 +312,7 @@ func (c *C) deskSalesTax(from, to string) (M, error) {
 			totals[k] = totals[k].(int64) + m[k].(int64)
 		}
 	}
-	return M{"from": from, "to": to, "rate": deskNum(c.S()["tax_rate"]), "months": months, "totals": totals, "invoicePaymentsCents": invPaid, "note": deskTaxNote}, nil
+	return M{"from": from, "to": to, "rate": deskNum(c.S()["tax_rate"]), "months": months, "totals": totals, "invoicePaymentsCents": invPaid, "invoiceCreditsCents": invCredits, "note": deskTaxNote}, nil
 }
 
 /* ---------- cash flow ---------- */

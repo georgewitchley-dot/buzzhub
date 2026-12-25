@@ -99,13 +99,22 @@ func (c *C) clubInvoiceTotals(inv store.Row) (M, error) {
 	}
 	p := i64(paid)
 	dep := roundJS(float64(total) * f64(inv["deposit_pct"]) / 100)
+	// round 61: credit notes (invcredit.go) lower what is owed; without credits nothing changes
+	cr, err := c.N(`SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE invoice_id = ?`, inv["id"])
+	if err != nil {
+		return nil, err
+	}
 	mx := func(a int64) int64 {
 		if a < 0 {
 			return 0
 		}
 		return a
 	}
-	return M{"lines": lines, "subtotalCents": sub, "taxCents": tax, "feeCents": fee, "totalCents": total, "depositCents": dep, "paidCents": p, "dueCents": mx(total - p), "depositDueCents": mx(dep - p)}, nil
+	depDue := dep - p
+	if total-p-cr < depDue {
+		depDue = total - p - cr
+	}
+	return M{"lines": lines, "subtotalCents": sub, "taxCents": tax, "feeCents": fee, "totalCents": total, "depositCents": dep, "paidCents": p, "creditedCents": cr, "dueCents": mx(total - p - cr), "depositDueCents": mx(depDue)}, nil
 }
 
 func (c *C) clubRecordInvoicePayment(inv store.Row, cents int64, method string, note, paymentID, userID any) (string, error) {
@@ -146,6 +155,16 @@ func (c *C) clubInvoiceView(inv store.Row, base string) (M, error) {
 	}
 	if out["payments"], err = c.All(`SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id`, inv["id"]); err != nil {
 		return nil, err
+	}
+	if base != "" {
+		// round 61: reminders and credits (invcredit.go)
+		x, err := c.invcreditExtras(inv, t)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range x {
+			out[k] = v
+		}
 	}
 	return out, nil
 }
@@ -964,7 +983,7 @@ func (a *App) registerClub(rt *router) {
 		return c.JSON(M{"title": inv["title"], "customerName": inv["customer_name"], "eventDate": inv["event_date"], "eventNotes": inv["event_notes"], "dueDate": inv["due_date"],
 			"status": inv["status"], "acceptedName": inv["accepted_name"], "acceptedAt": inv["accepted_at"], "lines": v["lines"], "subtotalCents": v["subtotalCents"], "taxCents": v["taxCents"],
 			"taxRate": inv["tax_rate"], "feeCents": v["feeCents"], "totalCents": v["totalCents"], "depositCents": v["depositCents"], "depositPct": inv["deposit_pct"], "paidCents": v["paidCents"],
-			"dueCents": v["dueCents"], "depositDueCents": v["depositDueCents"], "business": M{"name": s["business_name"], "accent": s["accent"], "logo": logo, "address": s["business_address"]},
+			"creditedCents": v["creditedCents"], "dueCents": v["dueCents"], "depositDueCents": v["depositDueCents"], "business": M{"name": s["business_name"], "accent": s["accent"], "logo": logo, "address": s["business_address"]},
 			"currency": s["currency"], "payOnline": on})
 	}, a.publicLim())
 	acceptSchema := valid.Ordered("name", valid.String().Trim().Min(2).Max(80))

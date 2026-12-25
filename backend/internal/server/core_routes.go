@@ -1558,7 +1558,7 @@ func (a *App) registerCore(rt *router) {
 			return forbidden("Not allowed")
 		}
 		if str(t["role"]) == "accountant" && c.U.Role != "owner" {
-			return forbidden("Only the owner can change an accountant")
+			return forbidden(accountantOnlyOwner)
 		}
 		b, err := c.Body(valid.Object(map[string]valid.Schema{"name": valid.String().Trim().Min(1).Max(40).Optional(), "role": valid.Enum("owner", "manager", "staff", "accountant").Optional(), "pin": valid.String().Optional(), "active": valid.Bool().Optional()}))
 		if err != nil {

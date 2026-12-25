@@ -46,13 +46,13 @@ export function PunchPhotos() {
 }
 
 /* ================= Payroll files (Payroll page) ================= */
-export function PayrollFiles({ from, to }: { from?: any; to?: any; }) {
+export function PayrollFiles({ from, to, ro = false }: { from?: any; to?: any; ro?: boolean; }) {
   const toast = useToast(); const [ids, setIds] = useState(null);
   return (
     <>
       <a className="btn" href={`/api/staff/payroll?from=${from}&to=${to}&format=gusto`} download>Gusto file</a>
       <a className="btn" href={`/api/staff/payroll?from=${from}&to=${to}&format=adp`} download>ADP file</a>
-      <button className="btn ghost" onClick={() => api('/staff/payroll-ids').then(setIds)}>Employee IDs</button>
+      {!ro && <button className="btn ghost" onClick={() => api('/staff/payroll-ids').then(setIds)}>Employee IDs</button>}
       {ids && (
         <Modal title="Payroll employee IDs" onClose={() => setIds(null)} width={460}>
           <p className="muted" style={{ margin: 0 }}>Type each person's employee ID from Gusto, or their file number from ADP, so the file matches the right person.</p>

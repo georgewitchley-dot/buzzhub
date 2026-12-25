@@ -434,12 +434,16 @@ var settingsFields = []field{
 	{"catering_review_ask_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"catering_quote_valid_days", valid.Coerce().Int().Min(0).Max(365)},
 	{"catering_quote_followup_days", valid.Coerce().Int().Min(0).Max(60)},
+	{"catering_quote_expiry_reminder", valid.Enum("0", "1")},
 	{"sales_tax_filing", valid.Enum("off", "monthly", "quarterly", "yearly")},
 	{"sales_tax_due_day", valid.Coerce().Int().Min(1).Max(28)},
 	{"equipment_replace_pct", valid.Coerce().Int().Min(0).Max(500)},
 	{"equipment_life_years", valid.Coerce().Int().Min(0).Max(50)},
 	{"accountant_email", valid.String().Trim().Max(200).Refine(func(v string) bool { return v == "" || looseEmail.MatchString(v) }, "Enter one email address")},
 	{"accountant_pack", valid.Enum("0", "1")},
+	{"weekly_report_emails", valid.String().Trim().Max(600).Refine(weeklymailEmailsOK, "Enter up to 5 email addresses separated by commas")},
+	{"weekly_report_mail", valid.Enum("0", "1")},
+	{"invoice_reminders", valid.Enum("0", "1")},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
@@ -526,6 +530,11 @@ func (a *App) putSettings(c *C) error {
 	for _, k := range []string{"accountant_email", "accountant_pack"} {
 		if v, ok := kv[k]; ok && v != before[k] && c.U.Role != "owner" {
 			return forbidden("Only the owner can change the accountant summary")
+		}
+	}
+	for _, k := range []string{"weekly_report_emails", "weekly_report_mail"} {
+		if v, ok := kv[k]; ok && v != before[k] && c.U.Role != "owner" {
+			return forbidden("Only the owner can change the weekly report email")
 		}
 	}
 	if err := c.Tx.SetSettings(c.Ctx, kv); err != nil {

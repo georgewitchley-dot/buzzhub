@@ -7,6 +7,7 @@ package server
 // shows quoteViewedOn and quoteViews.
 // Round 60: the guest count is compared too ("Guests: was 60, now 75"); it is only in the snapshot when the event has one,
 // so older snapshots show no false change.
+// Round 61: the dietary needs too (caterdietDiff), one line per count or the other text; only in the snapshot when set.
 
 import (
 	"encoding/json"
@@ -35,6 +36,8 @@ type quoteseenSnap struct {
 	TotalCents    int64           `json:"totalCents"`
 	// round 60: only kept when the event has a guest count, so older snapshots stay the same
 	Guests int64 `json:"guests,omitempty"`
+	// round 61: only kept when the event has dietary needs, for the same reason
+	Dietary *caterdiet `json:"dietary,omitempty"`
 }
 
 func quoteseenSnapOf(v M) quoteseenSnap {
@@ -43,6 +46,7 @@ func quoteseenSnapOf(v M) quoteseenSnap {
 	if v["guests"] != nil {
 		s.Guests = i64(v["guests"])
 	}
+	s.Dietary = caterdietFromAny(v["dietary"])
 	if ev, ok := v["event"].(M); ok {
 		s.EventDate = str(ev["eventDate"])
 	}
@@ -92,6 +96,7 @@ func quoteseenDiff(a, b quoteseenSnap) []M {
 	if a.Guests != b.Guests {
 		out = append(out, M{"what": "Guests", "was": quoteseenGuests(a.Guests), "now": quoteseenGuests(b.Guests)})
 	}
+	out = append(out, caterdietDiff(a.Dietary, b.Dietary)...)
 	if a.SubtotalCents != b.SubtotalCents {
 		out = append(out, M{"what": "Price", "was": quoteseenMoney(a.SubtotalCents), "now": quoteseenMoney(b.SubtotalCents)})
 	}

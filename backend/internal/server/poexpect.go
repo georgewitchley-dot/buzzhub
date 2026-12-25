@@ -2,8 +2,8 @@ package server
 
 // Port of poexpect.js (round 60): expected delivery days on supplier orders (migrations/0079).
 //   - purchase_orders.expected_on: POST /purchase-orders {expectedOn}, POST /purchase-orders/{id}/send {expectedOn}
-//     (back.go), PUT /purchase-orders/{id}/expected {expectedOn | null} (managers, audited po.expected). No default:
-//     suppliers have no usual delivery days on file.
+//     (back.go), PUT /purchase-orders/{id}/expected {expectedOn | null} (managers, audited po.expected). Round 61
+//     (supdelivery.go): made or sent without a date, an order gets the supplier's next delivery day, if it has any.
 //   - Order answers add expectedOn and late (draft or sent, expected day before today).
 //   - Late orders: Needs you (autopilot.go) and one phone alert per order to managers and owners (tag stock-late-<id>,
 //     late_warned_at) from 8:00 in the "standing orders" job (backbar.go), or now with POST /purchase-orders/late-check.

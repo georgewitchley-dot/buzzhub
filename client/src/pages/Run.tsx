@@ -8,6 +8,7 @@ import { devicePrint } from '../printing';
 import { printPart } from '../pro-ui';
 import { SeatHistory, TableCombos, JoinTable, MoveTable, PrepPars, PriorityPick, SeatMap, StationFire, StationHost, TopDishes, useSeatAllergies } from './Station';
 import { PrinterLight } from './Devices';
+import { DietLine } from './cateringDiet';
 
 /* ================= Server order pad (/pad) ================= */
 export function OrderPad() {
@@ -136,6 +137,7 @@ export function KdsPrep({ hdr, q, onClose }: { hdr?: any; q?: any; onClose?: any
         {label && <div className="print-label" aria-hidden="true"><b>{label.name}</b><div>Qty {label.prep}</div><div>Made {label.made.toLocaleString()}</div>{label.use && <div className="use">USE BY {label.use.toLocaleDateString()}</div>}</div>}
         {(d.catering || []).map((g) => <div key={g.holdId} className="stack" style={{ gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
           <b>{g.title}</b>{g.dayBefore && <span className="dim" style={{ fontSize: 12.5 }}>Catering event tomorrow. Prep it today.</span>}
+          <DietLine x={g} red style={{ fontSize: 14 }} />
           {g.lines.map((l) => <label key={l.id} className="row" style={{ fontSize: 15 }}><input type="checkbox" checked={Boolean(done[`c${l.id}`])} onChange={() => tick(`c${l.id}`)} /><span className="grow" style={{ textDecoration: done[`c${l.id}`] ? 'line-through' : 'none' }}>{l.name}{done[`c${l.id}`]?.by_label && <span className="dim" style={{ fontSize: 12 }}> · {done[`c${l.id}`].by_label}</span>}</span><span className="num">{l.qty} {l.unit}</span></label>)}
         </div>)}
         {d.ingredients.length > 0 && <><b>Ingredients</b>{d.ingredients.map((g) => <label key={g.id} className="row" style={{ fontSize: 15 }}><input type="checkbox" checked={Boolean(done[`g${g.id}`])} onChange={() => tick(`g${g.id}`)} /><span className="grow">{g.name}</span><span className="num">{g.need} {g.unit}</span>{g.short > 0 && <span className="chip rose">short {g.short}</span>}</label>)}</>}

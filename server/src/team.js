@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, currentSlug, getJwtSecret } from './db.js';
 import { pushToCustomer, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
+import { isAccountant, ONLY_OWNER_CHANGES_ACCOUNTANT } from './security.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -194,6 +195,7 @@ export function registerTeam({ app, staff, h }) {
   });
   staff.put('/tips/points', requireAuth('manager'), (req, res) => {
     const b = parse(z.object({ userId: z.number().int().positive(), points: z.number().min(0).max(10) }), req.body);
+    if (req.user.role !== 'owner' && isAccountant(b.userId)) return res.status(403).json({ error: ONLY_OWNER_CHANGES_ACCOUNTANT });
     db.prepare('UPDATE users SET tip_points = ? WHERE id = ?').run(b.points, b.userId);
     audit(req.user, 'tips.points', `user ${b.userId} → ${b.points}`, clientIp(req)); res.json({ ok: true });
   });

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
-import { PageHead, useLive } from './CommandCenter';
+import { PageHead, useCC, useLive } from './CommandCenter';
 
 const run = (toast: any, p: Promise<any>, ok?: string) => p.then((r) => { if (ok) toast(ok, 'ok'); return r; }).catch((e) => { toast(e.message, 'err'); });
 const Empty = ({ title, children }: { title: string; children?: any }) => <div className="panel empty"><b>{title}</b><span>{children}</span></div>;
@@ -148,6 +148,7 @@ const catName = (k: string) => PO_CATS.find(([v]) => v === k)?.[1] || 'Not sorte
 const readFile = (file: File) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = bad; r.readAsDataURL(file); });
 export function PaidOuts() {
   const toast = useToast();
+  const ro = (useCC() as any).user?.role === 'accountant'; // read-only (round 61)
   const [days, setDays] = useState(30);
   const [d, reload] = useLive(['cash'], () => api(`/staff/paid-outs?from=${plusDays(today(), -(days - 1))}`), [days]);
   const [view, setView] = useState<number | null>(null);
@@ -170,10 +171,11 @@ export function PaidOuts() {
             <table className="list"><thead><tr><th>When</th><th>Reason</th><th>By</th><th className="num">Amount</th><th>Category</th><th>Paid to</th><th>Receipt</th></tr></thead>
               <tbody>{d.list.map((m: any) => (
                 <tr key={m.id}><td>{when(m.at)}</td><td>{m.reason}</td><td>{m.by || '-'}</td><td className="num">{money(m.amountCents)}</td>
+                  {ro ? <><td>{m.category ? catName(m.category) : <span className="dim">Not sorted</span>}</td><td>{m.vendor || '-'}</td><td>{m.receipt ? <span className="chip teal">on file</span> : <span className="chip amber">missing</span>}</td></> : <>
                   <td><select className="input" style={{ width: 'auto' }} value={m.category || ''} onChange={(e) => save(m.id, e.target.value, m.vendor)}><option value="" disabled>Pick</option>{PO_CATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></td>
                   <td><input className="input" style={{ width: 150 }} defaultValue={m.vendor} placeholder="Store or person" onBlur={(e) => { if (e.target.value !== m.vendor) { if (!m.category) toast('Pick a category first', 'err'); else save(m.id, m.category, e.target.value); } }} /></td>
                   <td><div className="row" style={{ gap: 6 }}>{m.receipt ? <button className="btn sm" onClick={() => setView(m.id)}>View</button> : <span className="chip amber">missing</span>}
-                    <label className="btn sm">{m.receipt ? 'Replace' : 'Add'}<input type="file" accept="image/*,application/pdf" hidden onChange={(e) => upload(m.id, e.target.files?.[0])} /></label></div></td></tr>
+                    <label className="btn sm">{m.receipt ? 'Replace' : 'Add'}<input type="file" accept="image/*,application/pdf" hidden onChange={(e) => upload(m.id, e.target.files?.[0])} /></label></div></td></>}</tr>
               ))}</tbody></table></section>
         </>
       )}

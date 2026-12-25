@@ -1,11 +1,13 @@
 // Quote or invoice for one catering event (Scale for catering page): a clean page the owner prints or saves as a PDF
 // from the browser, or emails to the client. Also the small "Client" form (name, email, phone, note, sales tax, service
 // charge, suggested gratuity, guests). The guest count shows on the quote with what it comes to a guest (round 60).
+// Round 61: dietary needs in the form and on the quote / invoice.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
 import { acceptedText } from './cateringAccept';
+import { DietFields, DietLine, dietBody, dietChanged, dietForm } from './cateringDiet';
 
 const longDay = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }) : '');
 const TITLE: Record<string, string> = { quote: 'Quote', invoice: 'Invoice', paid: 'Invoice: paid' };
@@ -15,17 +17,20 @@ export function ClientForm({ h, taxRate, serviceTaxed = false, onClose, onSaved 
   const toast = useToast();
   const [f, setF] = useState({ clientName: h.clientName || '', clientEmail: h.clientEmail || '', clientPhone: h.clientPhone || '', clientNote: h.clientNote || '', addTax: !!h.addTax,
     servicePct: String(h.servicePct || 0), tipPct: h.tipPct ? String(h.tipPct) : '', guests: h.guests ? String(h.guests) : '' });
+  const [diet, setDiet] = useState(dietForm(h.dietary));
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const svc = Number(f.servicePct.trim() || 0); const tip = Number(f.tipPct.trim() || 0);
     if (Number.isNaN(svc) || Number.isNaN(tip)) { toast('Enter the service charge and gratuity as numbers, like 18.', 'err'); return; }
     const g = f.guests.trim() ? Number(f.guests.trim()) : null;
     if (g !== null && !(Number.isInteger(g) && g >= 1 && g <= 10000)) { toast('Enter the number of guests as a whole number, like 60.', 'err'); return; }
+    const dd = dietBody(diet);
+    if (dd.error) { toast(dd.error, 'err'); return; }
     const { guests: _g, ...rest } = f;
     setBusy(true);
     try {
       const v = await api(`/staff/catering-holds/${h.id}/client`, { method: 'PUT', body: { ...rest, servicePct: svc !== (h.servicePct || 0) ? svc : undefined, tipPct: tip !== (h.tipPct || 0) ? tip : undefined,
-        guests: g !== (h.guests ?? null) ? g : undefined } });
+        guests: g !== (h.guests ?? null) ? g : undefined, dietary: dietChanged(diet, h.dietary) ? dd.value : undefined } });
       toast('Client details saved', 'ok'); onSaved(v); onClose();
     } catch (e: any) { toast(e.message, 'err'); }
     setBusy(false);
@@ -40,6 +45,7 @@ export function ClientForm({ h, taxRate, serviceTaxed = false, onClose, onSaved 
           <label className="field" style={{ width: 160 }}><span>Phone</span><input className="input" type="tel" maxLength={30} value={f.clientPhone} onChange={(e) => setF({ ...f, clientPhone: e.target.value })} /></label>
         </div>
         <label className="field"><span>Guests (optional)</span><input className="input" type="number" min={1} max={10000} step={1} style={{ width: 120 }} value={f.guests} onChange={(e) => setF({ ...f, guests: e.target.value })} placeholder="60" /></label>
+        <DietFields f={diet} onChange={setDiet} total={f.guests.trim() ? Number(f.guests) : null} />
         <label className="field"><span>Note on the quote (optional)</span><textarea className="input" rows={3} maxLength={500} value={f.clientNote} onChange={(e) => setF({ ...f, clientNote: e.target.value })} placeholder="Buffet for 60, set up by 11:30" /></label>
         {taxRate > 0 && <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={f.addTax} onChange={(e) => setF({ ...f, addTax: e.target.checked })} />Add sales tax ({taxRate}%) on top of the price{serviceTaxed ? ' and service charge' : ''}</label>}
         <div className="row" style={{ gap: 8 }}>
@@ -103,6 +109,7 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
           <div><div className="invoice-label">Event</div><b>{v.event.name}</b><div>{longDay(v.event.eventDate)}</div></div>
         </div>
         {v.guests > 0 && <p style={{ margin: '0 0 8px' }}>For <b>{v.guests} guest{v.guests === 1 ? '' : 's'}</b>{v.perGuestCents !== null && v.perGuestCents !== undefined ? ` · about ${m(v.perGuestCents)} a guest` : ''}</p>}
+        <DietLine x={v} style={{ margin: '0 0 8px' }} />
         {c.note && <p style={{ whiteSpace: 'pre-wrap' }}>{c.note}</p>}
         <table className="invoice-table">
           <thead><tr><th>Description</th><th className="num">Amount</th></tr></thead>

@@ -69,7 +69,10 @@ export function invoiceTotals(inv) {
   const total = subtotal + tax + (inv.fee_cents || 0);
   const paid = db.prepare('SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE invoice_id = ?').get(inv.id).c;
   const deposit = Math.round(total * inv.deposit_pct / 100);
-  return { lines, subtotalCents: subtotal, taxCents: tax, feeCents: inv.fee_cents || 0, totalCents: total, depositCents: deposit, paidCents: paid, dueCents: Math.max(0, total - paid), depositDueCents: Math.max(0, deposit - paid) };
+  // round 61: credit notes (invcredit.js) lower what is owed; without credits nothing changes
+  const credited = db.prepare('SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE invoice_id = ?').get(inv.id).c;
+  return { lines, subtotalCents: subtotal, taxCents: tax, feeCents: inv.fee_cents || 0, totalCents: total, depositCents: deposit, paidCents: paid, creditedCents: credited,
+    dueCents: Math.max(0, total - paid - credited), depositDueCents: Math.max(0, Math.min(deposit - paid, total - paid - credited)) };
 }
 function recordInvoicePayment(inv, cents, method, note, paymentId, userId) {
   db.prepare('INSERT INTO invoice_payments (invoice_id, amount_cents, method, note, payment_id, user_id) VALUES (?,?,?,?,?,?)').run(inv.id, cents, method, note || null, paymentId || null, userId || null);
@@ -279,7 +282,7 @@ export function registerClub({ app, staff, h }) {
     lines: z.array(z.object({ name: z.string().trim().min(1).max(80), qty: z.number().min(0.01).max(10000), cents: z.number().int().min(0).max(10000000) })).min(1).max(60),
     taxRate: z.number().min(0).max(30), depositPct: z.number().min(0).max(100), feeCents: z.number().int().min(0).max(1000000).default(0),
   });
-  const view = (inv, base) => ({ ...inv, ...invoiceTotals(inv), link: base ? `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` : undefined, payments: db.prepare('SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id').all(inv.id) });
+  const view = (inv, base) => { const t = invoiceTotals(inv); return { ...inv, ...t, link: base ? `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` : undefined, payments: db.prepare('SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id').all(inv.id), ...(base && h.invoiceExtras ? h.invoiceExtras(inv, t) : {}) }; };
   staff.get('/invoices', mgr, (req, res) => res.json({ invoices: db.prepare('SELECT * FROM invoices ORDER BY id DESC LIMIT 200').all().map((i) => view(i, publicBase(req))), emailEnabled: emailEnabled(), payOnline: h.onlinePayEnabled?.() || false }));
   staff.post('/invoices', mgr, (req, res) => {
     const b = parse(invSchema, req.body);
@@ -317,7 +320,7 @@ export function registerClub({ app, staff, h }) {
     const inv = invByToken(req.params.token); if (!inv) return res.status(404).json({ error: 'This quote link is not valid.' });
     const s = getSettings(); const v = view(inv);
     res.json({ title: inv.title, customerName: inv.customer_name, eventDate: inv.event_date, eventNotes: inv.event_notes, dueDate: inv.due_date, status: inv.status, acceptedName: inv.accepted_name, acceptedAt: inv.accepted_at,
-      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents,
+      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, creditedCents: v.creditedCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents,
       business: { name: s.business_name, accent: s.accent, logo: s.logo_version !== '0' ? `/api/public/logo?l=${currentSlug()}&v=${s.logo_version}` : null, address: s.business_address || '' }, currency: s.currency, payOnline: h.onlinePayEnabled?.() || false });
   });
   app.post('/api/i/:token/accept', publicLimiter, (req, res) => {

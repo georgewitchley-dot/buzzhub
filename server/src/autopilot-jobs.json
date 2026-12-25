@@ -495,6 +495,15 @@
   "scope": "account"
  },
  {
+  "run": "catering quote expiry",
+  "key": "catering-quote-expiry",
+  "name": "Catering quote ending soon",
+  "desc": "Emails the client once, 3 days before a catering quote they haven't accepted ends, with the quote link. From 9 in the morning.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "sales tax reminder",
   "key": "sales-tax-reminder",
   "name": "Sales tax reminder",
@@ -508,6 +517,24 @@
   "key": "accountant-pack",
   "name": "Monthly accountant summary",
   "desc": "When it is on, emails your accountant one summary of last month (sales, sales tax, refunds, tips, payroll and catering) on the 1st.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "weekly report email",
+  "key": "weekly-report-email",
+  "name": "Weekly report by email",
+  "desc": "When it is on, emails last week's report with a spreadsheet to the addresses you chose, every Monday from 7:00 (up to Wednesday if the server was off). A failed email is tried again, at most 3 times.",
+  "every": "15m",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "invoice reminders",
+  "key": "invoice-reminders",
+  "name": "Unpaid invoice reminders",
+  "desc": "When it is on, emails a client a polite reminder 3, 7 and 14 days after an invoice's due date while money is still owed, from 9:00. Managers can turn it off per invoice.",
   "every": "1h",
   "group": "Money and suppliers",
   "scope": "account"

@@ -22,7 +22,8 @@ const CATS: [string, string][] = [['rent', 'Rent'], ['loan', 'Loan'], ['lease', 
 const catName = (c: string) => CATS.find((x) => x[0] === c)?.[1] || c;
 const EVERY: Record<string, string> = { weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Every 3 months', yearly: 'Yearly' };
 export function RecurringBills() {
-  const { settings } = useCC(); const cur = settings?.currency;
+  const { settings, user } = useCC() as any; const cur = settings?.currency;
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const toast = useToast();
   const [d, reload] = useLive([], () => api('/staff/recurring-bills'), []);
   const [edit, setEdit] = useState<any>(null);
@@ -41,7 +42,7 @@ export function RecurringBills() {
   return (
     <>
       <PageHead title="Recurring bills" sub="Rent, loans, leases, insurance and subscriptions: what's due when, and what they cost you each month. Supplier invoices stay in Supplier bills.">
-        <button className="btn primary" onClick={() => setEdit({ name: '', category: 'rent', amount: '', every: 'monthly', nextDue: today(), autopay: false, notes: '' })}><Icon name="plus" size={14} />Add a bill</button>
+        {!ro && <button className="btn primary" onClick={() => setEdit({ name: '', category: 'rent', amount: '', every: 'monthly', nextDue: today(), autopay: false, notes: '' })}><Icon name="plus" size={14} />Add a bill</button>}
       </PageHead>
       {d.list.length > 0 && <Stats items={[[money(d.monthlyTotalCents, cur), 'a month, all bills'], [money(d.next30Cents, cur), 'due in the next 30 days'], [d.overdue, 'overdue']]} />}
       {d.list.length === 0 ? <Empty title="No recurring bills yet">Add the rent, loan payments, equipment leases, insurance, and software you pay every month or year. You'll get a reminder three days before anything not on autopay is due.</Empty> : (
@@ -51,9 +52,9 @@ export function RecurringBills() {
               <td className="num">{money(b.amountCents, cur)}</td>
               <td><span className={`chip ${tone[b.status]}`}>{b.dueIn < 0 ? `${-b.dueIn}d overdue` : b.dueIn === 0 ? 'Today' : short(b.nextDue)}</span>{b.lastPaid && <div className="dim" style={{ fontSize: 12 }}>paid {nice(b.lastPaid.on)}</div>}</td>
               <td className="num dim">{money(b.monthlyCents, cur)}</td>
-              <td className="num" style={{ whiteSpace: 'nowrap' }}><button className="btn sm primary" onClick={() => setPay({ bill: b, paidOn: today(), amount: (b.amountCents / 100).toFixed(2) })}>Paid</button>
+              <td className="num" style={{ whiteSpace: 'nowrap' }}>{!ro && <><button className="btn sm primary" onClick={() => setPay({ bill: b, paidOn: today(), amount: (b.amountCents / 100).toFixed(2) })}>Paid</button>
                 <button className="btn sm ghost" onClick={() => showHist(b)}>History</button>
-                <button className="btn sm ghost" onClick={() => setEdit({ id: b.id, name: b.name, category: b.category, amount: (b.amountCents / 100).toFixed(2), every: b.every, nextDue: b.nextDue, autopay: b.autopay, notes: b.notes })}>Edit</button></td></tr>))}</tbody></table></section>
+                <button className="btn sm ghost" onClick={() => setEdit({ id: b.id, name: b.name, category: b.category, amount: (b.amountCents / 100).toFixed(2), every: b.every, nextDue: b.nextDue, autopay: b.autopay, notes: b.notes })}>Edit</button></>}</td></tr>))}</tbody></table></section>
           <section className="panel"><div className="panel-h"><h3>Each month</h3></div><table className="list"><tbody>{d.byCategory.map((c: any) => <tr key={c.category}><td>{catName(c.category)}</td><td className="num">{money(c.monthlyCents, cur)}</td></tr>)}
             <tr><td><b>Total</b></td><td className="num"><b>{money(d.monthlyTotalCents, cur)}</b></td></tr></tbody></table></section>
         </div>
@@ -229,7 +230,8 @@ export function CompModal({ order, currency, onClose }: { order: any; currency?:
   );
 }
 export function VoidsComps() {
-  const { settings } = useCC(); const cur = settings?.currency;
+  const { settings, user } = useCC() as any; const cur = settings?.currency;
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const [days, setDays] = useState(30);
   const [d] = useLive(['orders'], () => api(`/staff/voids-comps?days=${days}`), [days]);
   if (!d) return null;
@@ -240,7 +242,7 @@ export function VoidsComps() {
       </PageHead>
       <Stats items={[[`${d.voids.count} · ${money(d.voids.cents, cur)}`, 'voids'], [`${d.comps.count} · ${money(d.comps.cents, cur)}`, 'comps'], [d.noReason, 'voids with no reason']]} />
       {!d.required && d.noReason > 0 && <div className="dim" style={{ fontSize: 12.5, marginBottom: 12 }}>To make everyone pick a reason, turn on Settings, Payments, Void reasons.</div>}
-      <div className="dim" style={{ fontSize: 12.5, marginBottom: 12 }}>Voids, refunds and comps for each person week by week, with who stands out: <Link to="/watch-reports#weeks">Staff and guest watch</Link>.</div>
+      <div className="dim" style={{ fontSize: 12.5, marginBottom: 12 }}>Voids, refunds and comps for each person week by week, with who stands out{ro ? '.' : <>: <Link to="/watch-reports#weeks">Staff and guest watch</Link>.</>}</div>
       {d.recent.length === 0 ? <Empty title="No voids or comps">Nothing voided or comped in this period.</Empty> : (
         <>
           <div className="grid-2" style={{ marginBottom: 16 }}>

@@ -110,6 +110,8 @@ export function salesTax(from, to) {
   }
   // Invoice payments (club.js) count by their `at`, grouped by month with the same fixed offset as the orders.
   const invTax = db.prepare(`SELECT substr(datetime(at, '${tzOff} minutes'),1,7) month, COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE at >= ? AND at < ? GROUP BY month`).all(a, z2);
+  // Round 61: credit notes on invoices (invcredit.js) by their `at`, the same range.
+  const invCredits = db.prepare('SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE at >= ? AND at < ?').get(a, z2).c;
   const byM = Object.fromEntries(rows.map((r) => [r.month, r]));
   const keys = [...new Set([...rows.map((r) => r.month), ...Object.keys(rf)])].sort();
   const months = keys.map((k) => { const r = byM[k] || { n: 0, gross: 0, disc: 0, taxable: 0, exempt: 0, tax: 0, tips: 0, fees: 0 }; const f = rf[k] || { n: 0, c: 0, sales: 0, tax: 0 };
@@ -117,7 +119,7 @@ export function salesTax(from, to) {
       refunds: f.n, refundsCents: f.c, refundSalesCents: f.sales, refundTaxCents: f.tax }; });
   const sum = (k) => months.reduce((x, m) => x + m[k], 0);
   return { from, to, rate: Number(getSettings().tax_rate), months, totals: { orders: sum('orders'), grossCents: sum('grossCents'), discountCents: sum('discountCents'), netCents: sum('netCents'), taxableCents: sum('taxableCents'), exemptCents: sum('exemptCents'), taxCents: sum('taxCents'), tipsCents: sum('tipsCents'), feesCents: sum('feesCents'),
-    refunds: sum('refunds'), refundsCents: sum('refundsCents'), refundSalesCents: sum('refundSalesCents'), refundTaxCents: sum('refundTaxCents') }, invoicePaymentsCents: invTax.reduce((x, r) => x + r.c, 0),
+    refunds: sum('refunds'), refundsCents: sum('refundsCents'), refundSalesCents: sum('refundSalesCents'), refundTaxCents: sum('refundTaxCents') }, invoicePaymentsCents: invTax.reduce((x, r) => x + r.c, 0), invoiceCreditsCents: invCredits,
     note: "Refunds count in the month they were given; sales and tax are not reduced by them. A refund is recorded as one amount, so its tax is worked out from its order: the refund times the order's tax divided by the order's total, rounded to the cent (refunded sales the same way from the order's sales after discounts)." };
 }
 

@@ -43,6 +43,18 @@ export function accountantMay(method, fullPath) {
   const segs = String(fullPath || '').split('?')[0].split('/');
   return ACCT_PATTERNS.some((x) => x.m === m && x.segs.length === segs.length && x.segs.every((s, i) => (s.startsWith(':') ? segs[i] !== '' : s === segs[i])));
 }
+/** Round 61: only owners change an accountant. Any request that changes a person (/api/staff/users/:id and every
+ *  sub-route: driver, area, wage, tip role, PIN, punch, sign-out, ...; also minors, pto, celebrations and comp-limits by
+ *  person) made by someone else for an accountant is refused here, so no route needs its own check. */
+export const ONLY_OWNER_CHANGES_ACCOUNTANT = 'Only the owner can change an accountant.';
+export function accountantTargetRefused(user, method, fullPath) {
+  if (user.role === 'owner' || ['GET', 'HEAD', 'OPTIONS'].includes(method)) return false;
+  const m = /^\/api\/staff\/(?:users|minors|pto|celebrations|comp-limits)\/(\d+)(\/|$)/.exec(fullPath); if (!m) return false;
+  return isAccountant(Number(m[1]));
+}
+/** The person with this id is an accountant (PUT /tips/points checks its body's userId with this). */
+export const isAccountant = (id) => db.prepare('SELECT role FROM users WHERE id = ?').get(id)?.role === 'accountant';
+
 /** A signed-in person for the device screens (kitchen, line, pass, print, ...): an accountant counts as signed out there. */
 export function staffFromToken(token) {
   const u = userFromToken(token);
@@ -151,6 +163,7 @@ export function requireAuth(minRole = 'staff') {
       // read-only: only the reports in the allowlist, whatever role the route asks for
       if (!accountantMay(req.method, `${req.baseUrl || ''}${req.path}`)) return res.status(403).json({ error: ACCOUNTANT_ONLY_REPORTS });
     } else if (!(ROLE_RANK[user.role] >= ROLE_RANK[minRole])) return res.status(403).json({ error: 'Not allowed for your role' });
+    else if (accountantTargetRefused(user, req.method, `${req.baseUrl || ''}${req.path}`)) return res.status(403).json({ error: ONLY_OWNER_CHANGES_ACCOUNTANT });
     req.user = user;
     next();
   };
