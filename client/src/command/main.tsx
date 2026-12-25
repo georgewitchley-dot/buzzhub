@@ -795,7 +795,7 @@ function Catering() {
   const total = (xs: any[], k: string) => xs.reduce((a, x) => a + (x[k] || 0), 0);
   const prep = d ? d.holds.filter((x: any) => x.prepOn >= d.today && x.prepOn <= shiftDay(d.today, 3)) : [];
   // payments with no staff member on them came in through the online pay link
-  const online = d ? [...d.holds, ...d.done].flatMap((x: any) => (x.payments || []).filter((pm: any) => !pm.by && pm.paidOn >= shiftDay(d.today, -30)).map((pm: any) => ({ ...pm, name: x.name, id: x.id }))) : [];
+  const online = d ? [...d.holds, ...d.done].flatMap((x: any) => (x.payments || []).filter((pm: any) => (pm.online ?? !pm.by) && pm.paidOn >= shiftDay(d.today, -30)).map((pm: any) => ({ ...pm, name: x.name, id: x.id }))) : [];
   return (
     <div className="cols">
       <section className="card"><h2>Catering, next 30 days <small>{soon.length ? `${soon.length} event${soon.length === 1 ? '' : 's'}` : ''}</small></h2>
@@ -807,6 +807,7 @@ function Catering() {
               <div className="kpi"><span>Quoted</span><b>{money(total(soon, 'priceCents'))}</b></div>
               {total(soon, 'serviceCents') > 0 && <div className="kpi"><span>Service charges</span><b>{money(total(soon, 'serviceCents'))}</b></div>}
               <div className="kpi"><span>Paid</span><b>{money(total(soon, 'paidCents'))}</b></div>
+              {total(soon, 'refundedCents') > 0 && <div className="kpi"><span>Refunded</span><b>{money(total(soon, 'refundedCents'))}</b></div>}
               <div className="kpi"><span>Still owed</span><b>{money(total(soon, 'owedCents'))}</b></div>
             </div>
             <ul className="plain-list">{soon.map((x: any) => (
