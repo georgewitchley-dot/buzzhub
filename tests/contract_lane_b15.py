@@ -207,7 +207,7 @@ check('stuck: the list', L == (200, {'count': 5, 'text': T3.replace('4 refunds',
     row(990401, 'stripe:pi_b15cat', 'Catering deposit for B15 Garden wedding', 5000, 'stripe', False, None)]}), L)
 check('stuck: managers see it, staff and signed out do not', e['rs_mgr'] == L and e['rs_staff'][0] == 403 and e['rs_anon'] == 401, (e['rs_staff'], e['rs_anon']))
 check('stuck: Needs you', e['rs_needs'] == [{'id': 'main:refunds-stuck', 'severity': 'soon', 'title': '5 refunds have no clear answer yet',
-      'detail': T3.replace('4 refunds', '5 refunds') + ' Then mark each one refunded or not refunded.', 'path': '/command/#sales'}], e['rs_needs'])
+      'detail': T3.replace('4 refunds', '5 refunds') + ' Then mark each one refunded or not refunded.', 'path': '/command/#store/stuckref'}], e['rs_needs'])
 check('resolve: owners only', e['rv_mgr'][0] == 403, e['rv_mgr'])
 check('resolve: bad input', e['rv_bad'][0] == 400 and e['rv_none'][0] == 400 and e['rv_badid'][0] == 400 and e['rv_long'] == 400, (e['rv_bad'], e['rv_none'], e['rv_badid']))
 check('resolve: not found / not stuck', e['rv_404'] == (404, {'error': 'Not found'}) and e['rv_fresh'] == (409, {'error': 'This refund is still going. Wait a couple of minutes.'})
