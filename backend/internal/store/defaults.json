@@ -160,6 +160,8 @@
  "mileage_rate_cents": "70",
  "mileage_round_trip": "1",
  "min_wage_cents": "0",
+ "minor_break_after_hours": "5",
+ "minor_break_min": "30",
  "minor_day_hours": "8",
  "minor_latest_end": "22:00",
  "minor_week_hours": "40",

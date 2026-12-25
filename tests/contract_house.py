@@ -1,6 +1,9 @@
 from contractlib import *
-from tablekit import pg
-TICKET = pg('SELECT code FROM tickets ORDER BY id LIMIT 1')  # event ticket from tests/fresh_data.py
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
+from tablekit import pg, sqlite
+# Event ticket from tests/fresh_data.py: one code after fresh.sh's copy, one per server when each made its own (freshkit).
+TICKET = pg('SELECT code FROM tickets ORDER BY id LIMIT 1')
+TICKET_N = sqlite('SELECT code FROM tickets ORDER BY id LIMIT 1')[0]['code']
 JN, JG = '/tmp/j5_n', '/tmp/j5_g'; SN, SG = '/tmp/j5_sn', '/tmp/j5_sg'
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', SN); login(G, '5791', SG)
 
@@ -17,7 +20,7 @@ def same(label, a, b, exact=False):
     elif a[0] >= 400: check(f'{label}: same error', a[1] == b[1], (a[1], b[1]))
 
 for p in ['/api/staff/checklists', '/api/staff/checklists?day=2026-11-02', '/api/staff/temps', '/api/staff/inspection-log', '/api/staff/inspection-log?from=2026-10-01&to=2026-11-30',
-          '/api/public/events', '/api/staff/events', '/api/staff/events/1/attendees', f'/api/e/{TICKET}', '/api/e/nope', '/api/staff/deposits',
+          '/api/public/events', '/api/staff/events', '/api/staff/events/1/attendees', '/api/e/nope', '/api/staff/deposits',
           '/api/staff/deposits?from=2026-10-01&to=2026-11-20', '/api/staff/menu-engineering', '/api/staff/menu-engineering?days=180', '/api/staff/prep', '/api/staff/prep?date=2026-11-28']:
     same_get(p, JN, JG)
 same_get('/api/staff/checklists', SN, SG, 'checklists as staff')
@@ -25,7 +28,10 @@ same_get('/api/staff/deposits', SN, SG, 'deposits as staff')
 for p in ['/api/staff/deposits?from=2026-10-01&to=2026-11-20', '/api/staff/menu-engineering', '/api/staff/prep?date=2026-11-28', '/api/staff/inspection-log?from=2026-10-01&to=2026-11-20',
           '/api/staff/events/1/attendees']:
     same(f'{p} values', *both('GET', p), exact=True)
-a, b = both('GET', f'/api/e/{TICKET}'); a[1].pop('svg'); b[1].pop('svg'); same('ticket page values (svg aside)', a, b, exact=True)
+a, b = pair('GET', f'/api/e/{TICKET_N}', f'/api/e/{TICKET}')
+check('ticket page: status 200', a[0] == b[0] == 200, (a[0], b[0]))
+d = diff(shape(a[1]), shape(b[1])); check('ticket page: same shape', not d, d)
+a[1].pop('svg'); b[1].pop('svg'); same('ticket page values (svg aside)', a, b, exact=True)
 
 # checklists
 same('template bad', *both('POST', '/api/staff/checklist-templates', {'name': '', 'kind': 'x', 'items': [], 'dueTime': '9'}))

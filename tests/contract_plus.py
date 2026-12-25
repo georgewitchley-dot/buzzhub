@@ -1,5 +1,6 @@
 """plus.js contract: happy hour, specials, combos, display, recipe cards, training, price watch, timers, goals, contests."""
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG = '/tmp/j4p_n', '/tmp/j4p_g'
 login(N, '8642', JN); login(G, '8642', JG)
 SN, SG = '/tmp/j4p_sn', '/tmp/j4p_sg'

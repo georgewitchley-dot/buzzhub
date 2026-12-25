@@ -60,6 +60,15 @@ func sideworkDaysQ(v string, def, max int) int {
 }
 
 // sideworkNumOr is Number(s) || def.
+// sideworkBreakReason is the plain reason a long shift needs a break: "Under 18: needs a 30-minute break after 5 hours".
+func sideworkBreakReason(minor bool, need, limit float64) string {
+	lead := "Needs"
+	if minor {
+		lead = "Under 18: needs"
+	}
+	return lead + " a " + fmtJSNum(need) + "-minute break after " + fmtJSNum(limit) + " hours"
+}
+
 func sideworkNumOr(s string, def float64) float64 {
 	n, ok := huddleJSNumber(s)
 	if !ok || math.IsNaN(n) || n == 0 {
@@ -1005,6 +1014,20 @@ func (a *App) registerSidework(rt *router) {
 			}
 			return t.In(loc).Format("15:04")
 		}
+		// Staff under 18 on the shift date follow their own break rule (minor_break_after_hours, 0 = off, and minor_break_min).
+		minorAfter := 0.0
+		if ma, ok := huddleJSNumber(s["minor_break_after_hours"]); ok && !math.IsNaN(ma) && !math.IsInf(ma, 0) && ma > 0 {
+			minorAfter = ma
+		}
+		minorMin := sideworkNumOr(s["minor_break_min"], 30)
+		births := map[int64]string{}
+		mrows, err := c.All(`SELECT user_id, birth_date FROM minor_staff`)
+		if err != nil {
+			return err
+		}
+		for _, m := range mrows {
+			births[i64(m["user_id"])] = str(m["birth_date"])
+		}
 		rows, err := c.All(`SELECT s.id, s.user_id, s.clock_in, s.clock_out, s.break_minutes, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NOT NULL AND s.clock_in >= ? ORDER BY s.clock_in DESC, s.id DESC`, since)
 		if err != nil {
 			return err
@@ -1051,19 +1074,25 @@ func (a *App) registerSidework(rt *router) {
 		long := 0
 		for _, r := range rows {
 			hours := upkeepMinutesBetween(str(r["clock_in"]), str(r["clock_out"])) / 60
-			if !(hours > after) {
+			uid := i64(r["user_id"])
+			date := str(sideworkLocalDateOf(r["clock_in"], tz))
+			b, isMinor := births[uid]
+			minor := minorAfter > 0 && isMinor && backbarAgeOn(b, date) < 18
+			limit, need := after, minM
+			if minor {
+				limit, need = minorAfter, minorMin
+			}
+			if !(hours > limit) {
 				continue
 			}
 			long++
 			brk := i64(r["break_minutes"])
-			uid := i64(r["user_id"])
 			x := by[uid]
 			if x == nil {
 				x = &agg{id: uid, name: str(r["name"])}
 				by[uid] = x
 				order = append(order, x)
 			}
-			date := str(sideworkLocalDateOf(r["clock_in"], tz))
 			wk := weekOf(date)
 			w := weeks[wk]
 			if w == nil {
@@ -1080,7 +1109,7 @@ func (a *App) registerSidework(rt *router) {
 			x.shifts++
 			w.long++
 			p.shifts++
-			if float64(brk) < minM {
+			if float64(brk) < need {
 				x.miss++
 				w.miss++
 				p.miss++
@@ -1090,7 +1119,8 @@ func (a *App) registerSidework(rt *router) {
 				}
 				if len(missed) < 200 {
 					missed = append(missed, M{"shiftId": r["id"], "userId": r["user_id"], "name": r["name"], "date": date, "start": clockOf(r["clock_in"]), "end": clockOf(r["clock_out"]),
-						"endDate": sideworkLocalDateOf(r["clock_out"], tz), "weekStart": wk, "hours": sideworkR1(hours), "breakMinutes": brk, "problem": problem})
+						"endDate": sideworkLocalDateOf(r["clock_out"], tz), "weekStart": wk, "hours": sideworkR1(hours), "breakMinutes": brk, "problem": problem, "minor": minor,
+						"reason": sideworkBreakReason(minor, need, limit)})
 				}
 			}
 		}
@@ -1104,7 +1134,7 @@ func (a *App) registerSidework(rt *router) {
 		if days%7 == 0 {
 			weeksOut = days / 7
 		}
-		return c.JSON(M{"days": days, "weeks": weeksOut, "from": from, "to": today, "afterHours": after, "minMinutes": minM, "longShifts": long, "missed": missed,
+		return c.JSON(M{"days": days, "weeks": weeksOut, "from": from, "to": today, "afterHours": after, "minMinutes": minM, "minorAfterHours": minorAfter, "minorMinMinutes": minorMin, "longShifts": long, "missed": missed,
 			"byPerson": sortAgg(order), "byWeek": byWeek})
 	})
 

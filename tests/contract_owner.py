@@ -2,8 +2,9 @@
 call server, weekly report, languages, supplier bills. Needs NODE_DB / PG like contract_growth.py."""
 import os, sqlite3, subprocess, base64
 from contractlib import *
-NODE_DB = os.environ.get('NODE_DB', '/tmp/bhm/buzzhub.db')
-PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d merged').split()
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
+NODE_DB = os.environ.get('NODE_DB', os.environ.get('DATA', '/tmp/bhm') + '/buzzhub.db')  # DATA / PGDB as in tablekit.py
+PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d ' + os.environ.get('PGDB', 'merged')).split()
 def node_sql(q):
     db = sqlite3.connect(NODE_DB, timeout=10); rows = db.execute(q).fetchall(); db.commit(); db.close(); return rows
 def pg_sql(q):
@@ -129,10 +130,12 @@ for act in ['tips.role', 'log.add', 'equipment.add', 'equipment.issue', 'equipme
     same_rows(f'audit {act} the same', f"SELECT user_name, detail FROM audit WHERE action = '{act}' ORDER BY id DESC LIMIT 2")
 
 # call-server button
-tok = node_sql("SELECT qr_token FROM tables WHERE qr_token IS NOT NULL ORDER BY id LIMIT 1")[0][0]
+# The table's QR token: the same on both after fresh.sh's copy, one per server when each made its own (freshkit).
+TOKQ = "SELECT qr_token FROM tables WHERE qr_token IS NOT NULL ORDER BY id LIMIT 1"
 both_sql("UPDATE table_calls SET ack_at = datetime('now') WHERE ack_at IS NULL")
 res = {}
 for base, jar, lab in [(N, jn, 'node'), (G, jg, 'go')]:
+    tok = (node_sql(TOKQ) if lab == 'node' else pg_sql(TOKQ))[0][0]
     r = [call(base, 'POST', f'/api/t/{tok}/call', {'kind': 'dance'}), call(base, 'POST', '/api/t/AAAAAAAAAAAAAAAA/call', {'kind': 'water'}),
          call(base, 'POST', '/api/t/short/call', {'kind': 'water'}), call(base, 'POST', f'/api/t/{tok}/call', {'kind': 'water'}),
          call(base, 'POST', f'/api/t/{tok}/call', {'kind': 'water'}), call(base, 'POST', f'/api/t/{tok}/call', {'kind': 'check'})]
@@ -143,7 +146,7 @@ for base, jar, lab in [(N, jn, 'node'), (G, jg, 'go')]:
     res[lab] = r
 for i, (a, b) in enumerate(zip(res['node'], res['go'])): check(f'table call #{i}: same answer', a == b, (a, b))
 both_sql("UPDATE settings SET value = '0' WHERE key = 'table_calls'")
-a, b = call(N, 'POST', f'/api/t/{tok}/call', {'kind': 'help'}), call(G, 'POST', f'/api/t/{tok}/call', {'kind': 'help'})
+a, b = call(N, 'POST', f'/api/t/{node_sql(TOKQ)[0][0]}/call', {'kind': 'help'}), call(G, 'POST', f'/api/t/{pg_sql(TOKQ)[0][0]}/call', {'kind': 'help'})
 check('table calls off: same answer', a == b, (a, b))
 both_sql("UPDATE settings SET value = '1' WHERE key = 'table_calls'")
 

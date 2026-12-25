@@ -299,6 +299,11 @@ export function MinorsPanel({ f, setF }: { f?: any; setF?: any }) {
         <F label="Most hours a week"><input className="input" type="number" min={1} max={80} value={f.minor_week_hours} onChange={(e) => setF({ ...f, minor_week_hours: e.target.value })} /></F>
         <F label="Latest finish"><input className="input" type="time" value={f.minor_latest_end} onChange={(e) => setF({ ...f, minor_latest_end: e.target.value })} /></F>
       </div>
+      <div className="row">
+        <F label="Break needed after (hours, 0 = off)"><input className="input" type="number" min={0} max={12} step={0.5} value={f.minor_break_after_hours} onChange={(e) => setF({ ...f, minor_break_after_hours: e.target.value })} /></F>
+        <F label="Break length (minutes)"><input className="input" type="number" min={10} max={120} value={f.minor_break_min} onChange={(e) => setF({ ...f, minor_break_min: e.target.value })} /></F>
+      </div>
+      <span className="dim" style={{ fontSize: 12.5 }}>Missed meal breaks checks staff under 18 against this break rule instead of the adult one.</span>
       <span className="dim" style={{ fontSize: 12.5 }}>Check your state's rules. School-week limits are often lower. These are warnings on the schedule, not blocks.</span>
     </div></section>
   );
