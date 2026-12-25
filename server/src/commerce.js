@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, runIn, currentSlug, locationExists } from './db.js';
 import { pushToGuest, pushToUsers, emailEnabled, emailGuest } from './notify.js';
+import { providerBase } from './fakeproviders.js';
 
 registerSchema((db) => {
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
@@ -48,7 +49,7 @@ export const stripeStatus = () => ({ cardsEnabled: stripeEnabled(), webhook: Boo
 export async function stripe(method, path, form) {
   let r;
   try {
-    r = await fetch(`https://api.stripe.com/v1${path}`, { method, headers: { Authorization: `Bearer ${STRIPE_KEY}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), 'Stripe-Version': '2024-06-20' }, body: form ? new URLSearchParams(form) : undefined });
+    r = await fetch(`${providerBase('STRIPE_API_BASE', 'https://api.stripe.com', STRIPE_KEY.startsWith('sk_test_'))}/v1${path}`, { method, headers: { Authorization: `Bearer ${STRIPE_KEY}`, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), 'Stripe-Version': '2024-06-20' }, body: form ? new URLSearchParams(form) : undefined });
   } catch { const e = new Error("Couldn't reach the card processor. Please try again or pay your server."); e.status = 502; throw e; }
   const data = await r.json();
   if (!r.ok) { const e = new Error(data.error?.message || 'Card payments are not available right now'); e.status = 502; throw e; }

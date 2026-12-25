@@ -79,6 +79,13 @@ Other PINs in the tests (5761–5799) belong to users the tests create themselve
 `run_all.sh` starts them with `STRIPE_WEBHOOK_SECRET=whsec_ct SQUARE_WEBHOOK_SIGNATURE_KEY=sqk_ct
 PUBLIC_URL=http://hook.test` for that file (`fresh.sh` passes the environment on to both servers).
 
+`contract_lane_b13.py` runs a fake Stripe / Square / PayPal on `127.0.0.1:18122` (`FAKE_PAY_PORT`) and
+needs both servers started with the TEST-ONLY provider override (`BUZZHUB_TEST_PROVIDERS=1`, test keys,
+`SQUARE_ENVIRONMENT=sandbox`, `PAYPAL_ENVIRONMENT=sandbox` and `STRIPE_API_BASE` / `SQUARE_API_BASE` /
+`PAYPAL_API_BASE` pointing at it); `run_all.sh` does that for that file. The override is refused (and
+logged) on a production or Railway server, with live keys, or for any address other than localhost /
+127.0.0.1: see `server/src/fakeproviders.js`.
+
 ## When a check fails
 
 The Node server is live, so it is the reference: normally the Go side is changed to match. If Node

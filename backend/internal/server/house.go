@@ -40,7 +40,7 @@ func houseStripe(method, path string, form url.Values) (map[string]any, error) {
 	} else {
 		body = strings.NewReader("")
 	}
-	req, err := http.NewRequest(method, "https://api.stripe.com/v1"+path, body)
+	req, err := http.NewRequest(method, stripeAPIBase()+"/v1"+path, body)
 	if err != nil {
 		return nil, fail(502, "Couldn't reach the card processor. Please try again or pay your server.")
 	}
