@@ -85,6 +85,8 @@ import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { every } from './autopilot.js';
 import { stripeEnabled } from './commerce.js';
 import { squareEnabled, paypalEnabled } from './payments.js';
+import { quoteSeen, quoteAcceptedSeen, quoteViewOf } from './quoteseen.js';
+import { userFromToken, SESSION_COOKIE } from './security.js';
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS catering_holds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, event_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'held',
@@ -273,7 +275,7 @@ function holdView(h, today = localToday()) {
     depositWarnedAt: h.deposit_warned_at || null,
     clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null,
     accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today),
-    quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1 };
+    quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1, ...quoteViewOf(h.id) };
 }
 /** How many days a quote stays valid after it was sent (0 = never expires). */
 export function quoteValidDays() {
@@ -719,7 +721,7 @@ export function registerCaterHold({ app, staff, h }) {
     } else if (v.payLink) lines.push('', `Pay the ${v.payPart} of ${usd(v.payCents)} online with the button below.`);
     const message = `Hi ${v.client.name || 'there'},\n\nHere is your ${word} ${v.number} for ${x.name} on ${dayLabel(x.event_date)}.\n\n${lines.join('\n')}\n\n`
       + `Questions? Just reply${v.business.phone ? ` or call us at ${v.business.phone}` : ''}.`;
-    const r = await emailGuest(v.client.email, { businessName: s.business_name, subject: `${word[0].toUpperCase()}${word.slice(1)} ${v.number}: ${x.name}`, message,
+    const r = await emailGuest(v.client.email, { kind: 'catering-quote', businessName: s.business_name, subject: `${word[0].toUpperCase()}${word.slice(1)} ${v.number}: ${x.name}`, message,
       link: onQuote ? v.quoteLink : v.payLink || h.publicBase(req), accent: s.accent, button: onQuote ? 'See and accept the quote' : v.payLink ? `Pay the ${v.payPart}` : 'Visit us' }).catch(() => ({ ok: false }));
     if (!r?.ok) throw err("The email couldn't be sent. Try again in a minute.", 502);
     audit(req.user, 'catering.invoice_email', `${x.name} (${x.event_date}): ${word} ${v.number} emailed to the client`, clientIp(req));
@@ -909,7 +911,10 @@ export function registerCaterHold({ app, staff, h }) {
     const x = byQuote(req.params.token);
     if (!x) throw err('This quote link is not valid. Ask us for a new one.', 404);
     res.set('Cache-Control', 'no-store');
-    res.json(quotePublic(x, h.publicBase(req)));
+    // what the client saw is kept to show "What changed since you last looked" next time; signed-in staff are not recorded
+    let staffer = false;
+    try { staffer = Boolean(req.cookies?.[SESSION_COOKIE] && userFromToken(req.cookies[SESSION_COOKIE])); } catch { staffer = false; }
+    res.json(quoteSeen(x.id, quotePublic(x, h.publicBase(req)), !staffer));
   });
   app.post('/api/catering-quote/:token/accept', publicLimiter, (req, res) => {
     const x = byQuote(req.params.token);
@@ -934,7 +939,7 @@ export function registerCaterHold({ app, staff, h }) {
     audit(null, 'catering.accept', `${x.name} (${x.event_date}): quote ${again ? 'accepted again' : 'accepted'} by ${name} for ${usd(total)}${again ? ` (it was ${usd(x.accepted_total_cents)} when last accepted)` : ''}`, ip);
     notifyStaff('menu');
     h.alertOwners?.(`${getSettings().business_name}: quote accepted`, `${name} accepted the quote for ${x.name} on ${dayLabel(x.event_date)} for ${usd(total)}${again ? ` (the total changed from ${usd(x.accepted_total_cents)} since they last accepted)` : ''}.`, `cat-accept-${x.id}`);
-    res.json(quotePublic(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id), h.publicBase(req)));
+    res.json(quoteAcceptedSeen(x.id, quotePublic(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id), h.publicBase(req))));
   });
   const PAID_BY = { card: 'card', paypal: 'PayPal', venmo: 'Venmo', cashapp: 'Cash App', paypalme: 'PayPal', zelle: 'Zelle' };
   h.payHooks = h.payHooks || {};

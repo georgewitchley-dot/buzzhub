@@ -198,7 +198,7 @@ func (a *App) registerGrowth(rt *router) {
 			body := fmt.Sprintf("Thanks for coming in, %s. How was everything? It takes 10 seconds.", growthSplitFirst(str(f["name"])))
 			c.a.pushToGuest(c.Ctx, c.Tx, i64(f["guest_id"]), M{"title": s["business_name"], "body": body, "tag": "feedback", "url": "/f/" + str(f["token"])})
 			if truthy(f["email"]) && emailEnabled() {
-				_, _ = emailGuest(str(f["email"]), emailMsg{BusinessName: s["business_name"], Subject: "How was your visit?", Message: body, Link: c.a.cfg.PublicURL + "/f/" + str(f["token"]), Accent: s["accent"]})
+				_, _ = emailGuest(str(f["email"]), emailMsg{Kind: "visit-feedback", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "How was your visit?", Message: body, Link: c.a.cfg.PublicURL + "/f/" + str(f["token"]), Accent: s["accent"]})
 			}
 		}
 		return nil

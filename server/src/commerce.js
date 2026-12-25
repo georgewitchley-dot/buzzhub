@@ -240,7 +240,7 @@ export function registerCommerce({ app, staff, io, h }) {
   async function emailCard(card, cents) {
     const s = getSettings();
     if (!card.email || !emailEnabled()) return;
-    await emailGuest(card.email, { businessName: s.business_name, subject: 'Your gift card', message: `Here's your ${s.business_name} gift card for $${(cents / 100).toFixed(2)}. Code: ${card.code}. Show this code when you pay.`, link: `${process.env.PUBLIC_URL || ''}/gift${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`, accent: s.accent }).catch(() => {});
+    await emailGuest(card.email, { kind: 'gift-card', businessName: s.business_name, subject: 'Your gift card', message: `Here's your ${s.business_name} gift card for $${(cents / 100).toFixed(2)}. Code: ${card.code}. Show this code when you pay.`, link: `${process.env.PUBLIC_URL || ''}/gift${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`, accent: s.accent }).catch(() => {});
   }
 
   staff.get('/giftcards', requireAuth('manager'), (req, res) => {

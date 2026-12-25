@@ -127,6 +127,7 @@ export function SalesTax() {
       </PageHead>
       {err && <div className="panel empty"><b>{err}</b></div>}
       <TaxFiling />
+      <AccountantPack />
       {d && <>
         <div className="print-only" style={{ marginBottom: 8 }}><b>{settings.business_name}</b>: sales tax, {monthName(d.from)} to {monthName(d.to)}</div>
         <div className="kpis" style={{ marginBottom: 18 }}>
@@ -196,6 +197,64 @@ function TaxFiling() {
               <td>{owner && p.ended && !p.filed && <button className="btn sm" onClick={() => filed(p)}>Mark as filed</button>}</td></tr>)}</tbody></table>}
         </>}
       </div>
+    </section>
+  );
+}
+
+/* Monthly accountant summary (round 59, owners): the accountant's email, on/off, a preview of last month's email and
+   "Send now". GET /staff/accountant-pack?month=, POST /staff/accountant-pack. The numbers go in the email as plain tables
+   (no attachments), with links to the spreadsheets, which need a sign-in. */
+function AccountantPack() {
+  const toast = useToast();
+  const { settings, reloadSettings, user } = useCC() as any; const cur = settings.currency;
+  const owner = user?.role === 'owner';
+  const [month, setMonth] = useState('');
+  const [d, reload] = useLive(['orders', 'emails'], () => (owner ? api(`/staff/accountant-pack${month ? `?month=${month}` : ''}`).catch(() => null) : Promise.resolve(null)), [month, owner, settings.accountant_email, settings.accountant_pack]);
+  const [email, setEmail] = useState<string | null>(null);
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!owner) return null;
+  const save = async (body: any) => {
+    try { await api('/staff/settings', { method: 'PUT', body }); toast('Saved.', 'ok'); setEmail(null); reloadSettings?.(); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const send = async () => {
+    if (!d || !confirm(`Email the ${d.label} summary to ${settings.accountant_email} now?`)) return;
+    setBusy(true);
+    try { await api('/staff/accountant-pack', { method: 'POST', body: { month: d.month } }); toast('Sent to your accountant.', 'ok'); reload(); } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const on = settings.accountant_pack === '1';
+  const val = email ?? (settings.accountant_email || '');
+  return (
+    <section className="panel no-print" style={{ marginBottom: 18 }}>
+      <div className="panel-h"><h3 className="grow">Monthly summary for your accountant</h3>
+        <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={on} disabled={!settings.accountant_email} onChange={(e) => save({ accountant_pack: e.target.checked ? '1' : '0' })} />Email it on the 1st</label>
+      </div>
+      <div className="panel-b stack">
+        <span className="muted">On the 1st of each month we email your accountant one summary of the month before: sales after discounts, sales tax, refunds, tips, payroll and catering.</span>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <input className="input grow" type="email" placeholder="Accountant's email" value={val} onChange={(e) => setEmail(e.target.value)} maxLength={200} aria-label="Accountant's email" />
+          {email !== null && email.trim() !== (settings.accountant_email || '') && <button className="btn primary" onClick={() => save({ accountant_email: email.trim() })}>Save</button>}
+        </div>
+        {d && <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input className="input" type="month" style={{ width: 160 }} value={d.month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" />
+          <div className="grow" style={{ fontSize: 14 }}>
+            <b>{d.label}:</b> sales after discounts {money(d.sales.netCents, cur)}, tax {money(d.tax.taxCents, cur)}, payroll {money(d.payroll.totalCents, cur)}
+            <div className="dim" style={{ fontSize: 12.5 }}>{d.sent ? (d.sent.status === 'sent' ? `Sent to ${d.sent.to} ${d.sent.auto ? 'automatically' : `by ${d.sent.by || 'an owner'}`}.` : `Last try failed: ${d.sent.error}. See Sent emails.`) : 'Not sent yet.'}</div>
+          </div>
+          <button className="btn" onClick={() => setShow(true)}>Preview</button>
+          <button className="btn primary" disabled={busy || !settings.accountant_email || !d.emailEnabled} onClick={send}>{busy ? 'Sending…' : 'Send now'}</button>
+        </div>}
+        {d && !d.emailEnabled && <span className="dim" style={{ fontSize: 12.5 }}>Email is not set up yet. Add the email (SMTP) settings in Railway to send it.</span>}
+      </div>
+      {show && d && <Modal title={d.subject} onClose={() => setShow(false)} width={640}>
+        <div className="stack">
+          <div className="dim" style={{ fontSize: 13 }}>To: {settings.accountant_email || 'add an email first'}</div>
+          <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12.5, maxHeight: 420, overflow: 'auto', margin: 0 }}>{d.text}</pre>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{d.downloads.map((x: any) => <a key={x.path} className="btn sm" href={x.path}>{x.label} (CSV)</a>)}</div>
+          <span className="dim" style={{ fontSize: 12.5 }}>{d.note}</span>
+        </div>
+      </Modal>}
     </section>
   );
 }

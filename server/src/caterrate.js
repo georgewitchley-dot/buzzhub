@@ -71,7 +71,7 @@ async function reviewAskSweep(mail) {
     AND f.review_sent_at IS NULL AND f.rating >= 4 AND h.client_email <> '' AND f.responded_at >= ? ORDER BY f.responded_at, f.hold_id`).all(oldest);
   for (const x of wait) {
     const m = reviewAsk(x);
-    const r = await emailGuest(x.client_email, { businessName: s.business_name, subject: m.subject, message: m.message, link: url, accent: s.accent, button: 'Leave us a review' }).catch(() => ({ ok: false }));
+    const r = await emailGuest(x.client_email, { kind: 'catering-review-ask', businessName: s.business_name, subject: m.subject, message: m.message, link: url, accent: s.accent, button: 'Leave us a review' }).catch(() => ({ ok: false }));
     if (!r?.ok) continue;
     db.prepare("UPDATE catering_hold_feedback SET review_sent_at = datetime('now') WHERE hold_id = ?").run(x.hold_id);
     audit(null, 'catering.review_ask', `${x.name} (${x.event_date}): asked the client for a review by email`, null);
@@ -102,7 +102,7 @@ export async function feedbackSweep(base, today = localToday()) {
       AND h.client_email <> '' AND h.event_date >= ? ORDER BY h.event_date, h.id`).all(addDays(today, -SEND_WINDOW));
     for (const x of wait) {
       const first = firstName(x);
-      const r = await emailGuest(x.client_email, { businessName: s.business_name, subject: `How did we do, ${first}?`,
+      const r = await emailGuest(x.client_email, { kind: 'catering-feedback', businessName: s.business_name, subject: `How did we do, ${first}?`,
         message: `Hi ${first},\n\nThank you for having us cater ${x.name} on ${dayLabel(x.event_date)}. How did we do? It takes 10 seconds, and it helps a lot.`,
         link: linkOf(base, x.token), accent: s.accent, button: 'Rate your catering' }).catch(() => ({ ok: false }));
       if (!r?.ok) continue;

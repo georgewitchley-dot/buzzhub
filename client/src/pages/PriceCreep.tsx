@@ -1,5 +1,7 @@
 // Suppliers raising prices (Purchasing > Price watch): per supplier, the items that cost more on the last delivery than
 // on the first one in the period, the average rise weighted by spend and what it adds a month (GET /suppliers/price-creep).
+// Questions sent to suppliers about their prices are listed with "Record their answer": what they said and the prices they
+// agreed to, which go on the supplier's contract so a delivery charged more is flagged (POST /suppliers/price-questions/:id/answer).
 import { Fragment, useState } from 'react';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
@@ -14,7 +16,23 @@ export function PriceCreep() {
   // Ask a supplier about its price rises: preview the email, add a note, send (POST /suppliers/:id/price-question)
   const [ask, setAsk] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [qs, reloadQs] = useLive(['menu', 'purchasing'], () => api('/staff/suppliers/price-questions'), []);
+  const [ans, setAns] = useState<any>(null);
   if (!d) return null;
+  const openAnswer = (q: any) => {
+    const sup = d.suppliers.find((s: any) => s.supplierId === q.supplierId);
+    const items = (sup?.lines || []).map((l: any) => ({ ingredientId: l.ingredientId, name: l.name, unit: l.unit, on: Boolean(l.up), price: (l.lastCents / 100).toFixed(2), until: '' }));
+    setAns({ q, text: '', items });
+  };
+  const saveAnswer = async () => {
+    setBusy(true);
+    try {
+      const prices = ans.items.filter((i: any) => i.on).map((i: any) => ({ ingredientId: i.ingredientId, agreedCents: Math.round(Number(i.price) * 100), until: i.until || undefined }));
+      const r = await api(`/staff/suppliers/price-questions/${ans.q.id}/answer`, { method: 'POST', body: { answer: ans.text, prices } });
+      toast(r.text, 'ok'); setAns(null); reloadQs(); reload();
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  const setItem = (k: number, patch: any) => setAns({ ...ans, items: ans.items.map((x: any, i: number) => (i === k ? { ...x, ...patch } : x)) });
   const preview = async (s: any, note = '') => {
     try {
       const p = await api(`/staff/suppliers/${s.supplierId}/price-question`, { method: 'POST', body: { preview: true, days, note: note || undefined } });
@@ -99,6 +117,33 @@ export function PriceCreep() {
             <input className="input" type="number" min={0} max={100} style={{ width: 70, height: 26 }} value={pct} onChange={(e) => setPct(e.target.value)} />
             <button className="btn sm primary" onClick={savePct}>Save</button><button className="btn sm ghost" onClick={() => setPct(null)}>Cancel</button></span>}
         {' '}{d.thresholdPct > 0 && <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={checkNow}>Send alerts now</button>}</div>
+      {qs?.questions?.length > 0 && <div className="panel-b" style={{ paddingTop: 4 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 4 }}>Questions you sent about prices</div>
+        <table className="list"><tbody>{qs.questions.slice(0, 10).map((q: any) => (
+          <tr key={q.id}><td><b>{q.supplier}</b><div className="dim" style={{ fontSize: 12 }}>Asked {day(q.askedOn)} about {q.items} item{q.items === 1 ? '' : 's'}</div></td>
+            <td style={{ fontSize: 13 }}>{q.answered ? <><div>{q.answer}</div>
+              {q.prices.length > 0 && <div className="dim" style={{ fontSize: 12 }}>Agreed: {q.prices.map((p: any) => `${p.name} ${c2(p.agreedCents)}${p.unit ? ` / ${p.unit}` : ''} until ${day(p.until)}`).join(', ')}</div>}
+              <div className="dim" style={{ fontSize: 11.5 }}>Recorded {day(q.answeredOn)}{q.answeredBy ? ` by ${q.answeredBy}` : ''}</div></> : <span className="dim">No answer recorded yet</span>}</td>
+            <td style={{ textAlign: 'right' }}>{!q.answered && <button className="btn sm ghost" onClick={() => openAnswer(q)}>Record their answer</button>}</td></tr>
+        ))}</tbody></table></div>}
+      {ans && <Modal title={`What did ${ans.q.supplier} say?`} onClose={() => setAns(null)} width={600}>
+        <div className="stack" style={{ gap: 10 }}>
+          <label className="field"><span>Their answer</span>
+            <textarea className="input" rows={3} maxLength={2000} value={ans.text} onChange={(e) => setAns({ ...ans, text: e.target.value })} placeholder="They will keep tomatoes at $2.10 until the end of March." /></label>
+          {ans.items.length > 0 && <>
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>Prices they agreed to (optional)</div>
+            <div className="dim" style={{ fontSize: 12.5 }}>Tick each item they agreed a price for. It goes on their contract, and a delivery charged more than that is flagged. Leave the date empty for a year.</div>
+            <table className="list"><thead><tr><th /><th>Item</th><th>Agreed price</th><th>Until</th></tr></thead><tbody>
+              {ans.items.map((it: any, k: number) => (
+                <tr key={it.ingredientId}><td><input type="checkbox" checked={it.on} onChange={(e) => setItem(k, { on: e.target.checked })} /></td><td>{it.name}</td>
+                  <td><input className="input" type="number" min={0} step="0.01" style={{ width: 90 }} disabled={!it.on} value={it.price} onChange={(e) => setItem(k, { price: e.target.value })} /> {it.unit ? `/ ${it.unit}` : ''}</td>
+                  <td><input className="input" type="date" disabled={!it.on} value={it.until} onChange={(e) => setItem(k, { until: e.target.value })} /></td></tr>
+              ))}</tbody></table></>}
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button className="btn ghost" onClick={() => setAns(null)}>Cancel</button>
+            <button className="btn primary" disabled={!ans.text.trim() || busy} onClick={saveAnswer}>{busy ? 'Saving…' : 'Save'}</button></div>
+        </div>
+      </Modal>}
       {ask && <Modal title={`Ask ${ask.s.name} about their prices`} onClose={() => setAsk(null)} width={560}>
         <div className="stack" style={{ gap: 10 }}>
           <div style={{ fontSize: 13.5 }}>{ask.to ? <>To: <b>{ask.to}</b></> : <span style={{ color: 'var(--bad)' }}>This supplier has no email on file. Add one in Purchasing, Suppliers, or copy the message below and send it yourself.</span>}</div>

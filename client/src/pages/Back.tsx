@@ -8,6 +8,7 @@ import { PaymentCosts } from './Field';
 import { MenuEngineering } from './House';
 import { PriceWatch } from './Plus';
 import { PriceCreep } from './PriceCreep';
+import { SupplierScorecard } from './SupplierScorecard';
 import { Nutrition } from './Owner';
 import { PriceCompare } from './Smart';
 import { Transfers } from './Desk';
@@ -156,7 +157,9 @@ function NewPoModal({ data, po, currency, onClose }: { data?: any; po?: any; cur
 function ReceiveModal({ po, currency, onClose }: { po?: any; currency?: any; onClose?: any; }) {
   const toast = useToast();
   const [lines, setLines] = useState(po.lines.map((l) => ({ lineId: l.id, name: l.name, unit: l.unit, qty: String(l.qty), cost: (l.cost_cents / 100).toFixed(2) })));
-  const save = async () => { try { await api(`/staff/purchase-orders/${po.id}/receive`, { method: 'POST', body: { lines: lines.map((l) => ({ lineId: l.lineId, qty: num(l.qty), costCents: r2(num(l.cost) * 100) })) } }); toast('Delivery received. Stock updated.', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  const save = async () => { try { const r = await api(`/staff/purchase-orders/${po.id}/receive`, { method: 'POST', body: { lines: lines.map((l) => ({ lineId: l.lineId, qty: num(l.qty), costCents: r2(num(l.cost) * 100) })) } });
+    // a line charged above a price the supplier agreed to (Supplier contracts) is flagged
+    if (r.overContractText) toast(`Delivery received. ${r.overContractText}`, 'err'); else toast('Delivery received. Stock updated.', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
   return (
     <Modal title={`Receive order ${po.id} from ${po.supplier?.name}`} onClose={onClose} width={560}>
       <p className="muted" style={{ margin: 0, fontSize: 14 }}>Enter what actually arrived and what it cost per unit. Stock and costs update for food cost.</p>
@@ -220,7 +223,7 @@ export function Purchasing() {
           ))}</tbody></table></section>
       )}
       {tab === 'eng' && <MenuEngineering />}
-      {tab === 'watch' && <><PriceCreep /><PriceWatch /></>}
+      {tab === 'watch' && <><PriceCreep /><SupplierScorecard /><PriceWatch /></>}
       {tab === 'nutrition' && <Nutrition />}
       {tab === 'compare' && <PriceCompare />}
       {tab === 'transfers' && <Transfers />}

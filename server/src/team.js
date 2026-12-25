@@ -147,7 +147,7 @@ export function registerTeam({ app, staff, h }) {
       const r = await pushToCustomer(c.id, { title: `${s.business_name}: ${b.title}`, body, tag: `campaign-${id}`, url }).catch(() => 0);
       if (r?.sent) { pushed += 1; reached.add(c.id); }
       if (b.email && emailEnabled()) {
-        const sent = await emailGuest(c.email, { businessName: s.business_name, subject: b.title, message: body, link: `${base}${url}`, accent: s.accent, button: b.link === 'order' ? 'Order now' : b.link === 'gift' ? 'Buy a gift card' : 'Book now', unsubscribe: `${base}/api/unsub/${slug}/${c.id}/${unsubSig(c.id, slug)}?l=${slug}` }).then((x) => x.ok).catch(() => false);
+        const sent = await emailGuest(c.email, { kind: 'campaign', businessName: s.business_name, subject: b.title, message: body, link: `${base}${url}`, accent: s.accent, button: b.link === 'order' ? 'Order now' : b.link === 'gift' ? 'Buy a gift card' : 'Book now', unsubscribe: `${base}/api/unsub/${slug}/${c.id}/${unsubSig(c.id, slug)}?l=${slug}` }).then((x) => x.ok).catch(() => false);
         if (sent) { emailed += 1; reached.add(c.id); }
       }
     }

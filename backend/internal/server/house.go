@@ -413,7 +413,7 @@ func (c *C) houseSendTicket(t, e store.Row, link string) {
 	if q == 1 {
 		pl = ""
 	}
-	_, _ = emailGuest(str(t["email"]), emailMsg{BusinessName: s["business_name"], Subject: "Your tickets: " + str(e["title"]),
+	_, _ = emailGuest(str(t["email"]), emailMsg{Kind: "tickets", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Your tickets: " + str(e["title"]),
 		Message: fmt.Sprintf("Hi %s,\n\nYou're going to %s on %s. %d ticket%s. Show the QR code at the door.", strings.Split(str(t["name"]), " ")[0], str(e["title"]), str(e["starts_local"]), q, pl),
 		Link:    link, Accent: s["accent"], Button: "Show my ticket"})
 }

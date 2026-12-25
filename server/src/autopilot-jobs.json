@@ -504,6 +504,15 @@
   "scope": "account"
  },
  {
+  "run": "accountant pack",
+  "key": "accountant-pack",
+  "name": "Monthly accountant summary",
+  "desc": "When it is on, emails your accountant one summary of last month (sales, sales tax, refunds, tips, payroll and catering) on the 1st.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",
@@ -624,7 +633,7 @@
   "run": "equipment warranty",
   "key": "equipment-warranty",
   "name": "Warranty ending soon",
-  "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free.",
+  "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free. Also tells owners once when a machine's repairs or age say it may be worth replacing.",
   "every": "1h",
   "group": "Safety and upkeep",
   "scope": "account"
@@ -653,6 +662,15 @@
   "name": "Clear old buzzer links",
   "desc": "Removes phone notification links for guests who left over a day ago.",
   "every": "1h",
+  "group": "Housekeeping",
+  "scope": "account"
+ },
+ {
+  "run": "sent emails cleanup",
+  "key": "sent-emails-cleanup",
+  "name": "Clear old sent emails",
+  "desc": "Deletes the sent emails log after 90 days.",
+  "every": "6h",
   "group": "Housekeeping",
   "scope": "account"
  },

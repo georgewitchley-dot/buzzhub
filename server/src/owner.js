@@ -10,6 +10,7 @@ import { every } from './autopilot.js';
 import { heldMap } from './caterhold.js';
 import { reportExtras, extrasText } from './otweeks.js';
 import { warrantyFields, warrantyRepairText } from './warranty.js';
+import { equipReplaceFields, replaceSweep, claimsFor } from './equipcare.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -50,6 +51,9 @@ CREATE TABLE IF NOT EXISTS owner_alerts (key TEXT PRIMARY KEY, at TEXT NOT NULL 
   if (!cols('equipment_events').includes('has_photo')) db.exec('ALTER TABLE equipment_events ADD COLUMN has_photo INTEGER NOT NULL DEFAULT 0');
   // round 58 (warranty.js): what the warranty covers, and the end date owners were last told about
   for (const c of ['warranty_note', 'warranty_warned_for']) if (!cols('equipment').includes(c)) db.exec(`ALTER TABLE equipment ADD COLUMN ${c} TEXT`);
+  // round 59 (equipcare.js): what it cost new, when it was bought, and when owners were told it may be worth replacing
+  if (!cols('equipment').includes('purchase_cents')) db.exec('ALTER TABLE equipment ADD COLUMN purchase_cents INTEGER');
+  for (const c of ['purchased_on', 'replace_warned_at']) if (!cols('equipment').includes(c)) db.exec(`ALTER TABLE equipment ADD COLUMN ${c} TEXT`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -239,15 +243,16 @@ export function registerOwner({ app, staff, io, h }) {
     const next = e.service_every_days && e.last_service ? addDays(e.last_service, e.service_every_days) : null;
     const openIssues = db.prepare("SELECT COUNT(*) n FROM equipment_events WHERE equipment_id = ? AND status = 'open'").get(e.id).n;
     const spent = db.prepare("SELECT COALESCE(SUM(cost_cents),0) c FROM equipment_events WHERE equipment_id = ? AND at > datetime('now','-365 days')").get(e.id).c;
-    return { ...e, nextService: next, dueInDays: next ? daysBetween(localToday(), next) : null, openIssues, spentYearCents: spent, warrantyOk: e.warranty_until ? e.warranty_until >= localToday() : null, ...warrantyFields(e) };
+    return { ...e, nextService: next, dueInDays: next ? daysBetween(localToday(), next) : null, openIssues, spentYearCents: spent, warrantyOk: e.warranty_until ? e.warranty_until >= localToday() : null, ...warrantyFields(e), ...equipReplaceFields(e) };
   };
   staff.get('/equipment', (req, res) => res.json(db.prepare('SELECT * FROM equipment WHERE active = 1 ORDER BY name').all().map(eqView)));
-  staff.get('/equipment/:id', (req, res) => { const e = db.prepare('SELECT * FROM equipment WHERE id = ?').get(idParam(req)); if (!e) throw err('Not found', 404); res.json({ ...eqView(e), events: db.prepare('SELECT v.*, u.name by_name FROM equipment_events v LEFT JOIN users u ON u.id = v.user_id WHERE equipment_id = ? ORDER BY v.id DESC').all(e.id) }); });
+  staff.get('/equipment/:id', (req, res) => { const e = db.prepare('SELECT * FROM equipment WHERE id = ?').get(idParam(req)); if (!e) throw err('Not found', 404); res.json({ ...eqView(e), events: db.prepare('SELECT v.*, u.name by_name FROM equipment_events v LEFT JOIN users u ON u.id = v.user_id WHERE equipment_id = ? ORDER BY v.id DESC').all(e.id), claims: claimsFor(e.id) }); });
   const eqSchema = z.object({ name: z.string().trim().min(1).max(60), location: z.string().trim().max(60).optional(), makeModel: z.string().trim().max(80).optional(), serial: z.string().trim().max(60).optional(), vendor: z.string().trim().max(60).optional(), vendorPhone: z.string().trim().max(30).optional(),
-    warrantyUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')), serviceEveryDays: z.number().int().min(1).max(1095).nullable().optional(), lastService: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')), notes: z.string().trim().max(500).optional(), warrantyNote: z.string().trim().max(300).optional() });
-  const eqArgs = (b) => [b.name, b.location || null, b.makeModel || null, b.serial || null, b.vendor || null, b.vendorPhone || null, b.warrantyUntil || null, b.serviceEveryDays ?? null, b.lastService || null, b.notes || null, b.warrantyNote || null];
-  staff.post('/equipment', mgr, (req, res) => { const b = parse(eqSchema, req.body); db.prepare('INSERT INTO equipment (name, location, make_model, serial, vendor, vendor_phone, warranty_until, service_every_days, last_service, notes, warranty_note) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...eqArgs(b)); audit(req.user, 'equipment.add', b.name, clientIp(req)); notifyStaff('equipment'); res.json({ ok: true }); });
-  staff.put('/equipment/:id', mgr, (req, res) => { const b = parse(eqSchema, req.body); db.prepare('UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=?, warranty_note=? WHERE id=?').run(...eqArgs(b), idParam(req)); notifyStaff('equipment'); res.json({ ok: true }); });
+    warrantyUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')), serviceEveryDays: z.number().int().min(1).max(1095).nullable().optional(), lastService: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')), notes: z.string().trim().max(500).optional(), warrantyNote: z.string().trim().max(300).optional(),
+    purchaseCents: z.number().int().min(0).max(100_000_000).nullable().optional(), purchasedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')) });
+  const eqArgs = (b) => [b.name, b.location || null, b.makeModel || null, b.serial || null, b.vendor || null, b.vendorPhone || null, b.warrantyUntil || null, b.serviceEveryDays ?? null, b.lastService || null, b.notes || null, b.warrantyNote || null, b.purchaseCents ?? null, b.purchasedOn || null];
+  staff.post('/equipment', mgr, (req, res) => { const b = parse(eqSchema, req.body); db.prepare('INSERT INTO equipment (name, location, make_model, serial, vendor, vendor_phone, warranty_until, service_every_days, last_service, notes, warranty_note, purchase_cents, purchased_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...eqArgs(b)); audit(req.user, 'equipment.add', b.name, clientIp(req)); replaceSweep(); notifyStaff('equipment'); res.json({ ok: true }); });
+  staff.put('/equipment/:id', mgr, (req, res) => { const b = parse(eqSchema, req.body); db.prepare('UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=?, warranty_note=?, purchase_cents=?, purchased_on=? WHERE id=?').run(...eqArgs(b), idParam(req)); replaceSweep(); notifyStaff('equipment'); res.json({ ok: true }); });
   staff.delete('/equipment/:id', mgr, (req, res) => { db.prepare('UPDATE equipment SET active = 0 WHERE id = ?').run(idParam(req)); notifyStaff('equipment'); res.json({ ok: true }); });
   staff.post('/equipment/:id/events', (req, res) => {
     const b = parse(z.object({ kind: z.enum(['service', 'repair', 'issue', 'note']), notes: z.string().trim().max(500).optional(), costCents: z.number().int().min(0).max(10_000_000).default(0),
@@ -265,7 +270,9 @@ export function registerOwner({ app, staff, io, h }) {
     if (b.kind === 'service') db.prepare('UPDATE equipment SET last_service = ? WHERE id = ?').run(localToday(), e.id);
     if (b.kind === 'repair' || b.kind === 'service') db.prepare("UPDATE equipment_events SET status = 'done' WHERE equipment_id = ? AND status = 'open'").run(e.id);
     if (b.kind === 'issue') pushToUsers(['manager', 'owner'], { title: `${getSettings().business_name}: ${e.name} problem`, body: `${req.user.name.split(' ')[0]}: ${b.notes || 'reported an issue'}${e.vendor_phone ? `. Vendor: ${e.vendor || ''} ${e.vendor_phone}` : ''}`, tag: `eq-${e.id}`, url: '/equipment' }).catch(() => {});
-    audit(req.user, `equipment.${b.kind}`, e.name, clientIp(req)); notifyStaff('equipment');
+    audit(req.user, `equipment.${b.kind}`, e.name, clientIp(req));
+    if (b.kind === 'repair' || b.kind === 'service') replaceSweep(); // round 59: may be worth replacing now (equipcare.js)
+    notifyStaff('equipment');
     // still under warranty: say so before anyone pays for a repair (warranty.js)
     const warranty = ['issue', 'repair'].includes(b.kind) ? warrantyRepairText(e) : null;
     res.json(warranty ? { ok: true, warranty } : { ok: true });
@@ -351,7 +358,7 @@ export function registerOwner({ app, staff, io, h }) {
   async function sendReport(week) {
     const s = getSettings(); const r = weeklyReport(week); const text = reportText(r); const to = (s.report_email || '').split(',').map((x) => x.trim()).filter(Boolean);
     let emailed = 0;
-    if (to.length && emailEnabled()) for (const addr of to) { const x = await emailGuest(addr, { businessName: s.business_name, subject: `${s.business_name}: weekly report, ${r.from} to ${r.to}`, message: text, accent: s.accent, button: 'Open the command center', link: process.env.PUBLIC_URL || '' }).catch(() => ({ ok: false })); if (x?.ok) emailed += 1; }
+    if (to.length && emailEnabled()) for (const addr of to) { const x = await emailGuest(addr, { kind: 'weekly-report', businessName: s.business_name, subject: `${s.business_name}: weekly report, ${r.from} to ${r.to}`, message: text, accent: s.accent, button: 'Open the command center', link: process.env.PUBLIC_URL || '' }).catch(() => ({ ok: false })); if (x?.ok) emailed += 1; }
     await pushToUsers(['owner'], { title: `${s.business_name}: last week ${fmt(r.now.salesCents)}`, body: `${r.changePct !== null ? `${r.changePct >= 0 ? '+' : ''}${r.changePct}% vs the week before. ` : ''}Labor ${r.now.laborPct ?? 'n/a'}%. Tap for the full report.`, tag: 'weekly', url: '/report' }).catch(() => {});
     return { emailed, text };
   }

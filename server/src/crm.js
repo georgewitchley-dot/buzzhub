@@ -111,7 +111,7 @@ async function sendFlow(flow, c, s, base) {
   const r = await pushToCustomer(c.id, { title: `${s.business_name}: ${FLOWS[flow].label.toLowerCase()} treat`, body: msg, tag: `auto-${flow}`, url }).catch(() => null);
   if (r?.sent) reached = 1;
   if (emailEnabled() && base) {
-    const e = await emailGuest(c.email, { businessName: s.business_name, subject: FLOWS[flow].label, message: msg, link: `${base}${url}`, accent: s.accent, button: 'Use my offer', unsubscribe: `${base}/api/unsub/${slug}/${c.id}/${unsubSig(c.id, slug)}?l=${slug}` }).catch(() => ({ ok: false }));
+    const e = await emailGuest(c.email, { kind: 'offer', businessName: s.business_name, subject: FLOWS[flow].label, message: msg, link: `${base}${url}`, accent: s.accent, button: 'Use my offer', unsubscribe: `${base}/api/unsub/${slug}/${c.id}/${unsubSig(c.id, slug)}?l=${slug}` }).catch(() => ({ ok: false }));
     if (e.ok) reached = 1;
   }
   db.prepare('INSERT INTO auto_sends (customer_id, flow, code, reached) VALUES (?, ?, ?, ?)').run(c.id, flow, code, reached);

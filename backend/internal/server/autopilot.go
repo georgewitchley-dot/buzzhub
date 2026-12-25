@@ -510,6 +510,27 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range autoSkipped {
 		add(fmt.Sprintf("template-auto-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
 	}
+	claimsStale, err := c.equipcareStale()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range claimsStale {
+		add(fmt.Sprintf("eq-claim-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
+	}
+	overContract, err := c.supplierscoreOverRecent()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range overContract {
+		add(fmt.Sprintf("over-contract-%d", i64(x["poId"])), "soon", str(x["supplier"])+" charged more than agreed", str(x["text"])+" See Purchasing, Supplier contracts.", now, "store")
+	}
+	mailFail, err := c.emaillogFailing()
+	if err != nil {
+		return nil, nil, err
+	}
+	if mailFail != nil {
+		add("emails-failed", "soon", str(mailFail["title"]), str(mailFail["text"]), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

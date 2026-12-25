@@ -132,7 +132,7 @@ func (c *C) flowRemind() error {
 		}
 		c.a.pushToCustomer(c.Ctx, c.Tx, i64(b["customer_id"]), M{"title": s["business_name"] + ": order ahead", "body": body, "tag": "preorder-" + str(b["id"]), "url": url})
 		if emailEnabled() && truthy(b["email"]) {
-			if _, err := emailGuest(str(b["email"]), emailMsg{BusinessName: s["business_name"], Subject: "Order ahead for tomorrow", Message: body, Link: c.a.cfg.PublicURL + "/account", Accent: s["accent"]}); err != nil {
+			if _, err := emailGuest(str(b["email"]), emailMsg{Kind: "order-ahead", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Order ahead for tomorrow", Message: body, Link: c.a.cfg.PublicURL + "/account", Accent: s["accent"]}); err != nil {
 				c.a.log.Error("preorder reminder email", "err", err)
 			}
 		}

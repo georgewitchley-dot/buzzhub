@@ -12,6 +12,7 @@
 import { db, getSettings, audit, localToday, currentTz, forEachLocation } from './db.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
+import { replaceSweep } from './equipcare.js';
 
 /** How many days before a warranty ends owners and managers are told. */
 export const WARRANTY_WARN_DAYS = 30;
@@ -69,5 +70,6 @@ export function registerWarranty({ staff, h }) {
     if (warned.length) h.notifyStaff('equipment');
     res.json({ days: WARRANTY_WARN_DAYS, count: warned.length, warned });
   });
-  every('equipment warranty', 60 * 60_000, () => forEachLocation(() => { if (warrantyDue() && warrantySweep().length) h.notifyStaff('equipment'); }).catch(() => {}));
+  // round 59: the same hourly run tells owners about machines that may be worth replacing (equipcare.js)
+  every('equipment warranty', 60 * 60_000, () => forEachLocation(() => { if (warrantyDue() && (warrantySweep().length + replaceSweep().length)) h.notifyStaff('equipment'); }).catch(() => {}));
 }

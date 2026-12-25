@@ -70,7 +70,7 @@ func (c *C) catfollowSweep(base string) ([]M, error) {
 			if p := s["business_phone"]; p != "" {
 				call = " or call us at " + p
 			}
-			ok, _ := emailGuest(str(x["client_email"]), emailMsg{BusinessName: s["business_name"], Subject: "Your quote for " + name,
+			ok, _ := emailGuest(str(x["client_email"]), emailMsg{Kind: "catering-followup", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Your quote for " + name,
 				Message: fmt.Sprintf("Hi %s,\n\nJust checking in on your quote C-%d for %s on %s. You can see it and accept it online with the button below.%s\n\nQuestions? Just reply%s.",
 					first, i64(x["id"]), name, caterholdDayLabel(ev), valid, call),
 				Link: link, Accent: s["accent"], Button: "See and accept the quote"})

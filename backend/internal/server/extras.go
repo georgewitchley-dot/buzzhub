@@ -216,11 +216,11 @@ func (c *C) extrasRewardReferrals() error {
 				return err
 			}
 			if e := str(cu["email"]); e != "" {
-				m := emailMsg{BusinessName: s["business_name"], Subject: off + " off your next visit", Message: fmt.Sprintf("Thanks for visiting %s! Use code %s for %s off within 60 days.", s["business_name"], friend, off), Link: link, Accent: s["accent"], Button: "Visit us"}
+				m := emailMsg{Kind: "referral", Slug: c.Slug(), BusinessName: s["business_name"], Subject: off + " off your next visit", Message: fmt.Sprintf("Thanks for visiting %s! Use code %s for %s off within 60 days.", s["business_name"], friend, off), Link: link, Accent: s["accent"], Button: "Visit us"}
 				c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(e, m) }() })
 			}
 			if e := str(rEmail); e != "" {
-				m := emailMsg{BusinessName: s["business_name"], Subject: "Your friend came in", Message: fmt.Sprintf("%s joined from your link. Use code %s for %s off within 60 days.", first, giver, off), Link: link, Accent: s["accent"], Button: "Visit us"}
+				m := emailMsg{Kind: "referral", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Your friend came in", Message: fmt.Sprintf("%s joined from your link. Use code %s for %s off within 60 days.", first, giver, off), Link: link, Accent: s["accent"], Button: "Visit us"}
 				c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(e, m) }() })
 			}
 		}
@@ -440,7 +440,7 @@ func (a *App) registerExtras(rt *router) {
 		}
 		reached := 0
 		if e := str(email); e != "" && emailEnabled() {
-			m := emailMsg{BusinessName: s["business_name"], Subject: "We're sorry", Message: text, Link: os.Getenv("PUBLIC_URL"), Accent: s["accent"], Button: "Visit " + s["business_name"]}
+			m := emailMsg{Kind: "apology", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "We're sorry", Message: text, Link: os.Getenv("PUBLIC_URL"), Accent: s["accent"], Button: "Visit " + s["business_name"]}
 			c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(e, m) }() })
 			reached = 1
 		}

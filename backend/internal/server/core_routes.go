@@ -261,7 +261,7 @@ func (a *App) registerCore(rt *router) {
 			}
 			a.pushToCustomer(c.Ctx, c.Tx, i64(b["customer_id"]), M{"title": s["business_name"] + ": appointment reminder", "body": body, "tag": fmt.Sprintf("booking-%v", b["id"]), "url": u})
 			if emailEnabled() {
-				_, _ = emailGuest(str(b["email"]), emailMsg{BusinessName: s["business_name"], Subject: "Appointment reminder", Message: body, Link: a.cfg.PublicURL + "/account", Accent: s["accent"]})
+				_, _ = emailGuest(str(b["email"]), emailMsg{Kind: "appointment-reminder", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Appointment reminder", Message: body, Link: a.cfg.PublicURL + "/account", Accent: s["accent"]})
 			}
 		}
 		return nil

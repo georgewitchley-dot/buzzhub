@@ -108,7 +108,8 @@ export function salesTax(from, to) {
     x.n += 1; x.c += amt;
     if (total > 0) { x.sales += Math.round((amt * ((Number(r.sub) || 0) - (Number(r.disc) || 0))) / total); x.tax += Math.round((amt * (Number(r.tax) || 0)) / total); }
   }
-  let invTax = []; try { invTax = db.prepare("SELECT substr(created_at,1,7) month, COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE created_at >= ? AND created_at < ? GROUP BY month").all(a, z2); } catch { /* none */ }
+  // Invoice payments (club.js) count by their `at`, grouped by month with the same fixed offset as the orders.
+  const invTax = db.prepare(`SELECT substr(datetime(at, '${tzOff} minutes'),1,7) month, COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE at >= ? AND at < ? GROUP BY month`).all(a, z2);
   const byM = Object.fromEntries(rows.map((r) => [r.month, r]));
   const keys = [...new Set([...rows.map((r) => r.month), ...Object.keys(rf)])].sort();
   const months = keys.map((k) => { const r = byM[k] || { n: 0, gross: 0, disc: 0, taxable: 0, exempt: 0, tax: 0, tips: 0, fees: 0 }; const f = rf[k] || { n: 0, c: 0, sales: 0, tax: 0 };
@@ -351,7 +352,7 @@ export function registerDesk({ app, staff, io, h }) {
       for (const inv of db.prepare("SELECT * FROM invoices WHERE event_date IS NOT NULL AND event_date < ? AND event_date >= ? AND status IN ('accepted','deposit_paid','paid') AND email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catering_feedback f WHERE f.invoice_id = invoices.id AND f.sent_at IS NOT NULL)").all(today, addDays(today, -7))) {
         db.prepare("INSERT INTO catering_feedback (invoice_id, sent_at) VALUES (?, datetime('now')) ON CONFLICT(invoice_id) DO UPDATE SET sent_at = datetime('now')").run(inv.id);
         const base = (process.env.PUBLIC_URL || '').replace(/\/$/, ''); const l = currentSlug() === 'main' ? '' : `?l=${currentSlug()}`;
-        await emailGuest(inv.email, { businessName: s.business_name, subject: `Thanks for choosing ${s.business_name}`, message: `Hi ${inv.customer_name.split(' ')[0]},\n\nThank you for having us cater ${inv.title}. How did we do? It takes 10 seconds, and it helps a lot.\n\nPlanning another event? You can book again from the same link.`, link: `${base}/rate/${inv.token}${l}`, accent: s.accent, button: 'Rate your catering' }).catch(() => {});
+        await emailGuest(inv.email, { kind: 'catering-rating', businessName: s.business_name, subject: `Thanks for choosing ${s.business_name}`, message: `Hi ${inv.customer_name.split(' ')[0]},\n\nThank you for having us cater ${inv.title}. How did we do? It takes 10 seconds, and it helps a lot.\n\nPlanning another event? You can book again from the same link.`, link: `${base}/rate/${inv.token}${l}`, accent: s.accent, button: 'Rate your catering' }).catch(() => {});
       }
     }
   }));

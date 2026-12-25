@@ -275,7 +275,7 @@ export function registerBack({ app, staff, h }) {
     const v = poView(po); const s = getSettings(); let emailed = false; const odd = unusualPo(po);
     if (req.body?.email && v.supplier?.email && emailEnabled()) {
       const text = v.lines.map((l) => `${round(l.qty)} ${l.unit} ${l.name}`).join('\n');
-      const r = await emailGuest(v.supplier.email, { businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
+      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
       emailed = r.ok;
     }
     db.prepare("UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(po.id);
@@ -299,7 +299,9 @@ export function registerBack({ app, staff, h }) {
       }
       db.prepare("UPDATE purchase_orders SET status = 'received', received_at = datetime('now') WHERE id = ?").run(po.id);
     })();
-    audit(req.user, 'po.receive', `PO ${po.id}`, clientIp(req)); notifyStaff('menu'); res.json({ ok: true });
+    audit(req.user, 'po.receive', `PO ${po.id}`, clientIp(req)); notifyStaff('menu');
+    // lines paid above a price agreed with the supplier (supplierscore.js) are flagged on the answer
+    res.json({ ok: true, ...(h.overContractAnswer ? h.overContractAnswer(po.id) : {}) });
   });
   staff.post('/purchase-orders/:id/cancel', mgr, (req, res) => {
     db.prepare("UPDATE purchase_orders SET status = 'cancelled' WHERE id = ? AND status IN ('draft','sent')").run(idParam(req)); res.json({ ok: true });

@@ -78,7 +78,13 @@ export const emailEnabled = () => Boolean(mailer) || Boolean(mailTestBase());
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export async function emailGuest(to, { businessName, subject, message, link, accent = '#ffb020', button = 'Open my buzzer', unsubscribe = null }) {
+/** emaillog.js records every email that goes out here (round 59: the sent emails log). */
+let emailLogger = null;
+export const setEmailLogger = (fn) => { emailLogger = fn; };
+
+/** kind: a short label for the sent emails log ('receipt', 'catering-followup', ...). mono: the message keeps its line
+ * breaks and lines up like a table (the accountant summary). Throws when the email fails, as before. */
+export async function emailGuest(to, { businessName, subject, message, link, accent = '#ffb020', button = 'Open my buzzer', unsubscribe = null, kind = 'email', mono = false }) {
   const fake = mailTestBase();
   if ((!mailer && !fake) || !to) return { ok: false };
   const mail = {
@@ -87,18 +93,32 @@ export async function emailGuest(to, { businessName, subject, message, link, acc
     subject: `${businessName}: ${subject}`,
     text: `${message}\n\n${button}: ${link}${unsubscribe ? `\n\nNo longer want offers? Unsubscribe: ${unsubscribe}` : ''}`,
     html: `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px">
-      <h2 style="margin:0 0 8px">${esc(subject)}</h2><p style="font-size:16px;color:#333">${esc(message)}</p>
+      <h2 style="margin:0 0 8px">${esc(subject)}</h2><p style="font-size:${mono ? '13px;white-space:pre-wrap;font-family:ui-monospace,Menlo,Consolas,monospace' : '16px'};color:#333">${esc(message)}</p>
       <p><a href="${esc(link)}" style="display:inline-block;background:${esc(accent)};color:#1a1406;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">${esc(button)}</a></p>
       <p style="color:#888;font-size:12px">${esc(businessName)}${unsubscribe ? ` · <a href="${esc(unsubscribe)}" style="color:#888">Unsubscribe from offers</a>` : ''}</p></div>`,
     ...(unsubscribe ? { headers: { 'List-Unsubscribe': `<${unsubscribe}>` } } : {}),
   };
-  if (fake) {
-    // TEST ONLY: the contract test's fake mail server (fakeproviders.js)
-    const r = await fetch(`${fake}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.MAIL_API_KEY}` },
-      body: JSON.stringify(mail), signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) throw new Error(`The test mail server answered ${r.status}`);
-    return { ok: true };
-  }
-  await mailer.sendMail(mail);
+  const r = await sendBuiltEmail(mail, { kind, unsubscribe });
+  if (!r.ok) throw new Error(r.error);
   return { ok: true };
+}
+
+/** Sends an email that is already built ({from, to, subject, text, html?, headers?}) and records the attempt in the sent
+ * emails log (emaillog.js); a resend from that log comes here too (retryOf: the first attempt, userId: who asked).
+ * Never throws: answers {ok, error, logId}. */
+export async function sendBuiltEmail(mail, { kind = 'email', unsubscribe = null, retryOf = null, userId = null } = {}) {
+  const fake = mailTestBase();
+  let error = null;
+  try {
+    if (fake) {
+      // TEST ONLY: the contract test's fake mail server (fakeproviders.js)
+      const r = await fetch(`${fake}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.MAIL_API_KEY}` },
+        body: JSON.stringify(mail), signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) throw new Error(`The test mail server answered ${r.status}`);
+    } else if (mailer) await mailer.sendMail(mail);
+    else throw new Error('Email is not set up.');
+  } catch (e) { error = String(e?.message || e || 'The email could not be sent.'); }
+  let logId = null;
+  try { logId = emailLogger ? emailLogger({ mail, kind, unsubscribe, ok: !error, error, retryOf, userId }) : null; } catch (e) { console.error('email log', e.message); }
+  return { ok: !error, error, logId };
 }

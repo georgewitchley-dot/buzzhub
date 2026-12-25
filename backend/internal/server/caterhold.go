@@ -416,6 +416,9 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	}
 	c.catquoteTermsView(v, h, today)
 	v["quoteFollowupAt"], v["quoteFollowupEmailed"] = orNil(h["quote_followup_at"]), i64(h["quote_followup_emailed"]) == 1
+	if err := c.quoteseenViewOf(v, h["id"]); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
@@ -1242,7 +1245,7 @@ func (a *App) registerCaterHold(rt *router) {
 		}
 		name, ev := str(x["name"]), str(x["event_date"])
 		msg := fmt.Sprintf("Hi %s,\n\nHere is your %s %s for %s on %s.\n\n%s\n\nQuestions? Just reply%s.", hi, word, number, name, caterholdDayLabel(ev), strings.Join(lines, "\n"), call)
-		ok, _ := emailGuest(str(cl["email"]), emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("%s%s %s: %s", strings.ToUpper(word[:1]), word[1:], number, name),
+		ok, _ := emailGuest(str(cl["email"]), emailMsg{Kind: "catering-quote", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("%s%s %s: %s", strings.ToUpper(word[:1]), word[1:], number, name),
 			Message: msg, Link: link, Accent: s["accent"], Button: button})
 		if !ok {
 			return fail(502, "The email couldn't be sent. Try again in a minute.")

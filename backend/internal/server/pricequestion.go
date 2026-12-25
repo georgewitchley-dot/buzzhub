@@ -134,7 +134,7 @@ func (a *App) registerPriceQuestion(rt *router) {
 			return conflict(fmt.Sprintf("You already asked %s about prices on %s. You can ask again from %s.", q.supplierName, priceQuestionDay(l), priceQuestionDay(addDays(l, priceQuestionAgainDays))))
 		}
 		s := c.S()
-		ok, err := emailGuest(q.addr, emailMsg{BusinessName: s["business_name"], Subject: q.subject, Message: q.body, Link: os.Getenv("PUBLIC_URL"), Accent: s["accent"], Button: s["business_name"]})
+		ok, err := emailGuest(q.addr, emailMsg{Kind: "price-question", Slug: c.Slug(), BusinessName: s["business_name"], Subject: q.subject, Message: q.body, Link: os.Getenv("PUBLIC_URL"), Accent: s["accent"], Button: s["business_name"]})
 		if !ok || err != nil {
 			return fail(502, "The email could not be sent. Try again in a minute.")
 		}

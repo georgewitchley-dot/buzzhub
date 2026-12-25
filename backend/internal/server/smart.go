@@ -965,7 +965,7 @@ func (a *App) registerSmart(rt *router) {
 			link += "?l=" + c.Slug()
 		}
 		if emailEnabled() {
-			_, _ = emailGuest(str(b["email"]), emailMsg{BusinessName: s["business_name"], Subject: "Your catering order", Message: fmt.Sprintf("Hi %s,\n\nThanks for your catering order for %s. Open the link to review it and pay the deposit to lock in your date.", growthSplitFirst(str(b["name"])), when), Link: link, Accent: s["accent"], Button: "Review and pay the deposit"})
+			_, _ = emailGuest(str(b["email"]), emailMsg{Kind: "catering-order", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Your catering order", Message: fmt.Sprintf("Hi %s,\n\nThanks for your catering order for %s. Open the link to review it and pay the deposit to lock in your date.", growthSplitFirst(str(b["name"])), when), Link: link, Accent: s["accent"], Button: "Review and pay the deposit"})
 		}
 		c.Notify("invoices")
 		return c.JSON(M{"link": link})

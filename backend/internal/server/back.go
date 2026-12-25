@@ -956,7 +956,7 @@ func (a *App) registerBack(rt *router) {
 			if truthy(po["notes"]) {
 				notes = "\n\nNotes: " + str(po["notes"])
 			}
-			emailed, _ = emailGuest(str(sup["email"]), emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("Order %s from %s", backJSStr(po["id"]), s["business_name"]),
+			emailed, _ = emailGuest(str(sup["email"]), emailMsg{Kind: "supplier-order", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("Order %s from %s", backJSStr(po["id"]), s["business_name"]),
 				Message: fmt.Sprintf("Hello %s,\n\nPlease send:\n%s%s\n\nThank you.", str(sup["name"]), strings.Join(parts, "\n"), notes), Link: c.a.cfg.PublicURL, Accent: s["accent"], Button: s["business_name"]})
 		}
 		if _, err := c.Run(`UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?`, po["id"]); err != nil {
@@ -1032,6 +1032,18 @@ func (a *App) registerBack(rt *router) {
 			return err
 		}
 		c.Notify("menu")
+		// lines paid above a price agreed with the supplier (supplierscore.go) are flagged on the answer
+		over, err := c.G("overContractAnswer", po["id"])
+		if err != nil {
+			return err
+		}
+		if m, ok := over.(M); ok {
+			out := M{"ok": true}
+			for k, v := range m {
+				out[k] = v
+			}
+			return c.JSON(out)
+		}
 		return c.OK()
 	})
 	rt.staff("POST /purchase-orders/{id}/cancel", "manager", func(c *C) error {
