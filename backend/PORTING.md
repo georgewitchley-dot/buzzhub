@@ -29,6 +29,7 @@ the reference port of `index.js` and shows every pattern below.
 | `setInterval(() => forEachLocation(fn), ms)` | `a.every("name", d, func(c *C) error {...})` inside your register function |
 | `pushToGuest/pushToCustomer/pushToUsers` | `a.pushToGuest(c.Ctx, c.Tx, id, M{...})` etc. (`notify.go`) |
 | `emailGuest(to, { kind, ... })` | `emailGuest(to, emailMsg{Kind: ..., Slug: c.Slug(), ...})` (every send is logged, emaillog.go) |
+| `emailGuest(to, { attachments: [{filename, contentType, content}] })` | `emailMsg{Attachments: []emailAttachment{{Filename, ContentType, Content}}}` (CSV / plain text only, checked by `cleanAttachments`, mailmime.go) |
 | `QRCode.toString(link, {type:'svg', margin:1})` | `qrSVG(link, 1, dark, light, highEC)` |
 | `publicBase(req)` | `c.PublicBase()` |
 | customers: `requireCustomer`, `customerFromReq` | `c.requireCustomer()`, `c.Customer()` |

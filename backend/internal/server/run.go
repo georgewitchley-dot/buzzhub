@@ -193,7 +193,7 @@ func (c *C) runWho() (runWho, error) {
 		}
 		return runWho{}, fail(401, "This kitchen screen is signed out.")
 	}
-	u, err := c.a.sess.UserFromToken(c.Ctx, c.Tx, cookie(c.R, auth.SessionCookie))
+	u, err := c.a.sess.StaffFromToken(c.Ctx, c.Tx, cookie(c.R, auth.SessionCookie))
 	if err != nil || u == nil {
 		return runWho{}, fail(401, "Sign in first")
 	}

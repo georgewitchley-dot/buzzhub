@@ -232,8 +232,9 @@ check('send: owners only, checked, recorded, audited', n['send_mgr'] == 403 and 
       and n['pack_after']['auto'] is False and n['send_audit'] == f'{P["label"]} summary emailed to pat.accounts@example.com', (n['pack_after'], n['send_audit']))
 # 3. the log
 L = n['log1']
-check('log: one sent email, no body in the list', L['count'] == 1 and L['emails'][0] == {'to': 'pat.accounts@example.com', 'subject': f'Sample Bistro: Monthly summary for {P["label"]}',
-      'kind': 'accountant-pack', 'status': 'sent', 'resent': False, 'canRetry': False} and L['kinds'] == ['accountant-pack'] and L['days'] == 30 and L['failed24h'] == 0, L)
+# round 60: the list also names the attachments (the summary now carries three CSV files)
+check('log: one sent email, no body in the list', L['count'] == 1 and {k: v for k, v in L['emails'][0].items() if k != 'attachments'} == {'to': 'pat.accounts@example.com', 'subject': f'Sample Bistro: Monthly summary for {P["label"]}',
+      'kind': 'accountant-pack', 'status': 'sent', 'resent': False, 'canRetry': False} and len(L['emails'][0].get('attachments', [])) == 3 and L['kinds'] == ['accountant-pack'] and L['days'] == 30 and L['failed24h'] == 0, L)
 D = n['log1_detail'][1]
 check('log: the body only on the email', D['text'].startswith('Hello,') and D['html'].startswith('<div') and D['error'] is None and D['bodyCut'] is False and len(D['attempts']) == 1, D)
 check('retry: only failed ones', n['log_retry_sent'][0] == 409 and n['log_retry_sent'][1]['error'] == 'Only an email that failed can be sent again.', n['log_retry_sent'])
@@ -252,7 +253,7 @@ check('list: newest first, retries linked', n['list_after']['count'] == 4 and [e
 check('filters', n['flt'][:5] == [(200, 2), (200, 4), (200, 0), (200, 4), (200, 4)] and [x[0] for x in n['flt'][5:]] == [400] * 5, n['flt'])
 check('emails: managers, not staff; 404', n['emails_staff'] == 403 and n['emails_mgr'] == 200 and n['emails_404'][0] == 404 and n['retry_404'][0] == 404)
 check('needs you: from 3 failed emails', n['needs0'] == [] and n['fail3'] == [502] * 3 and n['failed24h'] == 3 and n['needs3'] == [{'id': 'main:emails-failed', 'severity': 'soon',
-      'title': '3 emails could not be sent', 'detail': 'In the last 24 hours. Open Settings, Sent emails, to see why and send them again.', 'path': '/command/#store'}], (n['needs3'], n['failed24h']))
+      'title': '3 emails could not be sent', 'detail': 'In the last 24 hours. Open Settings, Sent emails, to see why and send them again.', 'path': '/command/#store/emails'}], (n['needs3'], n['failed24h']))
 # 2. job
 check('job: not on the 25th, not a sent month', n['check_today'][1]['sent'] == [] if int(TODAY[8:10]) > 7 else True, n['check_today'])
 check('job: month already sent', n['check_sent_month'][1]['sent'] == [], n['check_sent_month'])

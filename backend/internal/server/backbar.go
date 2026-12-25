@@ -1430,7 +1430,17 @@ func (a *App) registerBackbar(rt *router) {
 		return c.JSON(M{"ok": true, "poId": po, "lines": n})
 	})
 	a.G["standingSweep"] = func(c *C, args ...any) (any, error) { return nil, c.backbarStandingSweep() }
-	a.every("standing orders", 15*time.Minute, func(c *C) error { return c.backbarStandingSweep() })
+	// round 60: the same run tells managers once about each supplier order past its expected day, from 8:00 (poexpect.go)
+	a.every("standing orders", 15*time.Minute, func(c *C) error {
+		if err := c.backbarStandingSweep(); err != nil {
+			return err
+		}
+		if c.backbarHM() < "08:00" {
+			return nil
+		}
+		_, err := c.poexpectLateSweep()
+		return err
+	})
 
 	/* ================= event order sheets ================= */
 	rt.staff("GET /event-sheets", "staff", func(c *C) error {

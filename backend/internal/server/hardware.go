@@ -300,7 +300,7 @@ func (a *App) registerHardware(rt *router) {
 		} else {
 			var u *auth.User
 			if tok := cookie(c.R, auth.SessionCookie); tok != "" {
-				u, _ = c.a.sess.UserFromToken(c.Ctx, c.Tx, tok)
+				u, _ = c.a.sess.StaffFromToken(c.Ctx, c.Tx, tok)
 			}
 			if u == nil {
 				return fail(401, "Sign in first")

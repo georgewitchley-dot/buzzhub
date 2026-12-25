@@ -80,6 +80,7 @@ import { registerWarranty } from './warranty.js';
 import { registerEquipCare } from './equipcare.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
+import { registerPoExpect } from './poexpect.js';
 import { registerRefundStuck } from './refundstuck.js';
 import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
@@ -99,6 +100,7 @@ import { registerKeyCheck } from './keycheck.js';
 import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
+import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
 import { registerSalesTaxReport } from './salestax.js';
@@ -1155,11 +1157,20 @@ staff.post('/orders/:id/void', (req, res, next) => G.managerOr('void')(req, res,
 });
 
 /* ---- staff / users (manager+) ---- */
+/** Round 60: only owners add or change accountants, and at most ACCOUNTANT_MAX are active. [status, message] or null. */
+const ACCOUNTANT_MAX = 3;
+function accountantRule(me, exceptId) {
+  if (me.role !== 'owner') return [403, 'Only the owner can add an accountant'];
+  const n = db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'accountant' AND active = 1 AND id <> ?").get(exceptId ?? -1).c;
+  if (n >= ACCOUNTANT_MAX) return [409, `You can have up to ${ACCOUNTANT_MAX} accountants. Turn one off first.`];
+  return null;
+}
 staff.get('/users', requireAuth('manager'), (req, res) => {
   res.json(db.prepare('SELECT id, name, role, active, last_login_at, created_at, hourly_cents, totp_enabled, is_driver FROM users ORDER BY active DESC, role DESC, name').all().map((u) => (req.user.role === 'owner' ? u : { ...u, hourly_cents: undefined })));
 });
 staff.post('/users', requireAuth('manager'), wrap(async (req, res) => {
-  const b = parse(z.object({ name: z.string().trim().min(1).max(40), role: z.enum(['owner', 'manager', 'staff']), pin: z.string() }), req.body);
+  const b = parse(z.object({ name: z.string().trim().min(1).max(40), role: z.enum(['owner', 'manager', 'staff', 'accountant']), pin: z.string() }), req.body);
+  if (b.role === 'accountant') { const no = accountantRule(req.user, null); if (no) return res.status(no[0]).json({ error: no[1] }); }
   if (ROLE_RANK[b.role] >= ROLE_RANK[req.user.role] && req.user.role !== 'owner') return res.status(403).json({ error: 'You can only add roles below yours' });
   const problem = pinProblem(b.pin); if (problem) return res.status(400).json({ error: problem });
   if (await pinInUse(b.pin)) return res.status(409).json({ error: 'That PIN is already taken — pick another' });
@@ -1172,8 +1183,13 @@ staff.put('/users/:id', requireAuth('manager'), wrap(async (req, res) => {
   const target = db.prepare('SELECT * FROM users WHERE id=?').get(id);
   if (!target) return res.status(404).json({ error: 'Not found' });
   if (req.user.role !== 'owner' && ROLE_RANK[target.role] >= ROLE_RANK[req.user.role] && target.id !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
-  const b = parse(z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.enum(['owner', 'manager', 'staff']).optional(), pin: z.string().optional(), active: z.boolean().optional() }), req.body);
+  if (target.role === 'accountant' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only the owner can change an accountant' });
+  const b = parse(z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.enum(['owner', 'manager', 'staff', 'accountant']).optional(), pin: z.string().optional(), active: z.boolean().optional() }), req.body);
   if (b.role && req.user.role !== 'owner') return res.status(403).json({ error: 'Only the owner can change roles' });
+  // an accountant again (new role, or turned back on): at most 3
+  if ((b.role ?? target.role) === 'accountant' && (b.active ?? Boolean(target.active)) && !(target.role === 'accountant' && target.active)) {
+    const no = accountantRule(req.user, target.id); if (no) return res.status(no[0]).json({ error: no[1] });
+  }
   if ((b.active === false || (b.role && b.role !== 'owner')) && target.role === 'owner') {
     const owners = db.prepare("SELECT COUNT(*) c FROM users WHERE role='owner' AND active=1").get().c;
     if (owners <= 1) return res.status(400).json({ error: 'You need at least one active owner' });
@@ -1515,6 +1531,7 @@ registerPriceCreep({ app, staff, h: G });
 registerWarranty({ staff, h: G });
 registerPriceQuestion({ staff, h: G });
 registerSupplierScore({ staff, h: G });
+registerPoExpect({ staff, h: G });
 registerRefundStuck({ staff, h: G });
 registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
@@ -1534,6 +1551,7 @@ registerKeyCheck({ app, staff, io, h: G });
 registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
+registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });
 registerSalesTaxReport({ staff, h: G });
@@ -1597,7 +1615,8 @@ io.on('connection', (socket) => runIn(socket.data.slug, () => {
   const L = socket.data.slug;
   socket.join(`${L}:all`);
   if (socket.data.user) {
-    socket.join(`${L}:staff`);
+    // an accountant (read-only, reports only) gets no live staff events: they carry guest names and orders
+    if (socket.data.user.role !== 'accountant') socket.join(`${L}:staff`);
     socket.join(`${L}:user:${socket.data.user.id}`);
     if (ROLE_RANK[socket.data.user.role] >= ROLE_RANK.manager) socket.join(`${L}:owners`);
   } else if (socket.data.guestId) {

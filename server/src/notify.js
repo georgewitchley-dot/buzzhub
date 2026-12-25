@@ -82,9 +82,37 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 let emailLogger = null;
 export const setEmailLogger = (fn) => { emailLogger = fn; };
 
+/* Attachments (round 60): only CSV and plain text files, at most 3, 2 MB in all, names made safe. Each is
+ * {filename, contentType, content} (content: a Buffer or a string, sent as UTF-8). */
+export const ATTACH_TYPES = ['text/csv', 'text/plain'];
+export const ATTACH_MAX_FILES = 3;
+export const ATTACH_MAX_BYTES = 2 * 1024 * 1024;
+/** A file name safe for an email: no folders, only letters, digits, dot, dash, underscore and spaces, at most 100. */
+export function safeFilename(name) {
+  const s = String(name ?? '').split(/[\\/]/).pop().replace(/[^A-Za-z0-9._ -]/gu, '_').replace(/ {2,}/g, ' ').replace(/^[. ]+/, '').replace(/ +$/, '').slice(0, 100);
+  return s || 'attachment';
+}
+/** The attachments checked and made safe ([] for none). Throws (status 400) when one is not allowed. */
+export function cleanAttachments(list) {
+  if (list == null) return [];
+  if (!Array.isArray(list)) throw Object.assign(new Error('Attachments must be a list'), { status: 400 });
+  if (list.length > ATTACH_MAX_FILES) throw Object.assign(new Error(`At most ${ATTACH_MAX_FILES} files can be attached`), { status: 400 });
+  let total = 0;
+  const out = list.map((a) => {
+    const type = String(a?.contentType ?? '').split(';')[0].trim().toLowerCase();
+    if (!ATTACH_TYPES.includes(type)) throw Object.assign(new Error('Only CSV and plain text files can be attached'), { status: 400 });
+    const content = Buffer.isBuffer(a.content) ? a.content : Buffer.from(String(a.content ?? ''), 'utf8');
+    total += content.length;
+    return { filename: safeFilename(a.filename), contentType: type, content };
+  });
+  if (total > ATTACH_MAX_BYTES) throw Object.assign(new Error('Attachments can be at most 2 MB in all'), { status: 400 });
+  return out;
+}
+
 /** kind: a short label for the sent emails log ('receipt', 'catering-followup', ...). mono: the message keeps its line
  * breaks and lines up like a table (the accountant summary). Throws when the email fails, as before. */
-export async function emailGuest(to, { businessName, subject, message, link, accent = '#ffb020', button = 'Open my buzzer', unsubscribe = null, kind = 'email', mono = false }) {
+export async function emailGuest(to, { businessName, subject, message, link, accent = '#ffb020', button = 'Open my buzzer', unsubscribe = null, kind = 'email', mono = false, attachments = null }) {
+  const files = cleanAttachments(attachments);
   const fake = mailTestBase();
   if ((!mailer && !fake) || !to) return { ok: false };
   const mail = {
@@ -97,13 +125,14 @@ export async function emailGuest(to, { businessName, subject, message, link, acc
       <p><a href="${esc(link)}" style="display:inline-block;background:${esc(accent)};color:#1a1406;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">${esc(button)}</a></p>
       <p style="color:#888;font-size:12px">${esc(businessName)}${unsubscribe ? ` · <a href="${esc(unsubscribe)}" style="color:#888">Unsubscribe from offers</a>` : ''}</p></div>`,
     ...(unsubscribe ? { headers: { 'List-Unsubscribe': `<${unsubscribe}>` } } : {}),
+    ...(files.length ? { attachments: files } : {}),
   };
   const r = await sendBuiltEmail(mail, { kind, unsubscribe });
   if (!r.ok) throw new Error(r.error);
   return { ok: true };
 }
 
-/** Sends an email that is already built ({from, to, subject, text, html?, headers?}) and records the attempt in the sent
+/** Sends an email that is already built ({from, to, subject, text, html?, headers?, attachments?}) and records the attempt in the sent
  * emails log (emaillog.js); a resend from that log comes here too (retryOf: the first attempt, userId: who asked).
  * Never throws: answers {ok, error, logId}. */
 export async function sendBuiltEmail(mail, { kind = 'email', unsubscribe = null, retryOf = null, userId = null } = {}) {
@@ -113,7 +142,8 @@ export async function sendBuiltEmail(mail, { kind = 'email', unsubscribe = null,
     if (fake) {
       // TEST ONLY: the contract test's fake mail server (fakeproviders.js)
       const r = await fetch(`${fake}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.MAIL_API_KEY}` },
-        body: JSON.stringify(mail), signal: AbortSignal.timeout(10_000) });
+        body: JSON.stringify(mail.attachments?.length ? { ...mail, attachments: mail.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content.toString('base64') })) } : mail),
+        signal: AbortSignal.timeout(10_000) });
       if (!r.ok) throw new Error(`The test mail server answered ${r.status}`);
     } else if (mailer) await mailer.sendMail(mail);
     else throw new Error('Email is not set up.');

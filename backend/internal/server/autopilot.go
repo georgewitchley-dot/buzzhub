@@ -428,6 +428,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add(fmt.Sprintf("catering-owed-%d", i64(x["id"])), "soon", "Balance owed for "+str(x["name"]),
 			fmt.Sprintf("%s still to collect. The event was on %s. Record payments on the Scale for catering page.", watchMoney(i64(x["owedCents"])), str(x["eventDate"])), now, "store")
 	}
+	catReqs, err := c.caterreqOpen()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range catReqs {
+		add(fmt.Sprintf("cat-request-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store/catering")
+	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {
 		return nil, nil, err
@@ -522,14 +529,21 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		return nil, nil, err
 	}
 	for _, x := range overContract {
-		add(fmt.Sprintf("over-contract-%d", i64(x["poId"])), "soon", str(x["supplier"])+" charged more than agreed", str(x["text"])+" See Purchasing, Supplier contracts.", now, "store")
+		add(fmt.Sprintf("over-contract-%d", i64(x["poId"])), "soon", str(x["supplier"])+" charged more than agreed", str(x["text"])+" See Purchasing, Supplier contracts.", now, "store/suppliers")
+	}
+	poLate, err := c.poexpectLateList()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range poLate {
+		add(fmt.Sprintf("po-late-%d", i64(x["poId"])), "soon", str(x["title"]), str(x["detail"]), now, "store/orders")
 	}
 	mailFail, err := c.emaillogFailing()
 	if err != nil {
 		return nil, nil, err
 	}
 	if mailFail != nil {
-		add("emails-failed", "soon", str(mailFail["title"]), str(mailFail["text"]), now, "store")
+		add("emails-failed", "soon", str(mailFail["title"]), str(mailFail["text"]), now, "store/emails")
 	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {

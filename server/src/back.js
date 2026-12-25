@@ -8,6 +8,7 @@ import { premiumDaysIn } from './backroom.js';
 import { every } from './autopilot.js';
 import { heldMap, heldQty } from './caterhold.js';
 import { ageOn } from './backbar.js';
+import { poExpectFields, expectedOnOf, deliverBy } from './poexpect.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -35,6 +36,9 @@ CREATE TABLE IF NOT EXISTS po_lines (
 CREATE TABLE IF NOT EXISTS labor_alerts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, at TEXT NOT NULL DEFAULT (datetime('now'))
 );`);
+  // round 60 (poexpect.js): the day an order is expected, and when managers were told it is late
+  const poCols = new Set(db.prepare('PRAGMA table_info(purchase_orders)').all().map((c) => c.name));
+  for (const c of ['expected_on', 'late_warned_at']) if (!poCols.has(c)) db.exec(`ALTER TABLE purchase_orders ADD COLUMN ${c} TEXT`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -124,6 +128,12 @@ export function payroll(from, to) {
       tipsCents: tipMap[p.userId] || 0, grossCents: regPay + otPay + premPay + (tipMap[p.userId] || 0) };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return { from, to, overtimeAfter: otAt, people: out, totals: out.reduce((t, p) => ({ hours: round(t.hours + p.regular + p.overtime), overtime: round(t.overtime + p.overtime), grossCents: t.grossCents + p.grossCents, tipsCents: t.tipsCents + p.tipsCents }), { hours: 0, overtime: 0, grossCents: 0, tipsCents: 0 }) };
+}
+/** The payroll report as CSV (the payroll download, and the accountant summary's attachment). */
+export function payrollCsv(p) {
+  const head = ['Name', 'Role', 'Shifts', 'Regular hours', 'Overtime hours', 'Hourly rate', 'Regular pay', 'Overtime pay', 'Tips paid', 'Cash tips declared', 'Holiday pay', 'Gross'];
+  const body = p.people.map((x) => [x.name, x.role, x.shifts, x.regular, x.overtime, (x.rateCents / 100).toFixed(2), (x.regularPayCents / 100).toFixed(2), (x.overtimePayCents / 100).toFixed(2), (x.tipsCents / 100).toFixed(2), (x.declaredTipsCents / 100).toFixed(2), ((x.premiumPayCents || 0) / 100).toFixed(2), (x.grossCents / 100).toFixed(2)]);
+  return [head, ...body].map((r) => r.map(csvCell).join(',')).join('\n');
 }
 const csvCell = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? `'${s}` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
@@ -220,7 +230,7 @@ export function registerBack({ app, staff, h }) {
   function poView(po) {
     const lines = db.prepare('SELECT l.*, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? ORDER BY l.id').all(po.id);
     const sup = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(po.supplier_id);
-    return { ...po, supplier: sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)) };
+    return { ...po, supplier: sup, lines: lines.map((l) => ({ ...l, lineCents: Math.round(l.qty * l.cost_cents) })), totalCents: Math.round(lines.reduce((a, l) => a + l.qty * l.cost_cents, 0)), ...poExpectFields(po) };
   }
   /** Makes one draft supplier order ({supplierId, notes?, lines:[{ingredientId, qty, costCents?}]}) and audits it; gives the order view.
    * Used by POST /purchase-orders and by catering orders (recipescale.js, as h.createDraftPo). */
@@ -266,16 +276,21 @@ export function registerBack({ app, staff, h }) {
     res.json({ orders: list, suggested: sugg, emailEnabled: emailEnabled() });
   });
   staff.post('/purchase-orders', mgr, (req, res) => {
-    const b = parse(z.object({ supplierId: z.number().int(), notes: z.string().trim().max(300).optional(), lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().positive().max(1e6), costCents: z.number().min(0).max(1e6).optional() })).min(1).max(100) }), req.body);
-    const v = createDraftPo(b, req.user, clientIp(req));
+    const b = parse(z.object({ supplierId: z.number().int(), notes: z.string().trim().max(300).optional(), lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().positive().max(1e6), costCents: z.number().min(0).max(1e6).optional() })).min(1).max(100),
+      expectedOn: z.string().nullable().optional() }), req.body);
+    const expected = expectedOnOf(b.expectedOn); // round 60: when the supplier should deliver it (poexpect.js)
+    let v = createDraftPo(b, req.user, clientIp(req));
+    if (expected) { db.prepare('UPDATE purchase_orders SET expected_on = ? WHERE id = ?').run(expected, v.id); v = poView(db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(v.id)); }
     res.json({ ...v, unusual: unusualPo(v) });
   });
   staff.post('/purchase-orders/:id/send', mgr, wrap(async (req, res) => {
     const po = db.prepare("SELECT * FROM purchase_orders WHERE id = ? AND status = 'draft'").get(idParam(req)); if (!po) throw err('This order was already sent', 409);
+    // round 60: the expected delivery day can be set when sending (poexpect.js); left out, it is kept
+    if (req.body?.expectedOn !== undefined) { const exp = expectedOnOf(req.body.expectedOn); db.prepare('UPDATE purchase_orders SET expected_on = ?, late_warned_at = NULL WHERE id = ?').run(exp, po.id); po.expected_on = exp; }
     const v = poView(po); const s = getSettings(); let emailed = false; const odd = unusualPo(po);
     if (req.body?.email && v.supplier?.email && emailEnabled()) {
       const text = v.lines.map((l) => `${round(l.qty)} ${l.unit} ${l.name}`).join('\n');
-      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
+      const r = await emailGuest(v.supplier.email, { kind: 'supplier-order', businessName: s.business_name, subject: `Order ${po.id} from ${s.business_name}`, message: `Hello ${v.supplier.name},\n\nPlease send:\n${text}${po.notes ? `\n\nNotes: ${po.notes}` : ''}${po.expected_on ? `\n\nPlease deliver by ${deliverBy(po.expected_on)}.` : ''}\n\nThank you.`, link: process.env.PUBLIC_URL || '', accent: s.accent, button: s.business_name }).catch(() => ({ ok: false }));
       emailed = r.ok;
     }
     db.prepare("UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(po.id);
@@ -319,11 +334,9 @@ export function registerBack({ app, staff, h }) {
       return res.send(h.payrollFile(p, req.query.format));
     }
     if (req.query.format === 'csv') {
-      const head = ['Name', 'Role', 'Shifts', 'Regular hours', 'Overtime hours', 'Hourly rate', 'Regular pay', 'Overtime pay', 'Tips paid', 'Cash tips declared', 'Holiday pay', 'Gross'];
-      const body = p.people.map((x) => [x.name, x.role, x.shifts, x.regular, x.overtime, (x.rateCents / 100).toFixed(2), (x.regularPayCents / 100).toFixed(2), (x.overtimePayCents / 100).toFixed(2), (x.tipsCents / 100).toFixed(2), (x.declaredTipsCents / 100).toFixed(2), ((x.premiumPayCents || 0) / 100).toFixed(2), (x.grossCents / 100).toFixed(2)]);
       audit(req.user, 'payroll.export', `${from}..${to}`, clientIp(req));
       res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="payroll-${from}-to-${to}.csv"`);
-      return res.send([head, ...body].map((r) => r.map(csvCell).join(',')).join('\n'));
+      return res.send(payrollCsv(p));
     }
     res.json(p);
   });

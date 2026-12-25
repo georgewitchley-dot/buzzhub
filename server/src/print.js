@@ -12,7 +12,7 @@ import { EventEmitter } from 'node:events';
 import { db, getSettings, setSettings, audit, registerSchema, currentSlug, getJwtSecret, forEachLocation, runIn } from './db.js';
 import { orderHooks } from './commerce.js';
 import { receiptData, receiptToken } from './pro.js';
-import { userFromToken, SESSION_COOKIE } from './security.js';
+import { staffFromToken, SESSION_COOKIE } from './security.js';
 import { stationFor, stationList } from './kds.js';
 import { every } from './autopilot.js';
 
@@ -70,7 +70,7 @@ export function registerPrint({ app, staff, io, h }) {
   const sender = (req) => {
     const t = req.get('X-Kds');
     if (t) { try { const p = jwt.verify(t, `${getJwtSecret()}:kds`); if (p.loc === currentSlug()) return `${p.area} screen`; } catch { /* bad */ } throw err('This screen is signed out.', 401); }
-    let user = null; try { user = req.cookies?.[SESSION_COOKIE] ? userFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { user = null; }
+    let user = null; try { user = req.cookies?.[SESSION_COOKIE] ? staffFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { user = null; }
     if (!user) throw err('Sign in first', 401);
     return user.name;
   };

@@ -8,9 +8,14 @@ package server
 // GET /emails?status=&kind=&days= (managers; to / subject / kind / status only), GET /emails/{id} (with the body and
 // every try), POST /emails/{id}/retry (only failed ones, once a minute per email, audited email.retry). Needs you: 3 or
 // more failed emails in the last 24 hours. Kept 90 days (job "sent emails cleanup").
+// Round 60: attachments (migrations/0081): names, types and sizes on the list and detail (attachments, never the
+// content); the content is kept when 500 KB or less in all so Retry sends them again, else Retry sends the email
+// without them and says "Attachments were too big to keep; sent without them." (withoutAttachments).
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -23,10 +28,11 @@ import (
 func init() { modules = append(modules, (*App).registerEmailLog) }
 
 const (
-	emaillogBodyCap   = 100_000
-	emaillogKeepDays  = 90
-	emaillogFailAlert = 3
-	emaillogListMax   = 200
+	emaillogBodyCap    = 100_000
+	emaillogKeepDays   = 90
+	emaillogFailAlert  = 3
+	emaillogListMax    = 200
+	emaillogAttachKeep = 500 * 1024
 )
 
 func emaillogTS(d time.Duration) string {
@@ -73,12 +79,27 @@ func emaillogWriter(a *App) func(slug, kind string, m emailBuilt, sendErr error,
 		if cut {
 			cutN = 1
 		}
+		var meta, data any
+		if len(m.Attachments) > 0 {
+			files, kept, total := []M{}, []string{}, 0
+			for _, a := range m.Attachments {
+				files = append(files, M{"filename": a.Filename, "contentType": a.ContentType, "size": len(a.Content)})
+				kept = append(kept, base64.StdEncoding.EncodeToString(a.Content))
+				total += len(a.Content)
+			}
+			mb, _ := json.Marshal(files)
+			meta = string(mb)
+			if total <= emaillogAttachKeep {
+				db, _ := json.Marshal(kept)
+				data = string(db)
+			}
+		}
 		var id int64
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		err := a.db.In(ctx, slug, func(tx *store.Tx) error {
-			v, err := tx.Val(ctx, `INSERT INTO email_log (kind, to_addr, from_addr, subject, status, error, text_body, html_body, unsubscribe, body_cut, retry_of, user_id)
-				VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, kind, m.To, m.From, m.Subject, status, errText, emaillogCut(m.Text, emaillogBodyCap), html, orNil(m.Unsubscribe), cutN, retryOf, userID)
+			v, err := tx.Val(ctx, `INSERT INTO email_log (kind, to_addr, from_addr, subject, status, error, text_body, html_body, unsubscribe, body_cut, retry_of, user_id, attachments, attachments_data)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, kind, m.To, m.From, m.Subject, status, errText, emaillogCut(m.Text, emaillogBodyCap), html, orNil(m.Unsubscribe), cutN, retryOf, userID, meta, data)
 			id = i64(v)
 			return err
 		})
@@ -105,10 +126,21 @@ func (c *C) emaillogResent() (map[int64]bool, error) {
 	return out, err
 }
 
+// emaillogFiles: the attachments of a log row, names, types and sizes (never the content).
+func emaillogFiles(r M) []M {
+	out := []M{}
+	if s := str(r["attachments"]); s != "" {
+		if json.Unmarshal([]byte(s), &out) != nil {
+			return []M{}
+		}
+	}
+	return out
+}
+
 func emaillogView(r M, resent map[int64]bool) M {
 	done := str(r["status"]) == "failed" && resent[emaillogRoot(r)]
 	return M{"id": r["id"], "at": r["at"], "to": r["to_addr"], "subject": r["subject"], "kind": r["kind"], "status": r["status"], "retryOf": r["retry_of"],
-		"resent": done, "canRetry": str(r["status"]) == "failed" && !done}
+		"resent": done, "canRetry": str(r["status"]) == "failed" && !done, "attachments": emaillogFiles(r)}
 }
 
 // emaillogFailed24h: failed emails (once with their retries) in the last 24 hours that no later try sent.
@@ -204,6 +236,7 @@ func (c *C) emaillogDetail(id int64) (M, error) {
 	}
 	v := emaillogView(r, resent)
 	v["from"], v["error"], v["text"], v["html"], v["bodyCut"], v["root"], v["attempts"] = r["from_addr"], r["error"], r["text_body"], r["html_body"], i64(r["body_cut"]) == 1, root, attempts
+	v["attachmentsKept"] = str(r["attachments_data"]) != ""
 	return v, nil
 }
 
@@ -237,22 +270,45 @@ func (c *C) emaillogRetry(id int64) (M, error) {
 		return nil, fail(503, "Email is not set up. Add SMTP settings in Railway.")
 	}
 	m := emailBuilt{From: str(r["from_addr"]), To: str(r["to_addr"]), Subject: str(r["subject"]), Text: str(r["text_body"]), HTML: str(r["html_body"]), Unsubscribe: str(r["unsubscribe"])}
+	// attachments go again when their content was kept (500 KB or less), else the email goes without them
+	files := emaillogFiles(r)
+	kept := []string{}
+	if s := str(r["attachments_data"]); s != "" {
+		if json.Unmarshal([]byte(s), &kept) != nil {
+			kept = []string{}
+		}
+	}
+	withFiles := len(files) > 0 && len(kept) == len(files)
+	dropped := len(files) > 0 && !withFiles
+	if withFiles {
+		for i, f := range files {
+			b, _ := base64.StdEncoding.DecodeString(kept[i])
+			m.Attachments = append(m.Attachments, emailAttachment{Filename: str(f["filename"]), ContentType: str(f["contentType"]), Content: b})
+		}
+	}
 	newID, sendErr := emailSendBuilt(c.Slug(), str(r["kind"]), m, root, c.U.ID)
 	res := "sent"
 	if sendErr != nil {
 		res = "failed again (" + sendErr.Error() + ")"
 	}
+	if dropped {
+		res += " without its attachments"
+	}
 	if err := c.Audit("email.retry", fmt.Sprintf(`%s email to %s ("%s"): %s`, str(r["kind"]), m.To, m.Subject, res)); err != nil {
 		return nil, err
+	}
+	note := ""
+	if dropped {
+		note = " Attachments were too big to keep; sent without them."
 	}
 	var newIDv any
 	if newID != 0 {
 		newIDv = newID
 	}
 	if sendErr != nil {
-		return M{"ok": false, "status": "failed", "error": sendErr.Error(), "id": newIDv, "retryOf": root, "text": "It didn't go out again: " + sendErr.Error()}, nil
+		return M{"ok": false, "status": "failed", "error": sendErr.Error(), "id": newIDv, "retryOf": root, "withoutAttachments": dropped, "text": "It didn't go out again: " + sendErr.Error()}, nil
 	}
-	return M{"ok": true, "status": "sent", "error": nil, "id": newIDv, "retryOf": root, "text": "Sent."}, nil
+	return M{"ok": true, "status": "sent", "error": nil, "id": newIDv, "retryOf": root, "withoutAttachments": dropped, "text": "Sent." + note}, nil
 }
 
 func (a *App) registerEmailLog(rt *router) {

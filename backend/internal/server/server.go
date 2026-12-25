@@ -265,7 +265,12 @@ func (a *App) staff(minRole string, fn handler) http.Handler {
 		if err != nil {
 			return fail(http.StatusUnauthorized, "Locked")
 		}
-		if auth.RoleRank[u.Role] < auth.RoleRank[minRole] {
+		if u.Role == "accountant" {
+			// read-only: only the reports in accountant_routes.json, whatever role the route asks for
+			if !accountantMay(r.Method, r.URL.Path) {
+				return fail(http.StatusForbidden, accountantList.Message)
+			}
+		} else if auth.RoleRank[u.Role] < auth.RoleRank[minRole] {
 			return fail(http.StatusForbidden, "Not allowed for your role")
 		}
 		w.Header().Set("Cache-Control", "no-store")

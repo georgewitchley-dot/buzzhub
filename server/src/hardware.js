@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, forEachLocation, currentSlug, getJwtSecret } from './db.js';
-import { userFromToken, SESSION_COOKIE } from './security.js';
+import { staffFromToken, SESSION_COOKIE } from './security.js';
 import { findByScan } from './club.js';
 import { dailyBooks } from './reach.js';
 import { dayBounds } from './ops.js';
@@ -21,7 +21,7 @@ export function registerHardware({ app, staff, io, h }) {
   const anyone = (req) => {
     const t = req.get('X-Kds');
     if (t) { try { const p = jwt.verify(t, `${getJwtSecret()}:kds`); if (p.loc === currentSlug()) return { area: p.area }; } catch { /* bad */ } throw err('This screen is signed out.', 401); }
-    let u = null; try { u = req.cookies?.[SESSION_COOKIE] ? userFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { u = null; }
+    let u = null; try { u = req.cookies?.[SESSION_COOKIE] ? staffFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { u = null; }
     if (!u) throw err('Sign in first', 401); return { user: u };
   };
 

@@ -21,7 +21,8 @@ import (
 func init() { modules = append(modules, (*App).registerSupplierScore) }
 
 const (
-	supplierscoreNote     = "Late deliveries are not counted: supplier orders have no expected delivery date."
+	supplierscoreNote     = "Late deliveries are not counted: no order in this period has an expected delivery date."
+	supplierscoreLateNote = "An order is late when it was received after its expected delivery date. Orders without an expected date are never late."
 	supplierscoreOverDays = 7
 	supplierscoreEPS      = 0.0001
 )
@@ -41,7 +42,7 @@ func supplierscorePctWord(p float64) string {
 
 func (c *C) supplierScorecard(days int) (M, error) {
 	since := supplierscoreTS(time.Now().Add(-time.Duration(days) * 24 * time.Hour))
-	rows, err := c.All(`SELECT p.id po_id, p.supplier_id, s.name, l.qty, COALESCE(l.received_qty, l.qty) got, l.cost_cents
+	rows, err := c.All(`SELECT p.id po_id, p.supplier_id, s.name, p.expected_on, p.received_at, l.qty, COALESCE(l.received_qty, l.qty) got, l.cost_cents
     FROM purchase_orders p JOIN suppliers s ON s.id = p.supplier_id JOIN po_lines l ON l.po_id = p.id
     WHERE p.status = 'received' AND p.received_at COLLATE "C" >= ? AND l.qty > 0 ORDER BY p.supplier_id, p.id, l.id`, since)
 	if err != nil {
@@ -51,22 +52,31 @@ func (c *C) supplierScorecard(days int) (M, error) {
 		id                int64
 		name              string
 		orders, short     map[int64]bool
+		late              map[int64]bool
 		lines, shortLines int
 		shortCents        float64
 	}
 	var order []*sup
 	byID := map[int64]*sup{}
+	lateCounted := false
 	for _, r := range rows {
 		id := i64(r["supplier_id"])
 		s := byID[id]
 		if s == nil {
-			s = &sup{id: id, name: str(r["name"]), orders: map[int64]bool{}, short: map[int64]bool{}}
+			s = &sup{id: id, name: str(r["name"]), orders: map[int64]bool{}, short: map[int64]bool{}, late: map[int64]bool{}}
 			byID[id] = s
 			order = append(order, s)
 		}
 		po := i64(r["po_id"])
 		s.orders[po] = true
 		s.lines++
+		// round 60: received (local day) after the expected day
+		if exp := str(r["expected_on"]); exp != "" {
+			lateCounted = true
+			if rec := str(r["received_at"]); !s.late[po] && rec != "" && officeLocalDay(c, rec) > exp {
+				s.late[po] = true
+			}
+		}
 		qty, got := f64(r["qty"]), f64(r["got"])
 		if got < qty-supplierscoreEPS {
 			s.short[po] = true
@@ -101,7 +111,12 @@ func (c *C) supplierScorecard(days int) (M, error) {
 				pricePen = 50
 			}
 		}
-		score := 100 - shortPen - pricePen
+		lateOrders := len(s.late)
+		latePen := roundJS(float64(lateOrders*200) / float64(orders))
+		if latePen > 30 {
+			latePen = 30
+		}
+		score := 100 - shortPen - pricePen - latePen
 		if score < 0 {
 			score = 0
 		}
@@ -113,6 +128,13 @@ func (c *C) supplierScorecard(days int) (M, error) {
 			}
 			reasons = append(reasons, fmt.Sprintf("%d of %d %s short", shortOrders, orders, word))
 		}
+		if lateOrders > 0 {
+			word := "orders"
+			if orders == 1 {
+				word = "order"
+			}
+			reasons = append(reasons, fmt.Sprintf("%d of %d %s came late", lateOrders, orders, word))
+		}
 		if avg != nil && f64(avg) > 0 {
 			items := ""
 			if upCount > 0 {
@@ -121,10 +143,14 @@ func (c *C) supplierScorecard(days int) (M, error) {
 			reasons = append(reasons, "prices up "+supplierscorePctWord(f64(avg))+items)
 		}
 		if len(reasons) == 0 {
+			none := "no short deliveries"
+			if lateCounted {
+				none = "no short or late deliveries"
+			}
 			if avg != nil && f64(avg) < 0 {
-				reasons = append(reasons, "no short deliveries, prices down "+supplierscorePctWord(-f64(avg)))
+				reasons = append(reasons, none+", prices down "+supplierscorePctWord(-f64(avg)))
 			} else {
-				reasons = append(reasons, "no short deliveries and no price rises")
+				reasons = append(reasons, none+" and no price rises")
 			}
 		}
 		shown := make([]string, len(reasons))
@@ -136,6 +162,7 @@ func (c *C) supplierScorecard(days int) (M, error) {
 		}
 		out = append(out, M{"supplierId": s.id, "name": s.name, "orders": orders, "lines": s.lines, "shortOrders": shortOrders, "shortLines": s.shortLines,
 			"shortPct": round1(float64(s.shortLines*100) / float64(s.lines)), "shortCents": roundJS(s.shortCents), "avgPct": avg, "upCount": upCount, "compared": compared,
+			"lateOrders": lateOrders, "latePct": round1(float64(lateOrders*100) / float64(orders)),
 			"score": score, "reasons": rs, "text": fmt.Sprintf("%s: %d out of 100. %s.", s.name, score, strings.Join(shown, ", "))})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -148,7 +175,11 @@ func (c *C) supplierScorecard(days int) (M, error) {
 		}
 		return i64(a["supplierId"]) < i64(b["supplierId"])
 	})
-	return M{"days": days, "lateCounted": false, "note": supplierscoreNote, "suppliers": out}, nil
+	note := supplierscoreNote
+	if lateCounted {
+		note = supplierscoreLateNote
+	}
+	return M{"days": days, "lateCounted": lateCounted, "note": note, "suppliers": out}, nil
 }
 
 /* ================= over the agreed price ================= */

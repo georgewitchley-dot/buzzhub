@@ -203,7 +203,7 @@ func (c *C) tableWho() (tableWhoT, error) {
 	}
 	var user *auth.User
 	if tok := cookie(c.R, auth.SessionCookie); tok != "" {
-		if u, err := c.a.sess.UserFromToken(c.Ctx, c.Tx, tok); err == nil {
+		if u, err := c.a.sess.StaffFromToken(c.Ctx, c.Tx, tok); err == nil {
 			user = u
 		}
 	}
