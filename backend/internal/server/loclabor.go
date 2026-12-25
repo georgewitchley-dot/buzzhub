@@ -70,6 +70,87 @@ func loclaborWeekLine(name string, w M) string {
 	return fmt.Sprintf("%s is at %s%% labor this week, right on its target.", name, fmtJSNum(pct))
 }
 
+// loclaborTargetSuggest is laborTargetSuggest(): a suggested labor target for the current location from its last 12
+// full pay weeks: the median labor % of the weeks with sales (whole percent), the range, how many weeks were over / met
+// the current target, a stretch target and one plain paragraph. Needs 4 weeks with sales.
+func (c *C) loclaborTargetSuggest() (M, error) {
+	s := c.S()
+	target := backNum(s["labor_target_pct"], 25)
+	today := opsToday(c)
+	ws := addDays(today, -(((dow(today)-payWeekStartDow(s))%7 + 7) % 7))
+	weeks := []M{}
+	pcts := []float64{}
+	for k := 12; k >= 1; k-- {
+		from := addDays(ws, -7*k)
+		p, err := c.loclaborPeriod(from, addDays(from, 6), target)
+		if err != nil {
+			return nil, err
+		}
+		weeks = append(weeks, M{"from": p["from"], "to": p["to"], "salesCents": p["salesCents"], "laborCents": p["laborCents"], "pct": p["pct"]})
+		if v, ok := p["pct"].(float64); ok {
+			pcts = append(pcts, v)
+		}
+	}
+	n := len(pcts)
+	out := M{"targetPct": target, "weeks": weeks, "weeksWithSales": n, "lowPct": nil, "highPct": nil, "suggestedPct": nil, "stretchPct": nil, "overWeeks": 0, "metWeeks": 0, "text": ""}
+	if n < 4 {
+		if n == 0 {
+			out["text"] = "There are no sales in the last 12 weeks yet, so there is nothing to suggest a labor target from."
+		} else {
+			out["text"] = fmt.Sprintf("Only %d of the last 12 weeks had sales. After 4 weeks with sales, this suggests a labor target.", n)
+		}
+		return out, nil
+	}
+	sorted := append([]float64(nil), pcts...)
+	sort.Float64s(sorted)
+	median := sorted[(n-1)/2]
+	if n%2 == 0 {
+		median = (sorted[n/2-1] + sorted[n/2]) / 2
+	}
+	clamp := func(x int64) int64 { return max(5, min(80, x)) }
+	usual := clamp(roundJS(median))
+	low, high := roundJS(sorted[0]), roundJS(sorted[n-1])
+	stretch := clamp(max(low, usual-2))
+	var stretchOut any
+	if stretch < usual {
+		stretchOut = stretch
+	}
+	over, met := 0, 0
+	for _, x := range pcts {
+		if x > target {
+			over++
+		} else {
+			met++
+		}
+	}
+	out["lowPct"], out["highPct"], out["suggestedPct"], out["stretchPct"], out["overWeeks"], out["metWeeks"] = low, high, usual, stretchOut, over, met
+	span := "Your last 12 weeks"
+	if n != 12 {
+		span = fmt.Sprintf("The %d of your last 12 weeks with sales", n)
+	}
+	ran := fmt.Sprintf("%s ran at %d–%d%% labor, usually %d%%.", span, low, high, usual)
+	if low == high {
+		ran = fmt.Sprintf("%s ran at %d%% labor.", span, low)
+	}
+	tgt := fmtJSNum(target)
+	met1 := fmt.Sprintf("Your target is %s%%, which you met in %d of %d weeks.", tgt, met, n)
+	var advice string
+	switch {
+	case float64(usual) == target:
+		advice = "That target fits how you really run."
+	case float64(usual) > target:
+		advice = fmt.Sprintf("A target of %d%% would be realistic", usual)
+		if stretchOut != nil {
+			advice += fmt.Sprintf("; %d%% would be a stretch", stretch)
+		}
+		advice += "."
+	default:
+		advice = fmt.Sprintf("You usually beat it, so a target of %d%% would match how you really run.", usual)
+	}
+	out["text"] = ran + " " + met1 + " " + advice
+	return out, nil
+}
+
 func (c *C) loclaborLocation(slug, name, here string) (M, error) {
 	s := c.S()
 	target := backNum(s["labor_target_pct"], 25)
@@ -117,10 +198,23 @@ func (c *C) loclaborLocation(slug, name, here string) (M, error) {
 	out["projectedPct"] = projected
 	out["line"] = loclaborWeekLine(name, week)
 	out["forecast"] = forecast
+	sg, err := c.loclaborTargetSuggest()
+	if err != nil {
+		return nil, err
+	}
+	out["suggest"] = M{"suggestedPct": sg["suggestedPct"], "stretchPct": sg["stretchPct"], "lowPct": sg["lowPct"], "highPct": sg["highPct"], "overWeeks": sg["overWeeks"],
+		"metWeeks": sg["metWeeks"], "weeksWithSales": sg["weeksWithSales"], "text": sg["text"]}
 	return out, nil
 }
 
 func (a *App) registerLocLabor(rt *router) {
+	rt.staff("GET /labor-target/suggest", "owner", func(c *C) error {
+		sg, err := c.loclaborTargetSuggest()
+		if err != nil {
+			return err
+		}
+		return c.JSON(sg)
+	})
 	rt.staff("GET /locations/labor", "owner", func(c *C) error {
 		here := c.Slug()
 		key, err := c.locationsHubKey(c.U.ID)

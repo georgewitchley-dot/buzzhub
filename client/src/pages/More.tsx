@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, money } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -301,6 +301,7 @@ export function Waste() {
   const [d, reload] = useLive(['waste'], () => api(`/staff/waste?days=${days}`), [days]);
   const [watch, reloadWatch] = useLive(['waste', 'settings', 'menu'], () => (can('manager') ? api('/staff/waste/watch') : Promise.resolve(null)));
   const [opts] = useLive(['menu'], () => api('/staff/waste/options'));
+  const [people] = useLive(['waste'], () => (can('manager') ? api(`/staff/waste/people?days=${days}`) : Promise.resolve(null)), [days]);
   const [f, setF] = useState<any>({ kind: 'item', id: '', qty: '1', reason: 'dropped', note: '' });
   if (!d || !opts) return null;
   const list = f.kind === 'item' ? opts.items : opts.ingredients;
@@ -325,10 +326,58 @@ export function Waste() {
         </div></section>
       </div>
       {watch && <WasteWatch w={watch} reload={reloadWatch} />}
+      {people && <WastePeople p={people} />}
       {d.rows.length > 0 && <section className="panel" style={{ marginTop: 18 }}><table className="list"><thead><tr><th>When</th><th>What</th><th>Amount</th><th>Why</th><th>Cost</th><th>By</th></tr></thead><tbody>{d.rows.slice(0, 40).map((r) => (
         <tr key={r.id}><td className="muted">{new Date(`${r.at.replace(' ', 'T')}Z`).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td><td>{r.name}{r.note && <div className="dim" style={{ fontSize: 12 }}>{r.note}</div>}</td><td className="num">{r.qty} {r.unit || ''}</td><td style={{ textTransform: 'capitalize' }}>{r.reason}</td><td className="num">{money(r.cost_cents, cur)}</td><td className="muted">{r.by_name}</td></tr>
       ))}</tbody></table></section>}
     </>
+  );
+}
+
+/* Waste by person and by shift (managers): a training aid, not a blame list. Waste per hour worked keeps busy people
+   from looking worse just because they worked more. */
+function WastePeople({ p }: { p: any }) {
+  const { settings } = useCC(); const cur = settings.currency;
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">By person</h3>{p.team.flagged > 0 && <span className="chip amber">{p.team.flagged === 1 ? '1 person to check in with' : `${p.team.flagged} people to check in with`}</span>}</div>
+      <div className="panel-b stack" style={{ gap: 10 }}>
+        <p className="muted" style={{ margin: 0 }}>{p.note}</p>
+        {p.people.length === 0 ? <span className="muted">No one has logged waste in the last {p.days} days.</span> : (
+          <>
+            <div className="muted" style={{ fontSize: 13 }}>
+              Team: {money(p.team.totalCents, cur)} over {p.team.count} {p.team.count === 1 ? 'entry' : 'entries'}
+              {p.team.centsPerHour !== null && <> · {money(p.team.centsPerHour, cur)} for every hour worked ({p.team.hours} hours)</>}
+              {p.unassigned.count > 0 && <> · {money(p.unassigned.cents, cur)} logged without a name</>}
+            </div>
+            <table className="list"><thead><tr><th>Who</th><th>Waste</th><th>Entries</th><th>Share</th><th>Per hour worked</th><th>Most often</th><th /></tr></thead><tbody>
+              {p.people.map((x: any) => (
+                <Fragment key={x.userId}>
+                  <tr onClick={() => setOpen(open === x.userId ? null : x.userId)} style={{ cursor: 'pointer' }}>
+                    <td>{x.name}{x.flag && <span className="chip amber" style={{ marginLeft: 6 }}>Check in</span>}</td>
+                    <td className="num">{money(x.totalCents, cur)}</td>
+                    <td className="num">{x.count}</td>
+                    <td className="num">{x.sharePct}%</td>
+                    <td className="num">{x.centsPerHour === null ? <span className="dim">no hours</span> : money(x.centsPerHour, cur)}</td>
+                    <td className="muted">{x.shifts[0]?.label}</td>
+                    <td className="dim">{open === x.userId ? 'Hide' : 'More'}</td>
+                  </tr>
+                  {open === x.userId && <tr><td colSpan={7}><div className="stack" style={{ gap: 6, fontSize: 14 }}>
+                    <span>{x.text}</span>
+                    {x.flagText && <span style={{ color: 'var(--accent)' }}>{x.flagText}</span>}
+                    <span className="muted">Top reasons: {x.topReasons.map((r: any) => `${r.reason} (${money(r.cents, cur)})`).join(', ')}</span>
+                    <span className="muted">Top items: {x.topItems.map((r: any) => `${r.name} (${money(r.cents, cur)}, ${r.reason})`).join(', ')}</span>
+                    <span className="muted">Shifts: {x.shifts.map((r: any) => `${r.label} (${money(r.cents, cur)})`).join(', ')}</span>
+                  </div></td></tr>}
+                </Fragment>
+              ))}
+            </tbody></table>
+            <p className="dim" style={{ margin: 0, fontSize: 12 }}>{p.measure}</p>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

@@ -168,6 +168,7 @@
  "noshow_flag_count": "2",
  "catering_deposit_days": "3",
  "catering_repeat_days": "30",
+ "catering_service_pct": "0",
  "waste_alert_pct": "3",
  "oil_tpm_max": "24",
  "online_delivery": "0",

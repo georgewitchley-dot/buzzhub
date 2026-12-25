@@ -4,7 +4,7 @@
 // labor % and how far that is from the location's own labor target. Plus what the schedule says for the days left
 // this week (the schedule check's forecast against usual sales). Worst first, with one plain sentence per location.
 import crypto from 'node:crypto';
-import { db, getSettings, localToday, runIn, allSlugs, currentSlug } from './db.js';
+import { db, getSettings, localToday, runIn, allSlugs, currentSlug, payWeekStartDow } from './db.js';
 import { ROLE_RANK } from './security.js';
 import { dayBounds } from './ops.js';
 import { payroll } from './back.js';
@@ -35,6 +35,44 @@ function weekLine(name, w) {
   return `${name} is at ${w.pct}% labor this week, right on its target.`;
 }
 
+/**
+ * A suggested labor target for the current location from its last 12 full pay weeks (weeks start on the payroll
+ * week start day): the median labor % of the weeks with sales, rounded to a whole percent, with the range, how many
+ * weeks were over / met the current target, a stretch target and one plain paragraph. Needs 4 weeks with sales.
+ */
+export function laborTargetSuggest() {
+  const s = getSettings(); const target = Number(s.labor_target_pct) || 25; const today = localToday();
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); const ws = addDays(today, -((dow - payWeekStartDow(s) + 7) % 7));
+  const weeks = [];
+  for (let k = 12; k >= 1; k -= 1) {
+    const from = addDays(ws, -7 * k); const p = laborPeriod(from, addDays(from, 6), target);
+    weeks.push({ from: p.from, to: p.to, salesCents: p.salesCents, laborCents: p.laborCents, pct: p.pct });
+  }
+  const pcts = weeks.filter((w) => w.pct !== null).map((w) => w.pct);
+  const n = pcts.length;
+  const out = { targetPct: target, weeks, weeksWithSales: n, lowPct: null, highPct: null, suggestedPct: null, stretchPct: null, overWeeks: 0, metWeeks: 0, text: '' };
+  if (n < 4) {
+    out.text = n === 0 ? 'There are no sales in the last 12 weeks yet, so there is nothing to suggest a labor target from.'
+      : `Only ${n} of the last 12 weeks had sales. After 4 weeks with sales, this suggests a labor target.`;
+    return out;
+  }
+  const sorted = [...pcts].sort((a, b) => a - b);
+  const median = n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+  const clamp = (x) => Math.min(80, Math.max(5, x));
+  const usual = clamp(Math.round(median)); const low = Math.round(sorted[0]); const high = Math.round(sorted[n - 1]);
+  const stretch = clamp(Math.max(low, usual - 2));
+  Object.assign(out, { lowPct: low, highPct: high, suggestedPct: usual, stretchPct: stretch < usual ? stretch : null,
+    overWeeks: pcts.filter((x) => x > target).length, metWeeks: pcts.filter((x) => x <= target).length });
+  const span = n === 12 ? 'Your last 12 weeks' : `The ${n} of your last 12 weeks with sales`;
+  const ran = low === high ? `${span} ran at ${low}% labor.` : `${span} ran at ${low}–${high}% labor, usually ${usual}%.`;
+  const met = `Your target is ${target}%, which you met in ${out.metWeeks} of ${n} weeks.`;
+  const advice = usual === target ? 'That target fits how you really run.'
+    : usual > target ? `A target of ${usual}% would be realistic${out.stretchPct !== null ? `; ${out.stretchPct}% would be a stretch` : ''}.`
+      : `You usually beat it, so a target of ${usual}% would match how you really run.`;
+  out.text = `${ran} ${met} ${advice}`;
+  return out;
+}
+
 function locationLabor(slug, name, here) {
   const s = getSettings();
   const target = Number(s.labor_target_pct) || 25;
@@ -56,6 +94,8 @@ function locationLabor(slug, name, here) {
   out.line = weekLine(name, week);
   out.forecast = out.rest && out.projectedPct !== null
     ? `If the schedule holds, ${name} ends the week near ${out.projectedPct}% labor (target ${target}%).` : null;
+  const sg = laborTargetSuggest();
+  out.suggest = { suggestedPct: sg.suggestedPct, stretchPct: sg.stretchPct, lowPct: sg.lowPct, highPct: sg.highPct, overWeeks: sg.overWeeks, metWeeks: sg.metWeeks, weeksWithSales: sg.weeksWithSales, text: sg.text };
   return out;
 }
 
@@ -68,6 +108,8 @@ export function registerLocLabor({ staff, h }) {
     db.prepare('UPDATE users SET hub_key = ? WHERE id = ?').run(k, uid);
     return k;
   };
+
+  staff.get('/labor-target/suggest', requireAuth('owner'), (req, res) => res.json(laborTargetSuggest()));
 
   staff.get('/locations/labor', requireAuth('owner'), (req, res) => {
     const here = currentSlug();
