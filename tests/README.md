@@ -104,6 +104,10 @@ sent emails log with the fake answering 500 to check failed emails and "try agai
 `contract_lane_b18.py` does the same on `127.0.0.1:18292` (`FAKE_MAIL_PORT`; `run_all.sh` passes
 `FAKE_MAIL_PORT_B18`): the guest count in the catering quote email, and the answer to a client's change request.
 
+`contract_lane_a18.py` does the same on `127.0.0.1:18272` (`FAKE_MAIL_PORT`; `run_all.sh` passes `FAKE_MAIL_PORT_A18`):
+the supplier order email's "Please deliver by" and the warranty claim reminders to the vendor (a failed send is not
+counted).
+
 ## When a check fails
 
 The Node server is live, so it is the reference: normally the Go side is changed to match. If Node

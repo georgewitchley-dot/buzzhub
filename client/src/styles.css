@@ -1193,3 +1193,11 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .sales-tax .kpi, .sales-tax .panel, .sales-tax table, .sales-tax td, .sales-tax th { color: #000 !important; background: #fff !important; border-color: #999 !important; box-shadow: none !important; }
   .sales-tax tr { break-inside: avoid; }
 }
+
+/* ---- round 60: print only the equipment replacement plan ---- */
+@media print {
+  body.printing-plan * { visibility: hidden !important; }
+  body.printing-plan .replace-plan, body.printing-plan .replace-plan * { visibility: visible !important; }
+  body.printing-plan .replace-plan { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; color: #111 !important; border: 0 !important; }
+  body.printing-plan .replace-plan .no-print { display: none !important; }
+}

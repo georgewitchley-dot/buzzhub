@@ -345,7 +345,8 @@ export function registerBackbar({ app, staff, h }) {
       } catch { db.prepare('UPDATE standing_orders SET last_run = ? WHERE id = ?').run(today, x.id); }
     }
   };
-  every('standing orders', 15 * 60_000, () => forEachLocation(() => h.standingSweep()));
+  // round 60: the same run tells managers once about each supplier order past its expected day, from 8:00 (poexpect.js)
+  every('standing orders', 15 * 60_000, () => forEachLocation(async () => { await h.standingSweep(); if (localHM() >= '08:00') h.poLateSweep?.(); }));
 
   /* ================= event order sheets ================= */
   const txt = (n) => z.string().trim().max(n).default('');

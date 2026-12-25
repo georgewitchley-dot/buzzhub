@@ -763,6 +763,10 @@ func (a *App) registerBack(rt *router) {
 			out["supplier"] = sup
 		}
 		out["lines"], out["totalCents"] = ls, roundJS(total)
+		// round 60: expectedOn and late (poexpect.go)
+		for k, v := range poexpectFields(po, c.ownerToday()) {
+			out[k] = v
+		}
 		return out, nil
 	}
 	// unusualPo is what looks unusual on a draft order, so the owner can check before sending: a line more than 3x that item's
@@ -860,7 +864,8 @@ func (a *App) registerBack(rt *router) {
 		return c.JSON(M{"orders": list, "suggested": sugg, "emailEnabled": emailEnabled()})
 	})
 	poSchema := valid.Ordered("supplierId", valid.Int(), "notes", valid.String().Trim().Max(300).Optional(),
-		"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Positive().Max(1e6), "costCents", valid.Number().Min(0).Max(1e6).Optional())).Min(1).Max(100))
+		"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Positive().Max(1e6), "costCents", valid.Number().Min(0).Max(1e6).Optional())).Min(1).Max(100),
+		"expectedOn", valid.String().Nullable().Optional())
 	// createDraftPo makes one draft supplier order (supplierId, notes, lines [{ingredientId, qty, costCents?}]) and audits it;
 	// gives the order view. Used by POST /purchase-orders and by catering orders (recipescale.go), as h.createDraftPo in Node.
 	createDraftPo := func(c *C, supplierID, notes any, lines []any) (M, error) {
@@ -910,9 +915,26 @@ func (a *App) registerBack(rt *router) {
 		if err != nil {
 			return err
 		}
+		// round 60: when the supplier should deliver it (poexpect.go)
+		expected, err := poexpectOf(b["expectedOn"])
+		if err != nil {
+			return err
+		}
 		v, err := createDraftPo(c, b["supplierId"], b["notes"], b["lines"].([]any))
 		if err != nil {
 			return err
+		}
+		if expected != nil {
+			if _, err := c.Run(`UPDATE purchase_orders SET expected_on = ? WHERE id = ?`, expected, v["id"]); err != nil {
+				return err
+			}
+			row, err := c.Get(`SELECT * FROM purchase_orders WHERE id = ?`, v["id"])
+			if err != nil {
+				return err
+			}
+			if v, err = poView(c, row); err != nil {
+				return err
+			}
 		}
 		po := store.Row{}
 		for k, x := range v {
@@ -935,6 +957,19 @@ func (a *App) registerBack(rt *router) {
 		if po == nil {
 			return conflict("This order was already sent")
 		}
+		// round 60: the expected delivery day can be set when sending (poexpect.go); left out, it is kept
+		if raw, _ := c.Raw().(map[string]any); raw != nil {
+			if x, ok := raw["expectedOn"]; ok {
+				exp, err := poexpectOf(x)
+				if err != nil {
+					return err
+				}
+				if _, err := c.Run(`UPDATE purchase_orders SET expected_on = ?, late_warned_at = NULL WHERE id = ?`, exp, po["id"]); err != nil {
+					return err
+				}
+				po["expected_on"] = exp
+			}
+		}
 		v, err := poView(c, po)
 		if err != nil {
 			return err
@@ -955,6 +990,9 @@ func (a *App) registerBack(rt *router) {
 			notes := ""
 			if truthy(po["notes"]) {
 				notes = "\n\nNotes: " + str(po["notes"])
+			}
+			if e := str(po["expected_on"]); e != "" {
+				notes += "\n\nPlease deliver by " + poexpectDeliverBy(e) + "."
 			}
 			emailed, _ = emailGuest(str(sup["email"]), emailMsg{Kind: "supplier-order", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("Order %s from %s", backJSStr(po["id"]), s["business_name"]),
 				Message: fmt.Sprintf("Hello %s,\n\nPlease send:\n%s%s\n\nThank you.", str(sup["name"]), strings.Join(parts, "\n"), notes), Link: c.a.cfg.PublicURL, Accent: s["accent"], Button: s["business_name"]})

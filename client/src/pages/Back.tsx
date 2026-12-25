@@ -133,9 +133,10 @@ function NewPoModal({ data, po, currency, onClose }: { data?: any; po?: any; cur
   const [supplierId, setSupplierId] = useState(po?.supplierId || data.suppliers[0]?.id || '');
   const [lines, setLines] = useState(po?.lines || [{ ingredientId: '', qty: '1' }]);
   const [notes, setNotes] = useState('');
+  const [expectedOn, setExpectedOn] = useState('');
   const byId = Object.fromEntries(data.ingredients.map((g) => [g.id, g]));
   const total = lines.reduce((a, l) => a + (byId[l.ingredientId]?.cost_cents || 0) * num(l.qty), 0);
-  const save = async () => { try { const r = await api('/staff/purchase-orders', { method: 'POST', body: { supplierId: Number(supplierId), notes: notes || undefined, lines: lines.filter((l) => l.ingredientId && num(l.qty) > 0).map((l) => ({ ingredientId: Number(l.ingredientId), qty: num(l.qty) })) } }); toast(r.unusual?.length ? `Saved as a draft. Check it before sending: ${r.unusual.map((u) => u.text).join(' ')}` : 'Order saved as a draft', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  const save = async () => { try { const r = await api('/staff/purchase-orders', { method: 'POST', body: { supplierId: Number(supplierId), notes: notes || undefined, expectedOn: expectedOn || null, lines: lines.filter((l) => l.ingredientId && num(l.qty) > 0).map((l) => ({ ingredientId: Number(l.ingredientId), qty: num(l.qty) })) } }); toast(r.unusual?.length ? `Saved as a draft. Check it before sending: ${r.unusual.map((u) => u.text).join(' ')}` : 'Order saved as a draft', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
   return (
     <Modal title="New supplier order" onClose={onClose} width={560}>
       <label className="field"><span>Supplier</span><select className="input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>{data.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
@@ -149,11 +150,26 @@ function NewPoModal({ data, po, currency, onClose }: { data?: any; po?: any; cur
       ))}
       <button className="btn sm" onClick={() => setLines([...lines, { ingredientId: '', qty: '1' }])}>Add a line</button>
       <label className="field"><span>Notes for the supplier</span><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} /></label>
+      <label className="field"><span>Expected delivery (optional)</span><input className="input" type="date" value={expectedOn} onChange={(e) => setExpectedOn(e.target.value)} /></label>
       <div className="totals"><div className="grand"><span>Estimated cost</span><span>{money(Math.round(total), currency)}</span></div></div>
       <button className="btn primary lg block" disabled={!supplierId} onClick={save}>Save order</button>
     </Modal>
   );
 }
+// The day a supplier order should arrive. Past it and not received, the order shows Late.
+function ExpectedModal({ po, onClose }: { po?: any; onClose?: any; }) {
+  const toast = useToast();
+  const [day, setDay] = useState(po.expectedOn || '');
+  const save = async (v: string | null) => { try { await api(`/staff/purchase-orders/${po.id}/expected`, { method: 'PUT', body: { expectedOn: v } }); toast(v ? 'Expected date saved' : 'Expected date removed', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <Modal title={`When should order ${po.id} arrive?`} onClose={onClose} width={420}>
+      <p className="muted" style={{ margin: 0, fontSize: 14 }}>If it is not received by then, it shows as late, you get one alert, and the supplier scorecard counts it.</p>
+      <label className="field"><span>Expected delivery</span><input className="input" type="date" value={day} onChange={(e) => setDay(e.target.value)} /></label>
+      <div className="row"><button className="btn primary lg grow" disabled={!day} onClick={() => save(day)}>Save date</button>{po.expectedOn && <button className="btn ghost" onClick={() => save(null)}>No date</button>}</div>
+    </Modal>
+  );
+}
+const poDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 function ReceiveModal({ po, currency, onClose }: { po?: any; currency?: any; onClose?: any; }) {
   const toast = useToast();
   const [lines, setLines] = useState(po.lines.map((l) => ({ lineId: l.id, name: l.name, unit: l.unit, qty: String(l.qty), cost: (l.cost_cents / 100).toFixed(2) })));
@@ -179,7 +195,7 @@ export function Purchasing() {
   const toast = useToast();
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'stock');
   const [d, reload] = useLive(['menu'], () => api('/staff/ingredients'));
-  const [pos, reloadPos] = useLive(['menu'], () => api('/staff/purchase-orders'));
+  const [pos, reloadPos] = useLive(['menu', 'purchasing'], () => api('/staff/purchase-orders'));
   const [modal, setModal] = useState(null);
   const [qty, setQty] = useState<any>({});
   if (!d || !pos) return null;
@@ -236,10 +252,12 @@ export function Purchasing() {
           )}
           <section className="panel"><div className="panel-h"><h3 className="grow">Supplier orders</h3><button className="btn sm primary" disabled={!d.suppliers.length} onClick={() => setModal({ kind: 'po' })}>New order</button></div>
             {pos.orders.length === 0 ? <div className="panel-b muted">{d.suppliers.length ? 'No orders yet.' : 'Add a supplier first, from the Ingredients tab.'}</div> : (
-              <table className="list"><thead><tr><th>Order</th><th>Supplier</th><th>Items</th><th>Cost</th><th>Status</th><th /></tr></thead>
+              <table className="list"><thead><tr><th>Order</th><th>Supplier</th><th>Items</th><th>Cost</th><th>Expected</th><th>Status</th><th /></tr></thead>
                 <tbody>{pos.orders.map((po) => (
                   <tr key={po.id}><td className="num">#{po.id}<div className="dim" style={{ fontSize: 12 }}>{new Date(`${po.created_at.replace(' ', 'T')}Z`).toLocaleDateString()}</div></td><td>{po.supplier?.name}</td>
                     <td className="muted" style={{ fontSize: 13.5 }}>{po.lines.map((l) => `${l.received_qty ?? l.qty} ${l.unit} ${l.name}`).join(', ')}</td><td className="num">{money(po.totalCents, cur)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{po.expectedOn ? <>{poDay(po.expectedOn)}{po.late && <> <span className="chip rose">Late</span></>}</> : <span className="dim">Not set</span>}
+                      {po.status !== 'cancelled' && <div><button className="btn sm ghost" onClick={() => setModal({ kind: 'expected', po })}>{po.expectedOn ? 'Change' : 'Set date'}</button></div>}</td>
                     <td><span className={`chip ${po.status === 'received' ? 'teal' : po.status === 'sent' ? 'amber' : po.status === 'cancelled' ? '' : 'blue'}`} style={{ textTransform: 'capitalize' }}>{po.status === 'draft' ? 'Draft' : po.status}</span>
                       {po.unusual?.length > 0 && <div><span className="chip amber" title={po.unusual.map((u) => u.text).join(' ')}>Check amounts</span></div>}</td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -258,6 +276,7 @@ export function Purchasing() {
       {modal?.kind === 'recipe' && <RecipeModal item={modal.item} ingredients={d.ingredients} currency={cur} onClose={close} />}
       {modal?.kind === 'po' && <NewPoModal data={d} po={modal.po} currency={cur} onClose={close} />}
       {modal?.kind === 'recv' && <ReceiveModal po={modal.po} currency={cur} onClose={close} />}
+      {modal?.kind === 'expected' && <ExpectedModal po={modal.po} onClose={close} />}
       {modal?.kind === 'odd' && (
         <Modal title="This order looks bigger than usual" onClose={() => setModal(null)} width={460}>
           <div className="stack">

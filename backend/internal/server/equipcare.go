@@ -8,10 +8,15 @@ package server
 //     "equipment warranty" job, and by POST /equipment/replace-check.
 //   - Warranty claims (equipment_claims): POST /equipment/{id}/claims, PUT /equipment-claims/{id} (not /equipment/claims/{id}: that clashes with PUT /equipment/{id}/items in the Go router),
 //     GET /equipment/claims?status=; claims open or waiting with no change for more than 14 days are a Needs you item.
+//   - Round 60 (migrations/0079): GET /equipment/replace-plan?year= (the replacement plan for a year), and warranty claim
+//     reminders: vendor_email and remind on a claim; job "warranty claim reminders" (hourly, acts from 9:00) emails the
+//     vendor every 7 days after the last change or reminder while the claim is open or waiting, at most 4 times
+//     (reminders_sent, last_reminder_on), kind "warranty-claim"; POST /equipment-claims/remind-check runs it now.
 
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +30,24 @@ func init() { modules = append(modules, (*App).registerEquipCare) }
 var equipcareStatuses = []string{"open", "waiting", "approved", "denied", "closed"}
 
 const equipcareQuietDays = 14
+
+const (
+	equipcareRemindDays = 7
+	equipcareRemindMax  = 4
+)
+
+var equipcareMonthNames = []string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
+
+func equipcareAddDays(d string, n int) string {
+	t, _ := time.Parse("2006-01-02", d)
+	return t.AddDate(0, 0, n).Format("2006-01-02")
+}
+
+// equipcareShortDay: "Mar 3".
+func equipcareShortDay(d string) string {
+	t, _ := time.Parse("2006-01-02", d)
+	return fmt.Sprintf("%s %d", equipcareMonthNames[t.Month()-1][:3], t.Day())
+}
 
 var equipcareDateRx = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
@@ -138,7 +161,7 @@ func (c *C) equipcareSweep() ([]M, error) {
 	return out, nil
 }
 
-const equipcareClaimSQL = `SELECT c.*, e.name equipment_name, e.warranty_until, u.name by_name FROM equipment_claims c LEFT JOIN equipment e ON e.id = c.equipment_id
+const equipcareClaimSQL = `SELECT c.*, e.name equipment_name, e.warranty_until, e.serial equipment_serial, u.name by_name FROM equipment_claims c LEFT JOIN equipment e ON e.id = c.equipment_id
   LEFT JOIN users u ON u.id = c.by_id`
 
 func equipcareView(r store.Row, today string) M {
@@ -150,7 +173,22 @@ func equipcareView(r store.Row, today string) M {
 	st := str(r["status"])
 	active := st == "open" || st == "waiting"
 	wu := str(r["warranty_until"])
+	sent := i64(r["reminders_sent"])
+	remind := r["remind"] == nil || i64(r["remind"]) == 1
+	base := last
+	if lr := str(r["last_reminder_on"]); lr != "" && lr > last {
+		base = lr
+	}
+	var next, remText any
+	if active && remind && str(r["vendor_email"]) != "" && sent < equipcareRemindMax {
+		next = equipcareAddDays(base, equipcareRemindDays)
+	}
+	if lr := str(r["last_reminder_on"]); lr != "" {
+		remText = fmt.Sprintf("Last reminder sent %s (%d of %d)", equipcareShortDay(lr), sent, equipcareRemindMax)
+	}
 	return M{
+		"vendorEmail": orNil(r["vendor_email"]), "remind": remind, "remindersSent": sent, "remindMax": equipcareRemindMax, "lastReminderOn": orNil(r["last_reminder_on"]),
+		"nextReminderOn": next, "reminderText": remText,
 		"id": r["id"], "equipmentId": r["equipment_id"], "equipment": orNil(r["equipment_name"]), "issue": r["issue"], "claimNumber": orNil(r["claim_number"]),
 		"vendorContact": orNil(r["vendor_contact"]), "openedOn": r["opened_on"], "status": st, "outcome": orNil(r["outcome"]), "refundCents": r["refund_cents"],
 		"note": orNil(r["note"]), "byName": orNil(r["by_name"]), "lastChangeOn": last, "quietDays": quiet, "stale": active && quiet > equipcareQuietDays,
@@ -201,7 +239,204 @@ func (c *C) equipcareStale() ([]M, error) {
 	return out, nil
 }
 
+/* ================= replacement plan ================= */
+
+// equipcarePlan is replacePlan(): machines to plan to replace in a year (a replace hint today, or the expected life ends
+// that year), with why, the price new (nil when unknown), a suggested month and the total budget of the known prices.
+func (c *C) equipcarePlan(year int, today string) (M, error) {
+	s := c.S()
+	life, pct := equipcareNum(s["equipment_life_years"]), equipcareNum(s["equipment_replace_pct"])
+	cy, _ := strconv.Atoi(today[:4])
+	cm, _ := strconv.Atoi(today[5:7])
+	rows, err := c.All(`SELECT * FROM equipment WHERE active = 1 ORDER BY name, id`)
+	if err != nil {
+		return nil, err
+	}
+	items := []M{}
+	for _, e := range rows {
+		f, err := c.equipcareFields(e, today)
+		if err != nil {
+			return nil, err
+		}
+		bought := str(e["purchased_on"])
+		if t, err := time.Parse("2006-01-02", bought); !equipcareDateRx.MatchString(bought) || err != nil || t.Format("2006-01-02") != bought {
+			bought = ""
+		}
+		hint, hasHint := f["replaceHint"].(string)
+		endsThisYear := false
+		if life > 0 && bought != "" {
+			by, _ := strconv.Atoi(bought[:4])
+			endsThisYear = float64(by)+life == float64(year)
+		}
+		if !hasHint && !endsThisYear {
+			continue
+		}
+		var month int
+		if hasHint {
+			month = 1
+			if year == cy {
+				month = cm + 1
+				if month > 12 {
+					month = 12
+				}
+			}
+		} else {
+			month, _ = strconv.Atoi(bought[5:7])
+		}
+		why := hint
+		if !hasHint {
+			unit := "years"
+			if life == 1 {
+				unit = "year"
+			}
+			why = fmt.Sprintf("Its expected life of %s %s ends in %s %d.", strconv.FormatFloat(life, 'f', -1, 64), unit, equipcareMonthNames[month-1], year)
+		}
+		var price any
+		if f64(e["purchase_cents"]) > 0 {
+			price = e["purchase_cents"]
+		}
+		items = append(items, M{"id": e["id"], "name": e["name"], "location": orNil(e["location"]), "why": why, "purchaseCents": price, "needsPrice": price == nil,
+			"purchasedOn": orNil(bought), "repairs12mCents": f["repairs12mCents"], "month": month, "monthName": equipcareMonthNames[month-1]})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a["month"].(int) != b["month"].(int) {
+			return a["month"].(int) < b["month"].(int)
+		}
+		if str(a["name"]) != str(b["name"]) {
+			return str(a["name"]) < str(b["name"])
+		}
+		return i64(a["id"]) < i64(b["id"])
+	})
+	total, noPrice := int64(0), 0
+	for _, x := range items {
+		if x["purchaseCents"] == nil {
+			noPrice++
+		} else {
+			total += i64(x["purchaseCents"])
+		}
+	}
+	n := len(items)
+	text := fmt.Sprintf("Nothing to replace in %d.", year)
+	if n > 0 {
+		word := "machines"
+		if n == 1 {
+			word = "machine"
+		}
+		extra := ""
+		if noPrice > 0 {
+			extra = fmt.Sprintf(" (%d without a price yet)", noPrice)
+		}
+		text = fmt.Sprintf("%d %s to replace in %d, %s in all%s.", n, word, year, equipcareWhole(total), extra)
+	}
+	return M{"year": year, "lifeYears": life, "replacePct": pct, "count": n, "totalCents": total, "noPriceCount": noPrice, "items": items, "text": text}, nil
+}
+
+/* ================= warranty claim reminders ================= */
+
+// equipcareReminderEmail is claimReminderEmail(): subject and message of the reminder to the vendor.
+func equipcareReminderEmail(r store.Row, n int64, biz string) (string, string) {
+	machine := str(r["equipment_name"])
+	if machine == "" {
+		machine = "machine"
+	}
+	num := ""
+	if cn := str(r["claim_number"]); cn != "" {
+		num = cn + " "
+	}
+	serial := str(r["equipment_serial"])
+	if serial == "" {
+		serial = "not on file"
+	}
+	claimNo := str(r["claim_number"])
+	if claimNo == "" {
+		claimNo = "not given yet"
+	}
+	more := ""
+	if n > 1 {
+		more = fmt.Sprintf(" This is reminder %d of %d.", n, equipcareRemindMax)
+	}
+	return "Warranty claim " + num + "for our " + machine,
+		fmt.Sprintf("Hello,\n\nWe are following up on our warranty claim for the %s.\n\nSerial number: %s\nClaim number: %s\nThe issue: %s\nOpened on: %s\n\nCould you let us know where the claim stands and what happens next?%s\n\nThank you,\n%s",
+			machine, serial, claimNo, str(r["issue"]), warrantyDay(str(r["opened_on"])), more, biz)
+}
+
+// equipcareRemindSweep is claimReminderSweep(): emails each vendor whose claim is due a reminder.
+func (c *C) equipcareRemindSweep() ([]M, error) {
+	today := c.ownerToday()
+	rows, err := c.All(equipcareClaimSQL+` WHERE c.status IN ('open','waiting') AND c.remind = 1 AND c.reminders_sent < ? AND c.vendor_email IS NOT NULL AND c.vendor_email <> '' ORDER BY c.id`, equipcareRemindMax)
+	if err != nil {
+		return nil, err
+	}
+	s := c.S()
+	out := []M{}
+	for _, r := range rows {
+		v := equipcareView(r, today)
+		next := str(v["nextReminderOn"])
+		if next == "" || next > today {
+			continue
+		}
+		n := i64(r["reminders_sent"]) + 1
+		subject, message := equipcareReminderEmail(r, n, s["business_name"])
+		ok, sendErr := emailGuest(str(r["vendor_email"]), emailMsg{Kind: "warranty-claim", Slug: c.Slug(), BusinessName: s["business_name"], Subject: subject, Message: message,
+			Link: c.a.cfg.PublicURL, Accent: s["accent"], Button: s["business_name"]})
+		if sendErr != nil || !ok {
+			continue
+		}
+		if _, err := c.Run(`UPDATE equipment_claims SET reminders_sent = ?, last_reminder_on = ? WHERE id = ?`, n, today, r["id"]); err != nil {
+			return nil, err
+		}
+		name := str(r["equipment_name"])
+		if err := c.AuditAs(nil, "equipment.claim_reminder", fmt.Sprintf("%s: reminder %d of %d sent", map[bool]string{true: "Machine", false: name}[name == ""], n, equipcareRemindMax), ""); err != nil {
+			return nil, err
+		}
+		shown := name
+		if shown == "" {
+			shown = "machine"
+		}
+		out = append(out, M{"id": r["id"], "equipment": orNil(r["equipment_name"]), "n": n, "text": fmt.Sprintf("Reminder %d of %d sent about the %s", n, equipcareRemindMax, shown)})
+	}
+	return out, nil
+}
+
 func (a *App) registerEquipCare(rt *router) {
+	rt.staff("GET /equipment/replace-plan", "manager", func(c *C) error {
+		today := c.ownerToday()
+		cy, _ := strconv.Atoi(today[:4])
+		y := c.Q("year")
+		if y == "" {
+			y = strconv.Itoa(cy)
+		}
+		yr, _ := strconv.Atoi(y)
+		if !regexp.MustCompile(`^\d{4}$`).MatchString(y) || yr < cy || yr > cy+10 {
+			return bad("Pick a year from this year up to 10 years ahead")
+		}
+		plan, err := c.equipcarePlan(yr, today)
+		if err != nil {
+			return err
+		}
+		return c.JSON(plan)
+	})
+	rt.staff("POST /equipment-claims/remind-check", "manager", func(c *C) error {
+		sent, err := c.equipcareRemindSweep()
+		if err != nil {
+			return err
+		}
+		if len(sent) > 0 {
+			c.Notify("equipment")
+		}
+		return c.JSON(M{"count": len(sent), "sent": sent, "emailEnabled": emailEnabled()})
+	})
+	a.every("warranty claim reminders", time.Hour, func(c *C) error {
+		if c.ownerHM() < "09:00" {
+			return nil
+		}
+		sent, err := c.equipcareRemindSweep()
+		if err == nil && len(sent) > 0 {
+			c.Notify("equipment")
+		}
+		return err
+	})
 	rt.staff("POST /equipment/replace-check", "manager", func(c *C) error {
 		warned, err := c.equipcareSweep()
 		if err != nil {
@@ -249,7 +484,8 @@ func (a *App) registerEquipCare(rt *router) {
 	})
 	rt.staff("POST /equipment/{id}/claims", "manager", func(c *C) error {
 		b, err := c.Body(valid.Ordered("issue", valid.String().Trim().Min(1).Max(500), "claimNumber", valid.String().Trim().Max(60).Optional(),
-			"vendorContact", valid.String().Trim().Max(120).Optional(), "openedOn", valid.String().Regex(`^\d{4}-\d{2}-\d{2}$`).Optional().Or(valid.Literal(""))))
+			"vendorContact", valid.String().Trim().Max(120).Optional(), "openedOn", valid.String().Regex(`^\d{4}-\d{2}-\d{2}$`).Optional().Or(valid.Literal("")),
+			"vendorEmail", valid.String().Trim().Email().Max(120).Optional().Or(valid.Literal("")), "remind", valid.Bool().Optional()))
 		if err != nil {
 			return err
 		}
@@ -278,8 +514,12 @@ func (a *App) registerEquipCare(rt *router) {
 		if ownerDaysBetween(opened, today) > 730 {
 			return bad("That date is more than 2 years ago")
 		}
-		res, err := c.Run(`INSERT INTO equipment_claims (equipment_id, issue, claim_number, vendor_contact, opened_on, by_id) VALUES (?,?,?,?,?,?)`,
-			e["id"], b["issue"], orNil(b["claimNumber"]), orNil(b["vendorContact"]), opened, c.U.ID)
+		remind := 1
+		if b["remind"] == false {
+			remind = 0
+		}
+		res, err := c.Run(`INSERT INTO equipment_claims (equipment_id, issue, claim_number, vendor_contact, opened_on, by_id, vendor_email, remind) VALUES (?,?,?,?,?,?,?,?)`,
+			e["id"], b["issue"], orNil(b["claimNumber"]), orNil(b["vendorContact"]), opened, c.U.ID, orNil(b["vendorEmail"]), remind)
 		if err != nil {
 			return err
 		}
@@ -301,8 +541,9 @@ func (a *App) registerEquipCare(rt *router) {
 		return c.JSON(M{"ok": true, "id": res.LastID, "warning": warning, "claim": list[0]})
 	})
 	rt.staff("PUT /equipment-claims/{id}", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered("status", valid.Enum(equipcareStatuses...), "outcome", valid.String().Trim().Max(300).Optional(),
-			"refundCents", valid.Int().Min(0).Max(100_000_000).Nullable().Optional(), "note", valid.String().Trim().Max(500).Optional()))
+		b, err := c.Body(valid.Ordered("status", valid.Enum(equipcareStatuses...).Optional(), "outcome", valid.String().Trim().Max(300).Optional(),
+			"refundCents", valid.Int().Min(0).Max(100_000_000).Nullable().Optional(), "note", valid.String().Trim().Max(500).Optional(),
+			"vendorEmail", valid.String().Trim().Email().Max(120).Optional().Or(valid.Literal("")), "remind", valid.Bool().Optional()))
 		if err != nil {
 			return err
 		}
@@ -327,17 +568,32 @@ func (a *App) registerEquipCare(rt *router) {
 		if v, ok := b["note"]; ok {
 			note = orNil(v)
 		}
-		if _, err := c.Run(`UPDATE equipment_claims SET status = ?, outcome = ?, refund_cents = ?, note = ?, changed_on = ?, updated_at = datetime('now') WHERE id = ?`,
-			b["status"], outcome, refund, note, c.ownerToday(), r["id"]); err != nil {
+		status := r["status"]
+		if v, ok := b["status"]; ok && v != nil {
+			status = v
+		}
+		vendorEmail, remind := r["vendor_email"], r["remind"]
+		if v, ok := b["vendorEmail"]; ok {
+			vendorEmail = orNil(v)
+		}
+		rv, remindGiven := b["remind"].(bool)
+		if remindGiven {
+			remind = map[bool]int64{true: 1, false: 0}[rv]
+		}
+		if _, err := c.Run(`UPDATE equipment_claims SET status = ?, outcome = ?, refund_cents = ?, note = ?, vendor_email = ?, remind = ?, changed_on = ?, updated_at = datetime('now') WHERE id = ?`,
+			status, outcome, refund, note, vendorEmail, remind, c.ownerToday(), r["id"]); err != nil {
 			return err
 		}
 		name := str(r["equipment_name"])
 		if name == "" {
 			name = "Machine"
 		}
-		detail := name + ": " + str(b["status"])
+		detail := name + ": " + str(status)
 		if i64(refund) != 0 {
 			detail += " ($" + dollars(i64(refund)) + " back)"
+		}
+		if remindGiven && map[bool]int64{true: 1, false: 0}[rv] != i64(r["remind"]) {
+			detail += ", reminders " + map[bool]string{true: "on", false: "off"}[rv]
 		}
 		if err := c.Audit("equipment.claim_update", detail); err != nil {
 			return err

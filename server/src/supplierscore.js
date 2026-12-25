@@ -9,8 +9,11 @@
 //   - from the price creep report for the same days (pricecreep.js): avgPct, upCount, compared;
 //   - score 0-100: 100, less half the % of orders that came short (at most 50), less 3 points per % prices went up on
 //     average (at most 50); reasons in plain words ("3 of 20 deliveries short", "prices up 7%") and text.
-//   Sorted worst first (lowest score, then name). Supplier orders have no expected delivery date, so late deliveries are
-//   not counted; the answer says so in `note`.
+//   Sorted worst first (lowest score, then name).
+//   Round 60: orders can have an expected delivery day (poexpect.js). An order received (local day of received_at) after
+//   it is late: lateOrders, latePct (of orders), less 2 points per % of orders late (at most 30), reason "2 of 12 orders
+//   came late". lateCounted is true when any order received in the period has an expected day; otherwise `note` says
+//   late deliveries are not counted.
 //
 // Supplier answer: after asking a supplier about a price rise (pricequestion.js), GET /suppliers/price-questions (managers;
 // the last 50, newest first) and POST /suppliers/price-questions/:id/answer {answer, prices: [{ingredientId, agreedCents,
@@ -49,21 +52,27 @@ const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').g
 const localDayOf = (ts) => new Intl.DateTimeFormat('en-CA', { timeZone: currentTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(`${ts.replace(' ', 'T')}Z`));
 const EPS = 0.0001;
 
-export const SCORE_NOTE = 'Late deliveries are not counted: supplier orders have no expected delivery date.';
+export const SCORE_NOTE = 'Late deliveries are not counted: no order in this period has an expected delivery date.';
+export const LATE_NOTE = 'An order is late when it was received after its expected delivery date. Orders without an expected date are never late.';
 /** Days an over-contract delivery stays in Needs you. */
 export const OVER_SHOWN_DAYS = 7;
 
 /* ================= scorecard ================= */
 export function supplierScorecard(days, now = Date.now()) {
   const since = sqlTs(now - days * 86400000);
-  const rows = db.prepare(`SELECT p.id po_id, p.supplier_id, s.name, l.qty, COALESCE(l.received_qty, l.qty) got, l.cost_cents
+  const rows = db.prepare(`SELECT p.id po_id, p.supplier_id, s.name, p.expected_on, p.received_at, l.qty, COALESCE(l.received_qty, l.qty) got, l.cost_cents
     FROM purchase_orders p JOIN suppliers s ON s.id = p.supplier_id JOIN po_lines l ON l.po_id = p.id
     WHERE p.status = 'received' AND p.received_at >= ? AND l.qty > 0 ORDER BY p.supplier_id, p.id, l.id`).all(since);
   const sups = new Map();
+  let lateCounted = false;
   for (const r of rows) {
-    if (!sups.has(r.supplier_id)) sups.set(r.supplier_id, { supplierId: r.supplier_id, name: r.name, orders: new Set(), short: new Set(), lines: 0, shortLines: 0, shortCents: 0 });
+    if (!sups.has(r.supplier_id)) sups.set(r.supplier_id, { supplierId: r.supplier_id, name: r.name, orders: new Set(), short: new Set(), late: new Set(), lines: 0, shortLines: 0, shortCents: 0 });
     const s = sups.get(r.supplier_id);
     s.orders.add(r.po_id); s.lines += 1;
+    if (r.expected_on) {
+      lateCounted = true;
+      if (!s.late.has(r.po_id) && r.received_at && localDayOf(r.received_at) > r.expected_on) s.late.add(r.po_id);
+    }
     if (r.got < r.qty - EPS) { s.short.add(r.po_id); s.shortLines += 1; s.shortCents += (r.qty - r.got) * r.cost_cents; }
   }
   const creep = new Map(priceCreep(days, now).suppliers.map((s) => [s.supplierId, s]));
@@ -74,16 +83,20 @@ export function supplierScorecard(days, now = Date.now()) {
     const avgPct = c ? c.avgPct : null; const upCount = c ? c.upCount : 0; const compared = c ? c.compared : 0;
     const shortPen = Math.min(50, Math.round((shortOrders * 100) / orders / 2));
     const pricePen = avgPct !== null && avgPct > 0 ? Math.min(50, Math.round(avgPct * 3)) : 0;
-    const score = Math.max(0, 100 - shortPen - pricePen);
+    const lateOrders = s.late.size;
+    const latePen = Math.min(30, Math.round((lateOrders * 200) / orders));
+    const score = Math.max(0, 100 - shortPen - pricePen - latePen);
     const reasons = [];
     if (shortOrders) reasons.push(`${shortOrders} of ${orders} deliver${orders === 1 ? 'y' : 'ies'} short`);
+    if (lateOrders) reasons.push(`${lateOrders} of ${orders} order${orders === 1 ? '' : 's'} came late`);
     if (avgPct !== null && avgPct > 0) reasons.push(`prices up ${Math.round(avgPct) >= 1 ? `${Math.round(avgPct)}%` : 'less than 1%'}${upCount ? ` (${upCount} item${upCount === 1 ? '' : 's'})` : ''}`);
-    if (!reasons.length) reasons.push(avgPct !== null && avgPct < 0 ? `no short deliveries, prices down ${Math.round(-avgPct) >= 1 ? `${Math.round(-avgPct)}%` : 'less than 1%'}` : 'no short deliveries and no price rises');
+    const none = lateCounted ? 'no short or late deliveries' : 'no short deliveries';
+    if (!reasons.length) reasons.push(avgPct !== null && avgPct < 0 ? `${none}, prices down ${Math.round(-avgPct) >= 1 ? `${Math.round(-avgPct)}%` : 'less than 1%'}` : `${none} and no price rises`);
     out.push({ supplierId: s.supplierId, name: s.name, orders, lines: s.lines, shortOrders, shortLines: s.shortLines, shortPct: round1((s.shortLines * 100) / s.lines),
-      shortCents: Math.round(s.shortCents), avgPct, upCount, compared, score, reasons, text: `${s.name}: ${score} out of 100. ${reasons.map((r, i) => (i ? r : r[0].toUpperCase() + r.slice(1))).join(', ')}.` });
+      shortCents: Math.round(s.shortCents), avgPct, upCount, compared, lateOrders, latePct: round1((lateOrders * 100) / orders), score, reasons, text: `${s.name}: ${score} out of 100. ${reasons.map((r, i) => (i ? r : r[0].toUpperCase() + r.slice(1))).join(', ')}.` });
   }
   out.sort((a, b) => a.score - b.score || cmp(a.name, b.name) || a.supplierId - b.supplierId);
-  return { days, lateCounted: false, note: SCORE_NOTE, suppliers: out };
+  return { days, lateCounted, note: lateCounted ? LATE_NOTE : SCORE_NOTE, suppliers: out };
 }
 
 /* ================= over the agreed price ================= */
