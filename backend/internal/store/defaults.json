@@ -185,6 +185,7 @@
  "accountant_pack": "0",
  "weekly_report_emails": "",
  "weekly_report_mail": "0",
+ "invoice_reminders": "0",
  "catering_require_accept": "0",
  "price_creep_pct": "5",
  "waste_alert_pct": "3",

@@ -270,6 +270,11 @@ func (a *App) staff(minRole string, fn handler) http.Handler {
 			if !accountantMay(r.Method, r.URL.Path) {
 				return fail(http.StatusForbidden, accountantList.Message)
 			}
+		} else if no, err := accountantTargetRefused(r.Context(), tx, u, r.Method, r.URL.Path); err != nil {
+			return err
+		} else if no {
+			// before the role check, as in Node, where staff.use(requireAuth('staff')) runs first for every route
+			return fail(http.StatusForbidden, accountantOnlyOwner)
 		} else if auth.RoleRank[u.Role] < auth.RoleRank[minRole] {
 			return fail(http.StatusForbidden, "Not allowed for your role")
 		}

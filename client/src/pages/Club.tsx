@@ -6,6 +6,7 @@ import { Icon, Modal, Puck, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringPackages } from './Smart';
 import { CateringFeedback } from './Desk';
+import { InvoiceCredits, InvoiceReminders } from './InvoiceCredits';
 import { LangSwitch, useLang } from '../i18n';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
@@ -176,14 +177,16 @@ function InvPayModal({ inv, currency, onClose }: { inv?: any; currency?: any; on
   );
 }
 export function Catering() {
-  const { settings } = useCC();
+  const { settings } = useCC() as any;
   const cur = settings.currency;
   const toast = useToast();
   const [d, reload] = useLive(['invoices'], () => api('/staff/invoices'));
   const [menu] = useLive(['menu'], () => api('/staff/menu'));
   const [edit, setEdit] = useState(undefined);
   const [paying, setPaying] = useState(null);
+  const [credits, setCredits] = useState<any>(null);
   if (!d || !menu) return null;
+  const remind = (inv, on) => api(`/staff/invoices/${inv.id}/remind`, { method: 'PUT', body: { on } }).then(() => { toast(on ? 'Reminders on for this invoice.' : 'No reminders for this invoice.', 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
   const send = async (inv) => { try { const r = await api(`/staff/invoices/${inv.id}/send`, { method: 'POST' }); navigator.clipboard?.writeText(r.link).catch(() => {}); toast(r.emailed ? `Emailed to ${inv.email}. Link copied too.` : 'Link copied. Text or email it to the customer.', 'ok'); reload(); } catch (e) { toast(e.message, 'err'); } };
   const label = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', deposit_paid: 'Deposit paid', paid: 'Paid', cancelled: 'Cancelled' };
   const open = d.invoices.filter((i) => !['paid', 'cancelled'].includes(i.status));
@@ -193,16 +196,22 @@ export function Catering() {
         <Link className="btn" to="/catering-scale">Scale recipes</Link>
         <button className="btn primary" onClick={() => setEdit(null)}>New quote</button>
       </PageHead>
+      <InvoiceReminders onChecked={reload} />
       <section className="panel">
         {d.invoices.length === 0 ? <div className="panel-b muted">Quote big orders, events, parties or services. Send a link, the customer accepts and pays a deposit, then the balance.</div> : (
           <table className="list"><thead><tr><th>Quote</th><th>Customer</th><th>Event</th><th>Total</th><th>Paid</th><th>Status</th><th /></tr></thead>
             <tbody>{d.invoices.map((i) => (
               <tr key={i.id} style={{ opacity: i.status === 'cancelled' ? 0.5 : 1 }}>
-                <td><b>{i.title}</b>{i.accepted_name && <div className="dim" style={{ fontSize: 12.5 }}>Accepted by {i.accepted_name}</div>}</td><td>{i.customer_name}</td><td className="muted">{i.event_date || ''}</td>
+                <td><b>{i.title}</b>{i.accepted_name && <div className="dim" style={{ fontSize: 12.5 }}>Accepted by {i.accepted_name}</div>}
+                  {i.remindersText && <div className="dim" style={{ fontSize: 12.5 }}>{i.remindersText}</div>}
+                  {i.creditedCents > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Credited {money(i.creditedCents, cur)} ({i.credits.map((c) => c.number).join(', ')})</div>}
+                  {settings.invoice_reminders === '1' && ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.due_date && i.email && (
+                    <label className="row dim" style={{ gap: 6, fontSize: 12.5 }}><input type="checkbox" checked={i.remind !== 0} onChange={(e) => remind(i, e.target.checked)} />Payment reminders{i.nextReminderOn ? `, next ${i.nextReminderOn}` : ''}</label>)}</td><td>{i.customer_name}</td><td className="muted">{i.event_date || ''}</td>
                 <td className="num">{money(i.totalCents, cur)}</td><td className="num">{money(i.paidCents, cur)}</td>
                 <td><span className={`chip ${i.status === 'paid' ? 'teal' : ['accepted', 'deposit_paid'].includes(i.status) ? 'blue' : i.status === 'sent' ? 'amber' : ''}`}>{label[i.status]}</span></td>
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   {!['paid', 'cancelled'].includes(i.status) && <><button className="btn sm" onClick={() => send(i)}>{i.status === 'draft' ? 'Send' : 'Send again'}</button><button className="btn sm ghost" onClick={() => setPaying(i)}>Record payment</button><button className="btn sm ghost" onClick={() => setEdit(i)}>Edit</button></>}
+                  {!['draft', 'cancelled'].includes(i.status) && (i.dueCents > 0 || i.creditedCents > 0) && <button className="btn sm ghost" onClick={() => setCredits(i)}>{i.dueCents > 0 ? 'Issue a credit' : 'Credits'}</button>}
                   <a className="btn sm ghost" href={i.link} target="_blank" rel="noreferrer">View</a>
                   {!['paid', 'cancelled'].includes(i.status) && <button className="btn sm ghost danger" onClick={() => confirm('Cancel this quote?') && api(`/staff/invoices/${i.id}/cancel`, { method: 'POST' }).then(reload)}>Cancel</button>}
                 </td></tr>
@@ -211,6 +220,7 @@ export function Catering() {
       </section>
       {edit !== undefined && <InvoiceModal inv={edit} menu={menu} settings={settings} onClose={() => { setEdit(undefined); reload(); }} />}
       {paying && <InvPayModal inv={paying} currency={cur} onClose={() => { setPaying(null); reload(); }} />}
+      {credits && <InvoiceCredits inv={credits} onClose={() => { setCredits(null); reload(); }} />}
       <CateringPackages />
       <CateringFeedback />
     </>
@@ -248,7 +258,8 @@ export function InvoicePage() {
             {d.feeCents > 0 && <tr><td>{t('Fee')}</td><td>{money(d.feeCents, cur)}</td></tr>}
             <tr className="grand"><td>{t('Total')}</td><td>{money(d.totalCents, cur)}</td></tr>
             {d.paidCents > 0 && <tr><td>{t('Paid')}</td><td>−{money(d.paidCents, cur)}</td></tr>}
-            {d.paidCents > 0 && <tr><td><b>{t('Balance')}</b></td><td><b>{money(d.dueCents, cur)}</b></td></tr>}
+            {d.creditedCents > 0 && <tr><td>{t('Credit')}</td><td>−{money(d.creditedCents, cur)}</td></tr>}
+            {(d.paidCents > 0 || d.creditedCents > 0) && <tr><td><b>{t('Balance')}</b></td><td><b>{money(d.dueCents, cur)}</b></td></tr>}
           </tbody></table>
           {d.eventNotes && <p style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{d.eventNotes}</p>}
           {d.acceptedName && <p className="receipt-meta">{t('Accepted by')} {d.acceptedName}</p>}

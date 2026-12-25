@@ -531,6 +531,15 @@
   "scope": "account"
  },
  {
+  "run": "invoice reminders",
+  "key": "invoice-reminders",
+  "name": "Unpaid invoice reminders",
+  "desc": "When it is on, emails a client a polite reminder 3, 7 and 14 days after an invoice's due date while money is still owed, from 9:00. Managers can turn it off per invoice.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",

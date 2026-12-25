@@ -3,7 +3,7 @@ package server
 // Port of acctpack.js (round 59): the monthly accountant pack. Settings accountant_email (default '', owners change it)
 // and accountant_pack ('0' / '1'). Job "accountant pack" (hourly from 7:00, acts on the 1st, up to the 7th when the
 // server was off): ONE email to the accountant with the month that ended (sales after discounts, sales tax from the
-// monthly report, refunds, tips, payroll from the payroll report, catering and invoice payments), once per month
+// monthly report, refunds, tips, payroll from the payroll report, catering, invoice payments and credit notes), once per month
 // (accountant_packs, migrations/0076; a failed send is tried again next hour, at most 3 times). The numbers are plain
 // tables in the body with links to the CSV downloads (sign-in needed); round 60: the same three CSVs (summary, sales
 // tax for the month, payroll by person) are attached too (mailmime.go), and the preview lists them (attachments).
@@ -91,6 +91,10 @@ func (c *C) acctpackPack(month string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	ic, err := c.Get(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE at >= ? AND at < ? AND localdate(at) BETWEEN ? AND ?`, addDays(a, -1), addDays(z, 2), a, z)
+	if err != nil {
+		return nil, err
+	}
 	rates, _ := t["rates"].([]float64)
 	if rates == nil {
 		rates = []float64{}
@@ -102,7 +106,7 @@ func (c *C) acctpackPack(month string) (M, error) {
 		"refunds":  M{"count": t["refunds"], "cents": t["refundsCents"]},
 		"payroll":  M{"people": len(people), "hours": pt["hours"], "overtimeHours": pt["overtime"], "wagesCents": wages, "tipsPaidCents": pt["tipsCents"], "totalCents": pt["grossCents"]},
 		"catering": M{"events": i64(ev["n"]), "eventsCents": i64(ev["c"]), "payments": i64(cp["n"]), "paymentsCents": i64(cp["c"]), "refundsCents": cr, "incomeCents": i64(cp["c"]) - cr},
-		"invoices": M{"payments": i64(ip["n"]), "cents": i64(ip["c"])},
+		"invoices": M{"payments": i64(ip["n"]), "cents": i64(ip["c"]), "credits": i64(ic["n"]), "creditsCents": i64(ic["c"])},
 		"downloads": []M{
 			{"label": "This summary", "path": "/api/staff/accountant-pack?month=" + month + "&format=csv"},
 			{"label": "Sales tax by month", "path": "/api/staff/reports/sales-tax?from=" + month + "&to=" + month + "&format=csv"},
@@ -162,7 +166,8 @@ func acctpackText(p M, base string) string {
 		acctpackLine("Wages (regular, overtime, holiday)", u(i64(pr["wagesCents"]))), acctpackLine("Tips paid out", u(i64(pr["tipsPaidCents"]))), acctpackLine("Total", u(i64(pr["totalCents"]))), "")
 	x = append(x, "CATERING", acctpackLine("Events held", ca["events"]), acctpackLine("Value of events held", u(i64(ca["eventsCents"]))), acctpackLine("Payments received", u(i64(ca["paymentsCents"]))),
 		acctpackLine("Refunded", u(i64(ca["refundsCents"]))), acctpackLine("Catering income", u(i64(ca["incomeCents"]))), "")
-	x = append(x, "INVOICES", acctpackLine("Payments received", iv["payments"]), acctpackLine("Amount received", u(i64(iv["cents"]))), "")
+	x = append(x, "INVOICES", acctpackLine("Payments received", iv["payments"]), acctpackLine("Amount received", u(i64(iv["cents"]))),
+		acctpackLine("Credit notes issued", iv["credits"]), acctpackLine("Amount credited", u(i64(iv["creditsCents"]))), "")
 	names := []string{}
 	for _, a := range p["attachments"].([]M) {
 		names = append(names, str(a["filename"]))
@@ -194,7 +199,8 @@ func acctpackCSV(p M) string {
 		{"Payroll", "Wages", m(pr["wagesCents"])}, {"Payroll", "Tips paid out", m(pr["tipsPaidCents"])}, {"Payroll", "Total", m(pr["totalCents"])},
 		{"Catering", "Events held", n(ca["events"])}, {"Catering", "Value of events held", m(ca["eventsCents"])}, {"Catering", "Payments received", m(ca["paymentsCents"])},
 		{"Catering", "Refunded", m(ca["refundsCents"])}, {"Catering", "Catering income", m(ca["incomeCents"])},
-		{"Invoices", "Payments received", n(iv["payments"])}, {"Invoices", "Amount received", m(iv["cents"])}}
+		{"Invoices", "Payments received", n(iv["payments"])}, {"Invoices", "Amount received", m(iv["cents"])},
+		{"Invoices", "Credit notes issued", n(iv["credits"])}, {"Invoices", "Amount credited", m(iv["creditsCents"])}}
 	out := []string{}
 	for _, r := range rows {
 		out = append(out, strings.Join(r, ","))

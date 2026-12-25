@@ -303,7 +303,8 @@ export function Purchasing() {
 
 /* ================= Payroll ================= */
 export function Payroll() {
-  const { settings } = useCC();
+  const { settings, user } = useCC() as any;
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const cur = settings.currency;
   const [range, setRange] = useState<any>({ from: '', to: '' });
   const q = new URLSearchParams(Object.entries<any>(range).filter(([, v]) => v));
@@ -316,7 +317,7 @@ export function Payroll() {
         <input className="input" type="date" style={{ width: 150 }} value={range.from || d.from} onChange={(e) => setRange({ ...range, from: e.target.value })} aria-label="From" />
         <input className="input" type="date" style={{ width: 150 }} value={range.to || d.to} onChange={(e) => setRange({ ...range, to: e.target.value })} aria-label="To" />
         <a className="btn primary" href={csv} download>Download CSV</a>
-        <PayrollFiles from={d.from} to={d.to} />
+        <PayrollFiles from={d.from} to={d.to} ro={ro} />
       </PageHead>
       <div className="kpis">
         <div className="kpi"><div className="v">{d.totals.hours}</div><div className="l">Hours worked</div></div>
@@ -328,14 +329,14 @@ export function Payroll() {
         {d.people.length === 0 ? <div className="panel-b muted">Nobody clocked in during these days.</div> : (
           <table className="list"><thead><tr><th>Person</th><th>Shifts</th><th>Regular</th><th>Overtime</th><th>Rate</th><th>Regular pay</th><th>Overtime pay</th><th>Tips</th><th>Gross</th></tr></thead>
             <tbody>{d.people.map((p) => (
-              <tr key={p.userId}><td>{p.name} <span className="dim" style={{ textTransform: 'capitalize' }}>{p.role}</span>{p.openShift && <span className="chip amber" style={{ marginLeft: 6 }}>On the clock</span>}{p.noBreak > 0 && <Link to="/break-compliance" className="chip rose" style={{ marginLeft: 6 }} title="See the missed meal breaks report">{p.noBreak} long shift{p.noBreak === 1 ? '' : 's'} without a break</Link>}</td>
+              <tr key={p.userId}><td>{p.name} <span className="dim" style={{ textTransform: 'capitalize' }}>{p.role}</span>{p.openShift && <span className="chip amber" style={{ marginLeft: 6 }}>On the clock</span>}{!ro && p.noBreak > 0 && <Link to="/break-compliance" className="chip rose" style={{ marginLeft: 6 }} title="See the missed meal breaks report">{p.noBreak} long shift{p.noBreak === 1 ? '' : 's'} without a break</Link>}</td>
                 <td className="num">{p.shifts}</td><td className="num">{p.regular}</td><td className="num" style={{ color: p.overtime ? 'var(--dirty)' : undefined }}>{p.overtime}</td>
                 <td className="num muted">{money(p.rateCents, cur)}</td><td className="num">{money(p.regularPayCents, cur)}</td><td className="num">{money(p.overtimePayCents, cur)}</td><td className="num">{money(p.tipsCents, cur)}</td><td className="num"><b>{money(p.grossCents, cur)}</b></td></tr>
             ))}</tbody></table>
         )}
       </section>
-      <PayAdjustments from={d.from} to={d.to} />
-      <p className="dim" style={{ fontSize: 13, marginTop: 10 }}>Set hourly pay on the Shifts page. Overtime and break rules are under Settings → Staffing and tips. Check local labor laws: some places also count daily overtime.</p>
+      {!ro && <PayAdjustments from={d.from} to={d.to} />}
+      {!ro && <p className="dim" style={{ fontSize: 13, marginTop: 10 }}>Set hourly pay on the Shifts page. Overtime and break rules are under Settings → Staffing and tips. Check local labor laws: some places also count daily overtime.</p>}
     </>
   );
 }

@@ -13,6 +13,7 @@
     "GET /api/staff/voids-comps",
     "GET /api/staff/refunds/stuck",
     "GET /api/staff/invoices",
+    "GET /api/staff/invoices/:id/credits",
     "GET /api/staff/supplier-bills",
     "GET /api/staff/recurring-bills",
     "GET /api/staff/paid-outs",

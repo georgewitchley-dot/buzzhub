@@ -219,7 +219,7 @@ check('pack: tax from the monthly report', P['tax']['orderTaxCents'] == 1040 and
 check('pack: refunds', P['refunds'] == {'count': 1, 'cents': 2000}, P['refunds'])
 check('pack: payroll', P['payroll'] == {'people': 1, 'hours': 12, 'overtimeHours': 0, 'wagesCents': 19200, 'tipsPaidCents': 2500, 'totalCents': 21700}, P['payroll'])
 check('pack: catering and invoices', P['catering'] == {'events': 1, 'eventsCents': 30000, 'payments': 1, 'paymentsCents': 17400, 'refundsCents': 1000, 'incomeCents': 16400}
-      and P['invoices'] == {'payments': 2, 'cents': 17345}, (P['catering'], P['invoices']))
+      and P['invoices'] == {'payments': 2, 'cents': 17345, 'credits': 0, 'creditsCents': 0}, (P['catering'], P['invoices']))
 check('pack: email text has plain tables and CSV links', 'Sales after discounts' in P['text'] and '$150.00' in P['text'] and f'/api/staff/payroll?from={PM1}-01' in P['text']
       and P['subject'].startswith('Monthly summary for ') and P['on'] is True and P['accountantEmail'] == 'pat.accounts@example.com' and P['sent'] is None, P['text'])
 check('pack: default month, checked, owners only', n['pack_default'] == PM1 and n['pack_cm'] == 200 and [x[0] for x in n['pack_bad']] == [400] * 3
