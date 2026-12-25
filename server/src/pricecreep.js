@@ -11,7 +11,12 @@
 //     sum of monthly qty x first cost), and extraCentsPerMonth: the sum of monthly qty x change;
 //   - flagged when avgPct is more than the price_creep_pct setting (default 5, 0 = off), with plain text such as
 //     "Fresh Farms: 6 of 9 items cost more than 90 days ago, about 7% on average, about $85 more a month."
-//   - alertedAt: when owners and managers were last told about this supplier (price_creep_alerts), or null.
+//   - alertedAt: when owners and managers were last told about this supplier (price_creep_alerts), or null;
+//   - per item cheaper {supplierId, name, unitCents, lastOn} (or null) and per supplier cheaperCount: another supplier
+//     was paid less for the same item (see cheaperElsewhere);
+//   - per flagged supplier menuItems (up to 20) and menuCount: the menu items whose recipe cost goes up because of its
+//     rises, cost per plate before and now, the menu price and margin before and now (see menuImpact). Top level
+//     menuHit: the 10 menu items hit hardest across all flagged suppliers, with the supplier names.
 // Alert (autopilot job "price creep", checked every hour, acts on Mondays from 9:00 in the business time zone): every
 // supplier flagged over the last 90 days that nobody was told about in the last 30 days gets one phone alert to owners and
 // managers with that plain text (push tag price-creep-<supplier id>, kind "Price changes"), audited
@@ -49,6 +54,7 @@ export function priceCreep(days, now = Date.now()) {
     WHERE p.status = 'received' AND p.received_at >= ? AND COALESCE(l.received_qty, l.qty) > 0 AND l.cost_cents > 0
     ORDER BY p.supplier_id, l.ingredient_id, p.received_at, p.id, l.id`).all(since);
   const limit = creepPct();
+  const cheapSince = sqlTs(now - Math.max(days, CHEAPER_DAYS) * 86400000);
   const sups = new Map();
   for (const r of rows) {
     if (!sups.has(r.supplier_id)) sups.set(r.supplier_id, { supplierId: r.supplier_id, name: r.supplier, items: new Map() });
@@ -72,6 +78,11 @@ export function priceCreep(days, now = Date.now()) {
         pct: both ? round1(((last - first) / first) * 100) : null, up, monthlyQty: round1(monthly), extraCentsPerMonth: both ? Math.round(monthly * (last - first)) : 0 };
     });
     lines.sort((a, b) => desc(a.pct, b.pct) || cmp(a.name, b.name) || a.ingredientId - b.ingredientId);
+    let cheaperCount = 0;
+    for (const l of lines) {
+      l.cheaper = l.up ? cheaperElsewhere(l.ingredientId, s.supplierId, l.lastCents, cheapSince) : null;
+      if (l.cheaper) cheaperCount += 1;
+    }
     const avgPct = compared && base > 0 ? round1((extra / base) * 100) : null;
     const extraCents = Math.round(extra);
     const flagged = limit > 0 && avgPct !== null && avgPct > limit;
@@ -86,10 +97,64 @@ export function priceCreep(days, now = Date.now()) {
           + (avgPct > 0 ? `, ${about(avgPct)} on average, ${usdT} more a month.` : less ? `, but ${less}.` : ', but about the same overall.');
     }
     const al = db.prepare('SELECT alerted_at FROM price_creep_alerts WHERE supplier_id = ?').get(s.supplierId);
-    out.push({ supplierId: s.supplierId, name: s.name, items: lines.length, compared, upCount, avgPct, extraCentsPerMonth: extraCents, flagged, text, lines, alertedAt: al ? al.alerted_at : null });
+    const menu = flagged ? menuImpact(new Map(lines.filter((l) => l.up).map((l) => [l.ingredientId, l.lastCents - l.firstCents]))) : [];
+    out.push({ supplierId: s.supplierId, name: s.name, items: lines.length, compared, upCount, avgPct, extraCentsPerMonth: extraCents, flagged, text, lines, alertedAt: al ? al.alerted_at : null,
+      cheaperCount, menuItems: menu.slice(0, MENU_PER_SUPPLIER).map((m) => m.view), menuCount: menu.length, menuRaw: menu });
   }
   out.sort((a, b) => Number(b.flagged) - Number(a.flagged) || desc(a.avgPct, b.avgPct) || cmp(a.name, b.name) || a.supplierId - b.supplierId);
-  return { days, thresholdPct: limit, flagged: out.filter((s) => s.flagged).map((s) => s.text), suppliers: out };
+  // menuHit: the menu items hit hardest across every flagged supplier (each item's extra cost per plate added up)
+  const hit = new Map();
+  for (const s of out) {
+    for (const m of s.menuRaw) {
+      if (!hit.has(m.itemId)) hit.set(m.itemId, { itemId: m.itemId, name: m.name, priceCents: m.priceCents, now: m.now, extra: 0, suppliers: [] });
+      const x = hit.get(m.itemId); x.extra += m.extra; x.suppliers.push(s.name);
+    }
+    delete s.menuRaw;
+  }
+  const menuHit = [...hit.values()].sort((a, b) => b.extra - a.extra || cmp(a.name, b.name) || a.itemId - b.itemId).slice(0, MENU_HIT)
+    .map((x) => ({ ...plateView(x.itemId, x.name, x.priceCents, x.now, x.extra), suppliers: x.suppliers }));
+  return { days, thresholdPct: limit, flagged: out.filter((s) => s.flagged).map((s) => s.text), suppliers: out, menuHit };
+}
+
+/* ---------- what the rises do to the menu, and who sells it for less ----------
+ * Menu impact (flagged suppliers only): every active menu item whose recipe (item_recipes) uses an item that costs more
+ * from this supplier. "Now" is the recipe cost at today's ingredient costs (what receiving the last delivery set);
+ * "before" takes off qty x (last - first) for each of those items, so extraCentsPerPlate is what the rises add to one
+ * plate. Margins are (menu price - cost) / menu price. Items with no recipe can't be linked and are left out.
+ * Cheaper: for an item that went up, the lowest unit price another supplier was paid for the same ingredient on a
+ * received order in the period or the last 180 days (whichever is longer), if below this supplier's last price. */
+const MENU_PER_SUPPLIER = 20;
+const MENU_HIT = 10;
+const CHEAPER_DAYS = 180;
+function plateView(itemId, name, priceCents, now, extra) {
+  const before = now - extra;
+  const margin = (c) => (priceCents > 0 ? round1(((priceCents - c) / priceCents) * 100) : null);
+  return { itemId, name, priceCents, beforeCents: Math.round(before), nowCents: Math.round(now), extraCentsPerPlate: Math.round(extra), marginBeforePct: margin(before), marginNowPct: margin(now) };
+}
+function menuImpact(deltas) {
+  if (!deltas.size) return [];
+  const ids = [...deltas.keys()];
+  const uses = db.prepare(`SELECT r.item_id, r.ingredient_id, r.qty FROM item_recipes r JOIN menu_items m ON m.id = r.item_id
+    WHERE m.active = 1 AND r.qty > 0 AND r.ingredient_id IN (${ids.map(() => '?').join(',')}) ORDER BY r.item_id, r.ingredient_id`).all(...ids);
+  const extra = new Map();
+  for (const u of uses) extra.set(u.item_id, (extra.get(u.item_id) || 0) + u.qty * deltas.get(u.ingredient_id));
+  if (!extra.size) return [];
+  const items = [...extra.keys()];
+  const marks = items.map(() => '?').join(',');
+  const now = new Map();
+  for (const r of db.prepare(`SELECT r.item_id, r.qty, g.cost_cents FROM item_recipes r JOIN ingredients g ON g.id = r.ingredient_id WHERE r.item_id IN (${marks}) ORDER BY r.item_id, r.ingredient_id`).all(...items)) {
+    now.set(r.item_id, (now.get(r.item_id) || 0) + r.qty * r.cost_cents);
+  }
+  return db.prepare(`SELECT id, name, price_cents FROM menu_items WHERE id IN (${marks})`).all(...items)
+    .map((m) => ({ itemId: m.id, name: m.name, priceCents: m.price_cents, now: now.get(m.id) || 0, extra: extra.get(m.id), view: plateView(m.id, m.name, m.price_cents, now.get(m.id) || 0, extra.get(m.id)) }))
+    .filter((m) => m.extra > EPS)
+    .sort((a, b) => b.extra - a.extra || cmp(a.name, b.name) || a.itemId - b.itemId);
+}
+function cheaperElsewhere(ingredientId, supplierId, lastCents, since) {
+  const r = db.prepare(`SELECT p.supplier_id, s.name, l.cost_cents, p.received_at FROM po_lines l JOIN purchase_orders p ON p.id = l.po_id JOIN suppliers s ON s.id = p.supplier_id
+    WHERE p.status = 'received' AND p.received_at >= ? AND l.ingredient_id = ? AND p.supplier_id <> ? AND COALESCE(l.received_qty, l.qty) > 0 AND l.cost_cents > 0 AND l.cost_cents < ?
+    ORDER BY l.cost_cents, p.received_at DESC, p.id DESC, l.id DESC LIMIT 1`).get(since, ingredientId, supplierId, lastCents - EPS);
+  return r ? { supplierId: r.supplier_id, name: r.name, unitCents: r.cost_cents, lastOn: String(r.received_at).slice(0, 10) } : null;
 }
 
 /** Suppliers flagged over the last CREEP_ALERT_DAYS days (for the alert and Needs you). */

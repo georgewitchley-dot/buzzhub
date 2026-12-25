@@ -465,6 +465,17 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range creep {
 		add(fmt.Sprintf("price-creep-%d", i64(x["supplierId"])), "info", str(x["name"])+" prices are creeping up", str(x["text"])+" See Purchasing, Price watch.", now, "store")
 	}
+	rs, err := c.refundsStuck()
+	if err != nil {
+		return nil, nil, err
+	}
+	if n := i64(rs["count"]); n > 0 {
+		title := fmt.Sprintf("%d refunds have no clear answer yet", n)
+		if n == 1 {
+			title = "A refund has no clear answer yet"
+		}
+		add("refunds-stuck", "soon", title, str(rs["text"])+" Then mark each one refunded or not refunded.", now, "sales")
+	}
 	expired, err := c.deskExpiredCerts()
 	if err != nil {
 		return nil, nil, err

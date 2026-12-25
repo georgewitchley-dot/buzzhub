@@ -27,15 +27,33 @@ export function PriceCreep() {
     } catch (e: any) { toast(e.message, 'err'); }
   };
   const shown = d.suppliers.filter((s: any) => s.compared > 0);
+  const day = (on: string) => new Date(`${on}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const pctT = (p: number | null) => (p === null ? 'no price' : `${p}%`);
+  const plates = (rows: any[], withSuppliers = false) => (
+    <table className="list"><thead><tr><th>Menu item</th><th>Cost per plate before</th><th>Now</th><th>Extra per plate</th><th>Menu price</th><th>Margin before → now</th></tr></thead>
+      <tbody>{rows.map((m: any) => (
+        <tr key={m.itemId}><td>{m.name}{withSuppliers && m.suppliers?.length > 0 && <div className="dim" style={{ fontSize: 12 }}>From {m.suppliers.join(', ')}</div>}</td>
+          <td className="num muted">{c2(m.beforeCents)}</td><td className="num">{c2(m.nowCents)}</td>
+          <td className="num"><span className="chip rose">+{c2(m.extraCentsPerPlate)}</span></td>
+          <td className="num">{m.priceCents > 0 ? c2(m.priceCents) : <span className="dim">No price</span>}</td>
+          <td className="num">{pctT(m.marginBeforePct)} → <b>{pctT(m.marginNowPct)}</b></td></tr>
+      ))}</tbody></table>
+  );
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
       <div className="panel-h"><h3 className="grow">Suppliers raising prices</h3>
         <div className="seg">{[30, 90, 180].map((n) => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>)}</div></div>
       {d.flagged.length > 0 && <div className="panel-b stack" style={{ gap: 6 }}>{d.flagged.map((t: string) => <div key={t} className="chip rose" style={{ whiteSpace: 'normal', height: 'auto', padding: '6px 10px' }}>{t}</div>)}</div>}
+      {(d.menuHit || []).length > 0 && <div className="panel-b" style={{ paddingTop: 4 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 4 }}>Menu items hit hardest</div>
+        <div className="dim" style={{ fontSize: 12.5, marginBottom: 6 }}>What these price rises add to one plate, from the recipe. Check whether the menu price still works.</div>
+        {plates(d.menuHit, true)}</div>}
       {shown.length === 0 ? <div className="panel-b muted" style={{ fontSize: 13.5 }}>Nothing to compare yet. When you receive supplier orders, the price you paid for each item is compared from one delivery to the next, per supplier.</div> : (
         <table className="list"><thead><tr><th>Supplier</th><th>Items that cost more</th><th>Average change</th><th>A month at what you buy</th><th /></tr></thead>
           <tbody>{shown.map((s: any) => (<Fragment key={s.supplierId}>
             <tr><td><b>{s.name}</b>{s.flagged && <span className="chip rose" style={{ marginLeft: 6 }}>Up more than {d.thresholdPct}%</span>}<div className="dim" style={{ fontSize: 12 }}>{s.text}</div>
+              {s.menuCount > 0 && <div className="dim" style={{ fontSize: 12 }}>Makes {s.menuCount} menu item{s.menuCount === 1 ? '' : 's'} cost more to make.</div>}
+              {s.cheaperCount > 0 && <div className="dim" style={{ fontSize: 12 }}>{s.cheaperCount} item{s.cheaperCount === 1 ? ' was' : 's were'} cheaper from another supplier.</div>}
               {s.alertedAt && <div className="dim" style={{ fontSize: 11.5 }}>Owners and managers were told on {new Date(`${String(s.alertedAt).replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'short', day: 'numeric' })}.</div>}</td>
               <td className="num">{s.upCount} of {s.compared}</td>
               <td className="num"><span className={`chip ${s.avgPct > 0 ? 'rose' : 'teal'}`}>{s.avgPct > 0 ? '+' : ''}{s.avgPct}%</span></td>
@@ -44,12 +62,16 @@ export function PriceCreep() {
             {open === s.supplierId && <tr><td colSpan={5} style={{ padding: 0 }}>
               <table className="list"><thead><tr><th>Item</th><th>First delivery</th><th>Last delivery</th><th>Change</th><th>Times it went up</th><th>A month</th></tr></thead>
                 <tbody>{s.lines.map((l: any) => (
-                  <tr key={l.ingredientId}><td>{l.name}<div className="dim" style={{ fontSize: 12 }}>{l.deliveries} deliver{l.deliveries === 1 ? 'y' : 'ies'}, about {l.monthlyQty} {l.unit} a month</div></td>
+                  <tr key={l.ingredientId}><td>{l.name}<div className="dim" style={{ fontSize: 12 }}>{l.deliveries} deliver{l.deliveries === 1 ? 'y' : 'ies'}, about {l.monthlyQty} {l.unit} a month</div>
+                    {l.cheaper && <div style={{ fontSize: 12, color: 'var(--teal)' }}>{l.cheaper.name} charged {c2(l.cheaper.unitCents)} / {l.unit} on {day(l.cheaper.lastOn)}</div>}</td>
                     <td className="num muted">{c2(l.firstCents)} / {l.unit}</td><td className="num">{c2(l.lastCents)} / {l.unit}</td>
                     <td className="num">{l.pct === null ? <span className="dim">Only one delivery</span> : <span className={`chip ${l.pct > 0 ? 'rose' : l.pct < 0 ? 'teal' : ''}`}>{l.pct > 0 ? '+' : ''}{l.pct}%</span>}</td>
                     <td className="num">{l.rises}</td>
                     <td className="num">{l.extraCentsPerMonth > 0 ? `${c2(l.extraCentsPerMonth)} more` : l.extraCentsPerMonth < 0 ? `${c2(-l.extraCentsPerMonth)} less` : ''}</td></tr>
-                ))}</tbody></table></td></tr>}
+                ))}</tbody></table>
+              {s.menuItems?.length > 0 && <div className="panel-b" style={{ paddingTop: 8 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Menu items that cost more to make{s.menuCount > s.menuItems.length ? ` (top ${s.menuItems.length} of ${s.menuCount})` : ''}</div>
+                {plates(s.menuItems)}</div>}</td></tr>}
           </Fragment>))}</tbody></table>
       )}
       <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Compares what you paid on the first and the last delivery of each item in the last {d.days} days. The average is weighted by what you spend on each item, and the monthly amount uses how much you bought.
