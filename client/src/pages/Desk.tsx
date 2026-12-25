@@ -430,7 +430,8 @@ export function Certificates() {
 
 /* ================= Cash flow ================= */
 export function CashFlow() {
-  const { settings, reloadSettings } = useCC(); const cur = settings.currency; const toast = useToast();
+  const { settings, reloadSettings, user } = useCC() as any; const cur = settings.currency; const toast = useToast();
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const [days, setDays] = useState(30);
   const [d, reload] = useLive(['bills', 'shifts'], () => api(`/staff/cash-flow?days=${days}`), [days]);
   const [edit, setEdit] = useState(null);
@@ -441,7 +442,7 @@ export function CashFlow() {
     <>
       <PageHead title="Cash flow" sub={`Starting from ${money(d.startCents, cur)}${d.asOf ? ` in the bank on ${d.asOf}` : ' (set your bank balance)'}. Expected sales come from the same weekday over the last 8 weeks.`}>
         <div className="seg">{[30, 60, 90].map((n) => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>)}</div>
-        <button className="btn primary" onClick={() => setEdit({ bal: (d.startCents / 100).toFixed(2), fixed: (d.fixed.length ? d.fixed : [{ name: 'Rent', cents: 0, day: 1 }]).map((x) => ({ name: x.name, amount: (x.cents / 100).toFixed(2), day: x.day })), payDow: Number(settings.payroll_dow ?? 5), payEvery: settings.payroll_every || 'weekly' })}>Bank balance and fixed costs</button>
+        {!ro && <button className="btn primary" onClick={() => setEdit({ bal: (d.startCents / 100).toFixed(2), fixed: (d.fixed.length ? d.fixed : [{ name: 'Rent', cents: 0, day: 1 }]).map((x) => ({ name: x.name, amount: (x.cents / 100).toFixed(2), day: x.day })), payDow: Number(settings.payroll_dow ?? 5), payEvery: settings.payroll_every || 'weekly' })}>Bank balance and fixed costs</button>}
       </PageHead>
       <div className="kpis" style={{ marginBottom: 18 }}>
         <div className="kpi"><div className="v" style={{ fontSize: '1.7rem', color: d.low.cents < 0 ? 'var(--dirty)' : undefined }}>{money(d.low.cents, cur)}</div><div className="l">Lowest point, {new Date(`${d.low.date}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' })}</div></div>

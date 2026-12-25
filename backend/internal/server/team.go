@@ -759,6 +759,13 @@ func (a *App) registerTeam(rt *router) {
 		if err != nil {
 			return err
 		}
+		if c.U.Role != "owner" {
+			if acc, err := accountantIs(c.Ctx, c.Tx, b["userId"]); err != nil {
+				return err
+			} else if acc {
+				return forbidden(accountantOnlyOwner)
+			}
+		}
 		if _, err := c.Run(`UPDATE users SET tip_points = ? WHERE id = ?`, f64(b["points"]), b["userId"]); err != nil {
 			return err
 		}

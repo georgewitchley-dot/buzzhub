@@ -10,7 +10,7 @@
 //   overtime, wages (regular, overtime and holiday pay) and tips paid out;
 // - catering: events held that month, payments received and refunded that month (catering_hold_payments.paid_on,
 //   catering_hold_refunds.refunded_on);
-// - invoice payments received that month (invoice_payments.at).
+// - invoice payments received that month (invoice_payments.at) and, round 61, credit notes issued (invoice_credits.at).
 // The numbers go in the email body as plain tables (kept lined up). Round 60: the email also carries three CSV
 // attachments (notify.js attachments): the summary (packCsv), sales tax for the month (salestax.js salesTaxCsv) and
 // payroll by person (back.js payrollCsv); the links to the same CSV downloads (sign-in needed) stay in the body.
@@ -65,6 +65,7 @@ export function accountantPack(month, today = localToday()) {
   const cp = one('SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) c FROM catering_hold_payments WHERE paid_on >= ? AND paid_on <= ?', a, z2);
   const cr = one('SELECT COALESCE(SUM(amount_cents),0) c FROM catering_hold_refunds WHERE refunded_on >= ? AND refunded_on <= ?', a, z2);
   const ip = one(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE at >= ? AND at < ? AND localdate(at) BETWEEN ? AND ?`, addDays(a, -1), addDays(z2, 2), a, z2);
+  const ic = one(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE at >= ? AND at < ? AND localdate(at) BETWEEN ? AND ?`, addDays(a, -1), addDays(z2, 2), a, z2);
   const pack = {
     month, label: label(month), from: a, to: z2, ended: z2 < today, business: s.business_name,
     sales: { orders: Number(o.n), grossCents: Number(o.gross), discountCents: Number(o.disc), netCents: Number(o.gross) - Number(o.disc), tipsCents: Number(o.tips) },
@@ -72,7 +73,7 @@ export function accountantPack(month, today = localToday()) {
     refunds: { count: st.refunds, cents: st.refundsCents },
     payroll: { people: p.people.length, hours: p.totals.hours, overtimeHours: p.totals.overtime, wagesCents: wages, tipsPaidCents: p.totals.tipsCents, totalCents: p.totals.grossCents },
     catering: { events: Number(ev.n), eventsCents: Number(ev.c), payments: Number(cp.n), paymentsCents: Number(cp.c), refundsCents: Number(cr.c), incomeCents: Number(cp.c) - Number(cr.c) },
-    invoices: { payments: Number(ip.n), cents: Number(ip.c) },
+    invoices: { payments: Number(ip.n), cents: Number(ip.c), credits: Number(ic.n), creditsCents: Number(ic.c) },
   };
   pack.downloads = [
     { label: 'This summary', path: `/api/staff/accountant-pack?month=${month}&format=csv` },
@@ -111,7 +112,7 @@ function packText(p, base) {
     line('Wages (regular, overtime, holiday)', usdc(p.payroll.wagesCents)), line('Tips paid out', usdc(p.payroll.tipsPaidCents)), line('Total', usdc(p.payroll.totalCents)), '');
   x.push('CATERING', line('Events held', p.catering.events), line('Value of events held', usdc(p.catering.eventsCents)), line('Payments received', usdc(p.catering.paymentsCents)),
     line('Refunded', usdc(p.catering.refundsCents)), line('Catering income', usdc(p.catering.incomeCents)), '');
-  x.push('INVOICES', line('Payments received', p.invoices.payments), line('Amount received', usdc(p.invoices.cents)), '');
+  x.push('INVOICES', line('Payments received', p.invoices.payments), line('Amount received', usdc(p.invoices.cents)), line('Credit notes issued', p.invoices.credits), line('Amount credited', usdc(p.invoices.creditsCents)), '');
   x.push(`Attached as spreadsheets (CSV): ${p.attachments.map((a) => a.filename).join(', ')}.`, '');
   x.push('The same spreadsheets to download from BuzzHub. Sign in to BuzzHub first:');
   for (const d of p.downloads) x.push(`  ${d.label}: ${base}${d.path}`);
@@ -130,7 +131,8 @@ export function packCsv(p) {
     ['Payroll', 'Wages', csvMoney(p.payroll.wagesCents)], ['Payroll', 'Tips paid out', csvMoney(p.payroll.tipsPaidCents)], ['Payroll', 'Total', csvMoney(p.payroll.totalCents)],
     ['Catering', 'Events held', p.catering.events], ['Catering', 'Value of events held', csvMoney(p.catering.eventsCents)], ['Catering', 'Payments received', csvMoney(p.catering.paymentsCents)],
     ['Catering', 'Refunded', csvMoney(p.catering.refundsCents)], ['Catering', 'Catering income', csvMoney(p.catering.incomeCents)],
-    ['Invoices', 'Payments received', p.invoices.payments], ['Invoices', 'Amount received', csvMoney(p.invoices.cents)]];
+    ['Invoices', 'Payments received', p.invoices.payments], ['Invoices', 'Amount received', csvMoney(p.invoices.cents)],
+    ['Invoices', 'Credit notes issued', p.invoices.credits], ['Invoices', 'Amount credited', csvMoney(p.invoices.creditsCents)]];
   return rows.map((r) => r.join(',')).join('\n');
 }
 

@@ -301,7 +301,8 @@ export function TicketPage() {
 
 /* ================= Bank deposits (owner) ================= */
 export function Deposits() {
-  const { settings } = useCC();
+  const { settings, user } = useCC() as any;
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const cur = settings.currency;
   const toast = useToast();
   const [range, setRange] = useState<any>({ from: '', to: '' });
@@ -316,8 +317,8 @@ export function Deposits() {
       <PageHead title="Bank deposits" sub="Record what reached the bank and check it against what you sold. Card payouts are usually a little less because of fees.">
         <input className="input" type="date" style={{ width: 150 }} value={range.from || d.from} onChange={(e) => setRange({ ...range, from: e.target.value })} aria-label="From" />
         <input className="input" type="date" style={{ width: 150 }} value={range.to || d.to} onChange={(e) => setRange({ ...range, to: e.target.value })} aria-label="To" />
-        {(d.providers.stripe || d.providers.square) && <button className="btn" onClick={imp}>Import payouts</button>}
-        <button className="btn primary" onClick={() => setAdd({ source: 'cash', amount: '', depositDate: new Date().toISOString().slice(0, 10), coverFrom: d.to, coverTo: d.to, reference: '' })}>Record a deposit</button>
+        {!ro && (d.providers.stripe || d.providers.square) && <button className="btn" onClick={imp}>Import payouts</button>}
+        {!ro && <button className="btn primary" onClick={() => setAdd({ source: 'cash', amount: '', depositDate: new Date().toISOString().slice(0, 10), coverFrom: d.to, coverTo: d.to, reference: '' })}>Record a deposit</button>}
       </PageHead>
       <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Deposits</h3></div>
         {d.deposits.length === 0 ? <div className="panel-b muted">No deposits recorded for these days.</div> : (
@@ -326,7 +327,7 @@ export function Deposits() {
               <tr key={x.id}><td>{x.deposit_date}<div className="dim" style={{ fontSize: 12 }}>{x.reference || x.note || ''}</div></td><td>{label[x.source]}</td><td className="muted">{x.cover_from}{x.cover_to !== x.cover_from ? ` to ${x.cover_to}` : ''}</td>
                 <td className="num">{money(x.amount_cents, cur)}</td><td className="num">{money(x.expectedCents, cur)}</td><td className="num muted">{money(x.estFeesCents, cur)}</td>
                 <td className="num"><span className={`chip ${x.matched ? 'teal' : 'rose'}`}>{x.matched ? 'Matches' : `${x.unexplainedCents > 0 ? '+' : '−'}${money(Math.abs(x.unexplainedCents), cur)}`}</span></td>
-                <td style={{ textAlign: 'right' }}><button className="btn sm ghost" onClick={() => confirm('Delete this deposit?') && api(`/staff/deposits/${x.id}`, { method: 'DELETE' }).then(reload)}>Delete</button></td></tr>
+                <td style={{ textAlign: 'right' }}>{!ro && <button className="btn sm ghost" onClick={() => confirm('Delete this deposit?') && api(`/staff/deposits/${x.id}`, { method: 'DELETE' }).then(reload)}>Delete</button>}</td></tr>
             ))}</tbody></table>
         )}
       </section>

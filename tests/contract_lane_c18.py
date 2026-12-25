@@ -186,7 +186,7 @@ same('add', 'accountant: the owner adds three', lambda v: all(x == (200, {'ok': 
 same('add_4th', 'accountant: at most 3', lambda v: v == (409, {'error': 'You can have up to 3 accountants. Turn one off first.'}))
 same('add_bad_role', 'accountant: other roles are refused', lambda v: v == 400)
 same('users', 'accountant: listed with their role')
-same('mgr_edit_acc', 'accountant: a manager cannot change one', lambda v: v == (403, {'error': 'Only the owner can change an accountant'}))
+same('mgr_edit_acc', 'accountant: a manager cannot change one', lambda v: v == (403, {'error': 'Only the owner can change an accountant.'}))
 same('off', 'accountant: the owner turns one off', lambda v: v[0] == 200)
 same('role_to_acc', 'accountant: a person can become one while under 3', lambda v: v[0] == 200)
 same('back_on', 'accountant: turning one back on counts too', lambda v: v == (409, {'error': 'You can have up to 3 accountants. Turn one off first.'}))

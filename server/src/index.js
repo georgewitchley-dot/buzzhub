@@ -78,6 +78,7 @@ import { registerCommand } from './command.js';
 import { registerPriceCreep } from './pricecreep.js';
 import { registerWarranty } from './warranty.js';
 import { registerEquipCare } from './equipcare.js';
+import { registerInvCredit } from './invcredit.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
 import { registerPoExpect } from './poexpect.js';
@@ -790,6 +791,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     equipment_life_years: z.coerce.number().int().min(0).max(50),
     accountant_email: z.string().trim().max(200).refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), 'Enter one email address'),
     accountant_pack: z.enum(['0', '1']),
+    invoice_reminders: z.enum(['0', '1']),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1183,7 +1185,7 @@ staff.put('/users/:id', requireAuth('manager'), wrap(async (req, res) => {
   const target = db.prepare('SELECT * FROM users WHERE id=?').get(id);
   if (!target) return res.status(404).json({ error: 'Not found' });
   if (req.user.role !== 'owner' && ROLE_RANK[target.role] >= ROLE_RANK[req.user.role] && target.id !== req.user.id) return res.status(403).json({ error: 'Not allowed' });
-  if (target.role === 'accountant' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only the owner can change an accountant' });
+  if (target.role === 'accountant' && req.user.role !== 'owner') return res.status(403).json({ error: 'Only the owner can change an accountant.' });
   const b = parse(z.object({ name: z.string().trim().min(1).max(40).optional(), role: z.enum(['owner', 'manager', 'staff', 'accountant']).optional(), pin: z.string().optional(), active: z.boolean().optional() }), req.body);
   if (b.role && req.user.role !== 'owner') return res.status(403).json({ error: 'Only the owner can change roles' });
   // an accountant again (new role, or turned back on): at most 3
@@ -1474,6 +1476,7 @@ registerCustImport({ staff, h: G });
 registerBack({ app, staff, h: G });
 registerPayments({ app, staff, io, h: G });
 registerClub({ app, staff, h: G });
+registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });
 registerExtras({ app, staff, io, h: G });

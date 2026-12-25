@@ -443,7 +443,8 @@ export function TableCalls() {
 
 /* ================= Weekly report ================= */
 export function WeeklyReport() {
-  const { settings } = useCC(); const cur = settings.currency; const toast = useToast();
+  const { settings, user } = useCC() as any; const cur = settings.currency; const toast = useToast();
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const [week, setWeek] = useState('');
   const [d] = useLive([], () => api(`/staff/weekly-report${week ? `?week=${week}` : ''}`), [week]);
   if (!d) return null;
@@ -456,7 +457,7 @@ export function WeeklyReport() {
       <PageHead title="Weekly report" sub={`${d.from} to ${d.to}. ${settings.weekly_report === '1' ? `Sent every Monday${settings.report_email ? ` to ${settings.report_email}` : ' to your phone'}.` : 'Turn on the Monday report in Settings.'}`}>
         <button className="btn" onClick={() => setWeek(addDays(d.from, -7))}>Week before</button>
         <button className="btn" disabled={!week} onClick={() => setWeek(addDays(d.from, 7))}>Week after</button>
-        <button className="btn primary" onClick={() => api('/staff/weekly-report/send', { method: 'POST', body: { week: d.from } }).then((r) => toast(r.emailed ? `Emailed to ${r.emailed} address${r.emailed === 1 ? '' : 'es'}` : 'Sent to your phone', 'ok')).catch((e) => toast(e.message, 'err'))}>Send it now</button>
+        {!ro && <button className="btn primary" onClick={() => api('/staff/weekly-report/send', { method: 'POST', body: { week: d.from } }).then((r) => toast(r.emailed ? `Emailed to ${r.emailed} address${r.emailed === 1 ? '' : 'es'}` : 'Sent to your phone', 'ok')).catch((e) => toast(e.message, 'err'))}>Send it now</button>}
       </PageHead>
       <div className="grid-2">
         <section className="panel"><table className="list"><thead><tr><th /><th>This week</th><th>Week before</th><th /></tr></thead><tbody>
@@ -476,7 +477,7 @@ export function WeeklyReport() {
           {d.billsDue.length > 0 && <><b style={{ marginTop: 8 }}>Supplier bills due soon</b>{d.billsDue.map((b, i) => <div key={i} className="row"><span className="grow">{b.name}</span><span className="muted">{b.due_date}</span><span className="num" style={{ width: 90, textAlign: 'right' }}>{money(b.owed, cur)}</span></div>)}</>}
         </div></section>
       </div>
-      <ReportExtras d={d} cur={cur} />
+      <ReportExtras d={d} cur={cur} ro={ro} />
     </>
   );
 }
@@ -485,7 +486,7 @@ export function WeeklyReport() {
 const COVER_WORDS = { fully: 'approved ahead', partly: 'partly approved ahead', not: 'not approved ahead' };
 const WATCH_WORDS = { void: 'voids', refund: 'refunds', comp: 'comps' };
 const pts = (x) => `${x > 0 ? '+' : ''}${x} ${Math.abs(x) === 1 ? 'point' : 'points'}`;
-function ReportExtras({ d, cur }) {
+function ReportExtras({ d, cur, ro = false }) {
   const ot = d.overtime; const watch = d.watch; const mix = d.menuMix; const locs = d.locations;
   if (!ot && !watch && !mix && !locs) return null;
   const Mix = ({ title, list }) => (list.length ? <><b style={{ marginTop: 6 }}>{title}</b>{list.map((x) => <div key={x.name} className="row"><span className="grow">{x.name}</span><span className="muted num">{x.prevMoneyShare}% → {x.moneyShare}%</span><span className="num" style={{ width: 90, textAlign: 'right', color: x.moneyPoints > 0 ? 'var(--teal)' : 'var(--dirty)' }}>{pts(x.moneyPoints)}</span></div>)}</> : null);
@@ -494,12 +495,12 @@ function ReportExtras({ d, cur }) {
       {ot && <section className="panel"><div className="panel-h"><h3>Overtime</h3></div><div className="panel-b stack" style={{ gap: 6, fontSize: 14.5 }}>
         <span><b>{ot.team.overtime} hours</b> for {ot.team.people} {ot.team.people === 1 ? 'person' : 'people'}, <b>{money(ot.team.overtimeCostCents, cur)}</b> at time and a half{ot.team.overtimePct !== null ? ` (${ot.team.overtimePct}% of labor cost)` : ''}.</span>
         {ot.people.map((p) => <div key={p.userId} className="row"><span className="grow">{p.name}</span><span className="muted num">{p.overtime} h</span><span className={`chip ${p.covered === 'fully' ? 'teal' : p.covered === 'partly' ? 'amber' : 'rose'}`}>{COVER_WORDS[p.covered]}</span></div>)}
-        <Link to="/overtime-requests" className="dim" style={{ fontSize: 13 }}>Overtime week by week</Link>
+        {!ro && <Link to="/overtime-requests" className="dim" style={{ fontSize: 13 }}>Overtime week by week</Link>}
       </div></section>}
       {watch && <section className="panel"><div className="panel-h"><h3>Voids, refunds and comps</h3></div><div className="panel-b stack" style={{ gap: 6, fontSize: 14.5 }}>
         <span>{watch.people.length} {watch.people.length === 1 ? 'person' : 'people'} stood out this week (at least twice the team's share of their sales, 3 or more times).</span>
         {watch.people.map((p) => <div key={p.userId} className="row"><span className="grow">{p.name}</span><span className="muted">{p.flagged.map((k) => WATCH_WORDS[k]).join(', ')}</span><span className="num" style={{ width: 90, textAlign: 'right' }}>{money(p.cents, cur)}</span></div>)}
-        <Link to="/watch-reports" className="dim" style={{ fontSize: 13 }}>Open Staff watch</Link>
+        {!ro && <Link to="/watch-reports" className="dim" style={{ fontSize: 13 }}>Open Staff watch</Link>}
       </div></section>}
       {mix && <section className="panel"><div className="panel-h"><h3>Menu mix vs the week before</h3></div><div className="panel-b stack" style={{ gap: 6, fontSize: 14.5 }}>
         <span className="dim" style={{ fontSize: 13 }}>Each dish's share of sales this week against the week before.</span>
@@ -515,7 +516,8 @@ function ReportExtras({ d, cur }) {
 
 /* ================= Supplier bills ================= */
 export function SupplierBills() {
-  const { settings } = useCC(); const cur = settings.currency; const toast = useToast();
+  const { settings, user } = useCC() as any; const cur = settings.currency; const toast = useToast();
+  const ro = user?.role === 'accountant'; // read-only (round 61)
   const [status, setStatus] = useState('open');
   const [d, reload] = useLive(['bills'], () => api(`/staff/supplier-bills?status=${status}`), [status]);
   const [edit, setEdit] = useState(null);
@@ -529,13 +531,13 @@ export function SupplierBills() {
     <>
       <PageHead title="Supplier bills" sub={`${money(d.owedCents, cur)} owed to suppliers, ${money(d.dueWeekCents, cur)} due in the next 7 days. You get a reminder 3 days before each bill is due.`}>
         <div className="seg">{[['open', 'To pay'], ['paid', 'Paid'], ['all', 'All']].map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}</div>
-        <a className="btn" href="/api/staff/supplier-bills.csv">Download CSV</a>
-        <button className="btn primary" disabled={!d.suppliers.length} onClick={() => setEdit(blank())}>Add a bill</button>
+        {!ro && <a className="btn" href="/api/staff/supplier-bills.csv">Download CSV</a>}
+        {!ro && <button className="btn primary" disabled={!d.suppliers.length} onClick={() => setEdit(blank())}>Add a bill</button>}
       </PageHead>
       <div className="kpis" style={{ marginBottom: 18 }}>{age.map(([k, l]) => <div key={k} className="kpi"><div className="v" style={{ fontSize: '1.6rem', color: k !== 'current' && d.aging[k] ? 'var(--dirty)' : undefined }}>{money(d.aging[k], cur)}</div><div className="l">{l}</div></div>)}</div>
-      {d.unbilled.length > 0 && status === 'open' && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Deliveries without a bill yet</h3></div>
+      {!ro && d.unbilled.length > 0 && status === 'open' && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Deliveries without a bill yet</h3></div>
         <table className="list"><tbody>{d.unbilled.map((p) => <tr key={p.id}><td>{p.supplier}</td><td className="muted">Order {p.id}, received {p.received_at?.slice(0, 10)}</td><td className="num">{money(p.totalCents, cur)}</td><td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => setEdit(blank(p))}>Enter the bill</button></td></tr>)}</tbody></table></section>}
-      {d.suppliers.length === 0 && <div className="panel empty"><b>No suppliers yet</b><span>Add suppliers in Purchasing first.</span></div>}
+      {!ro && d.suppliers.length === 0 && <div className="panel empty"><b>No suppliers yet</b><span>Add suppliers in Purchasing first.</span></div>}
       <section className="panel">
         {d.bills.length === 0 ? <div className="panel-b muted">{status === 'open' ? 'Nothing to pay. Nice.' : 'No bills here.'}</div> : (
           <table className="list"><thead><tr><th>Supplier</th><th>Bill</th><th>Due</th><th>Amount</th><th>Owed</th><th /></tr></thead>
@@ -544,11 +546,11 @@ export function SupplierBills() {
                 <td>{b.number || `#${b.id}`}{b.photo && <> <a href={b.photo} target="_blank" rel="noreferrer" className="dim">copy</a></>}<div className="dim" style={{ fontSize: 12 }}>{b.bill_date}</div></td>
                 <td>{b.due_date}{b.status === 'open' && (b.overdueDays ? <div><span className="chip rose">{b.overdueDays} days late</span></div> : b.due_date <= addDays(today(), 7) ? <div><span className="chip amber">Due soon</span></div> : null)}</td>
                 <td className="num">{money(b.amount_cents, cur)}</td><td className="num">{b.status === 'paid' ? <span className="chip teal">Paid</span> : <b>{money(b.owedCents, cur)}</b>}</td>
-                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{b.status === 'open' && <button className="btn sm primary" onClick={() => setPay({ bill: b, amount: (b.owedCents / 100).toFixed(2), method: 'ach', reference: '', paidOn: today() })}>Pay</button>}<button className="btn sm ghost" onClick={() => setEdit({ id: b.id, supplierId: b.supplier_id, poId: b.po_id, number: b.number || '', billDate: b.bill_date, dueDate: b.due_date, amount: (b.amount_cents / 100).toFixed(2), category: b.category, note: b.note || '' })}>Edit</button>{b.status === 'open' && !b.paidCents && <button className="btn sm ghost" onClick={() => confirm('Void this bill?') && api(`/staff/supplier-bills/${b.id}/void`, { method: 'POST' }).then(reload).catch((e) => toast(e.message, 'err'))}>Void</button>}</td></tr>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{!ro && <>{b.status === 'open' && <button className="btn sm primary" onClick={() => setPay({ bill: b, amount: (b.owedCents / 100).toFixed(2), method: 'ach', reference: '', paidOn: today() })}>Pay</button>}<button className="btn sm ghost" onClick={() => setEdit({ id: b.id, supplierId: b.supplier_id, poId: b.po_id, number: b.number || '', billDate: b.bill_date, dueDate: b.due_date, amount: (b.amount_cents / 100).toFixed(2), category: b.category, note: b.note || '' })}>Edit</button>{b.status === 'open' && !b.paidCents && <button className="btn sm ghost" onClick={() => confirm('Void this bill?') && api(`/staff/supplier-bills/${b.id}/void`, { method: 'POST' }).then(reload).catch((e) => toast(e.message, 'err'))}>Void</button>}</>}</td></tr>
             ))}</tbody></table>
         )}
       </section>
-      <SupplierCredits />
+      {!ro && <SupplierCredits />}
       {edit && (
         <Modal title={edit.id ? 'Edit bill' : 'Add a supplier bill'} onClose={() => setEdit(null)} width={520}>
           <div className="row"><label className="field grow"><span>Supplier</span><select className="input" value={edit.supplierId} onChange={(e) => { const s = d.suppliers.find((x) => x.id === Number(e.target.value)); setEdit({ ...edit, supplierId: e.target.value, dueDate: addDays(edit.billDate, s?.terms_days ?? 30) }); }}>{d.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label className="field"><span>Bill number</span><input className="input" style={{ width: 140 }} value={edit.number} onChange={(e) => setEdit({ ...edit, number: e.target.value })} maxLength={40} /></label></div>

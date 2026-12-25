@@ -7,10 +7,15 @@ package server
 // and remove accountants (POST /users, PUT /users/{id}), at most 3 active.
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
+
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/auth"
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 )
 
 //go:embed accountant_routes.json
@@ -84,4 +89,29 @@ func (c *C) accountantRule(exceptID int64) error {
 		return conflict(fmt.Sprintf("You can have up to %d accountants. Turn one off first.", accountantMax))
 	}
 	return nil
+}
+
+// accountantOnlyOwner (round 61): only owners change an accountant.
+const accountantOnlyOwner = "Only the owner can change an accountant."
+
+var accountantTargetRe = regexp.MustCompile(`^/api/staff/(?:users|minors|pto|celebrations|comp-limits)/(\d+)(/|$)`)
+
+// accountantTargetRefused: a request that changes a person (/api/staff/users/{id} and every sub-route: driver, area,
+// wage, tip role, PIN, punch, sign-out, ...; also minors, pto, celebrations and comp-limits by person) made by anyone
+// but an owner for an accountant. Checked in a.staff, so no route needs its own check (requireAuth in security.js).
+func accountantTargetRefused(ctx context.Context, tx *store.Tx, u *auth.User, method, path string) (bool, error) {
+	if u.Role == "owner" || method == "GET" || method == "HEAD" || method == "OPTIONS" {
+		return false, nil
+	}
+	m := accountantTargetRe.FindStringSubmatch(path)
+	if m == nil {
+		return false, nil
+	}
+	return accountantIs(ctx, tx, m[1])
+}
+
+// accountantIs: the person with this id is an accountant.
+func accountantIs(ctx context.Context, tx *store.Tx, id any) (bool, error) {
+	n, err := tx.N(ctx, `SELECT COUNT(*) FROM users WHERE id = ? AND role = 'accountant'`, id)
+	return n > 0, err
 }

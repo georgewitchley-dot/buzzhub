@@ -440,6 +440,7 @@ var settingsFields = []field{
 	{"equipment_life_years", valid.Coerce().Int().Min(0).Max(50)},
 	{"accountant_email", valid.String().Trim().Max(200).Refine(func(v string) bool { return v == "" || looseEmail.MatchString(v) }, "Enter one email address")},
 	{"accountant_pack", valid.Enum("0", "1")},
+	{"invoice_reminders", valid.Enum("0", "1")},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
