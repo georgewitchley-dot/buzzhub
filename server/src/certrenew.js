@@ -4,9 +4,12 @@
 // the Certificates page, with the photo. Approving it updates the certificate's expiry (or adds the certificate when
 // there is none of that kind on file), marks it checked, makes the photo the certificate's photo and restarts its
 // expiry reminders; rejecting it needs a reason, and the person is told either way.
+// Round 58: the expiry reminders (desk.js certReminderSweep) open the send form for that certificate
+// (/certificates?renew=<id>), or say the renewal is waiting for a manager when one is.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday } from './db.js';
 import { pushToUsers } from './notify.js';
+import { certReminderSweep } from './desk.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -31,6 +34,12 @@ export function registerCertRenew({ staff, h }) {
   const { parse, requireAuth, idParam, clientIp, notifyStaff } = h;
   const mgr = requireAuth('manager');
   h.pendingRenewals = pendingRenewals; // "Needs you" in the Command Center (autopilot.js)
+
+  // Round 58: send the certificate reminders that are due now (the "desk-alerts" job does this from 9 am) and see them.
+  staff.post('/certificates/reminders/check', mgr, h.wrap(async (req, res) => {
+    const sent = await certReminderSweep();
+    res.json({ count: sent.length, sent });
+  }));
 
   const sendBody = z.object({ certificateId: z.number().int().optional(), kind: z.string().trim().max(40).optional(), expires: z.string().refine(validDay, 'Pick the new expiry date'),
     photo: z.string().min(1, 'Add a photo of the renewed certificate').max(1_400_000) });

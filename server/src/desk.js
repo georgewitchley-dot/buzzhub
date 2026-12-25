@@ -48,6 +48,26 @@ export function certReminder(dl) {
 export function expiredCertificates(today = localToday()) {
   return db.prepare('SELECT c.id, c.kind, c.expires, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires < ? ORDER BY c.expires, c.id').all(today);
 }
+/** Round 58: sends the certificate reminders that are due: 30 days before, 7 days before, on the day and once expired,
+ *  once each, to managers and to the person. The person's reminder opens the "Send renewed certificate" form for that
+ *  certificate (/certificates?renew=<id>). When a renewal of it is already waiting for a manager, the person is told so
+ *  instead and managers get nothing (they had an alert when it was sent). Returns what went out. */
+export async function certReminderSweep(today = localToday()) {
+  const s = getSettings(); const out = [];
+  for (const c of db.prepare('SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ? ORDER BY c.expires, c.id').all(addDays(today, 30))) {
+    const dl = daysBetween(today, c.expires); const t = certReminder(dl);
+    if (!once(`cert:${c.id}:${t.stage}`)) continue;
+    const waiting = Boolean(db.prepare("SELECT 1 FROM cert_renewals WHERE status = 'pending' AND (certificate_id = ? OR (certificate_id IS NULL AND user_id = ? AND kind = ?))").get(c.id, c.user_id, c.kind));
+    const managers = waiting ? null : { title: `${s.business_name}: certificate ${t.head}`, body: `${c.name}'s ${c.kind} ${t.when}`, tag: `cert-${c.id}`, url: '/certificates' };
+    const mine = waiting
+      ? { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Your renewal is waiting for a manager to check.`, tag: `mycert-${c.id}`, url: '/certificates' }
+      : { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Renew it and send the new one in BuzzHub.`, tag: `mycert-${c.id}`, url: `/certificates?renew=${c.id}` };
+    if (managers) await pushToUsers(['manager', 'owner'], managers).catch(() => {});
+    await pushToUsers(['staff', 'manager', 'owner'], mine, c.user_id).catch(() => {});
+    out.push({ certificateId: c.id, name: c.name, kind: c.kind, expires: c.expires, stage: t.stage, waiting, managers, person: mine });
+  }
+  return out;
+}
 const once = (key) => db.prepare('INSERT OR IGNORE INTO desk_alerts (key) VALUES (?)').run(key).changes > 0;
 const localHM = () => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 export const CERT_KINDS = ['Food handler', 'Food protection manager', 'Alcohol server', 'Allergen awareness', 'First aid / CPR', 'Other'];
@@ -325,13 +345,7 @@ export function registerDesk({ app, staff, io, h }) {
   every('desk-alerts', 10 * 60_000, () => forEachLocation(async () => {
     const s = getSettings(); const today = localToday(); const hm = localHM();
     if (hm < '09:00') return;
-    // certificates: 30 days before, 7 days before, on the day and once expired, once each (the staff member too)
-    for (const c of db.prepare('SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ? ORDER BY c.expires, c.id').all(addDays(today, 30))) {
-      const dl = daysBetween(today, c.expires); const t = certReminder(dl);
-      if (!once(`cert:${c.id}:${t.stage}`)) continue;
-      await pushToUsers(['manager', 'owner'], { title: `${s.business_name}: certificate ${t.head}`, body: `${c.name}'s ${c.kind} ${t.when}`, tag: `cert-${c.id}`, url: '/certificates' }).catch(() => {});
-      await pushToUsers(['staff', 'manager', 'owner'], { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Renew it and add the new one in BuzzHub.`, tag: `mycert-${c.id}`, url: '/certificates' }, c.user_id).catch(() => {});
-    }
+    await certReminderSweep(today);
     // catering follow-up the day after the event, after 10am
     if (s.catering_followup === '1' && hm >= '10:00' && emailEnabled()) {
       for (const inv of db.prepare("SELECT * FROM invoices WHERE event_date IS NOT NULL AND event_date < ? AND event_date >= ? AND status IN ('accepted','deposit_paid','paid') AND email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catering_feedback f WHERE f.invoice_id = invoices.id AND f.sent_at IS NOT NULL)").all(today, addDays(today, -7))) {

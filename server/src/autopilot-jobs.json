@@ -333,6 +333,15 @@
   "scope": "account"
  },
  {
+  "run": "schedule templates",
+  "key": "schedule-templates",
+  "name": "Schedule templates",
+  "desc": "Puts a schedule template set to apply by itself into the week it is set for, once per week, and tells managers two days before.",
+  "every": "1h",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
   "run": "staff note follow-ups",
   "key": "staff-note-follow-ups",
   "name": "Staff note follow-ups",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Aurora from '../bits/Aurora';
@@ -232,9 +232,10 @@ const renewalPhoto = async (f: File) => {
 const RENEWAL_STATUS = { pending: 'Waiting for a manager', approved: 'Approved', rejected: 'Not accepted' };
 
 /** Staff: send a photo of a renewed certificate with the new expiry date; see what happened to the last ones. */
-function SendRenewal({ mine, kinds, onClose }: { mine: any[]; kinds: string[]; onClose: () => void }) {
+function SendRenewal({ mine, kinds, pick, onClose }: { mine: any[]; kinds: string[]; pick?: number | null; onClose: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState<any>({ pick: mine[0] ? String(mine[0].id) : 'other', kind: kinds[0], expires: '', file: null });
+  const first = mine.find((c) => c.id === pick) || mine[0];
+  const [f, setF] = useState<any>({ pick: first ? String(first.id) : 'other', kind: kinds[0], expires: '', file: null });
   const [busy, setBusy] = useState(false);
   const send = async () => {
     if (!f.file) { toast('Add a photo of the renewed certificate', 'err'); return; }
@@ -317,7 +318,15 @@ export function Certificates() {
   const { can, user, reloadSettings } = useCC(); const toast = useToast();
   const [d, reload] = useLive(['certs'], () => api('/staff/certificates'));
   const [f, setF] = useState(null);
-  const [renew, setRenew] = useState(false);
+  const [renew, setRenew] = useState<any>(false);
+  // A certificate reminder links here with ?renew=<certificate id>: open the send form for that certificate.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const id = Number(params.get('renew'));
+    if (!id) return;
+    setRenew(id);
+    const next = new URLSearchParams(params); next.delete('renew'); setParams(next, { replace: true });
+  }, [params]);
   if (!d) return null;
   const save = async () => { try { const r = await api('/staff/certificates', { method: 'POST', body: { userId: f.userId ? Number(f.userId) : undefined, kind: f.kind, number: f.number || undefined, issued: f.issued || '', expires: f.expires || '' } }); if (f.file) await api(`/staff/certificates/${r.id}/photo`, { method: 'PUT', body: { dataUrl: await fileToDataUrl(f.file) } }); setF(null); reload(); } catch (e) { toast(e.message, 'err'); } };
   const toggleReq = (k) => { const next = d.required.includes(k) ? d.required.filter((x) => x !== k) : [...d.required, k]; api('/staff/settings', { method: 'PUT', body: { required_certs: JSON.stringify(next) } }).then(() => { reloadSettings?.(); reload(); }); };
@@ -333,7 +342,7 @@ export function Certificates() {
       </PageHead>
       {can('manager') && <PendingRenewals />}
       <MyRenewals />
-      {renew && <SendRenewal mine={d.certificates.filter((c) => c.user_id === user.id)} kinds={d.kinds} onClose={() => setRenew(false)} />}
+      {renew && <SendRenewal mine={d.certificates.filter((c) => c.user_id === user.id)} kinds={d.kinds} pick={typeof renew === 'number' ? renew : null} onClose={() => setRenew(false)} />}
       {can('manager') && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Required for everyone</h3></div><div className="panel-b row wrap" style={{ gap: 6 }}>{d.kinds.filter((k) => k !== 'Other').map((k) => <button key={k} className={`chip ${d.required.includes(k) ? 'teal' : ''}`} style={{ border: 0, cursor: 'pointer' }} aria-pressed={d.required.includes(k)} onClick={() => toggleReq(k)}>{k}</button>)}</div>
         {d.missing.length > 0 && <div className="panel-b" style={{ paddingTop: 0 }}><b className="rose-text">Missing:</b> <span className="muted">{d.missing.map((m) => `${m.name} (${m.kind})`).join(', ')}</span></div>}</section>}
       {soon.length > 0 && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3 className="grow">Expiring soon</h3><span className="muted" style={{ fontSize: 13 }}>Expired, or running out in the next 30 days</span></div>

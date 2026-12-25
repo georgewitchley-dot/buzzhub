@@ -503,6 +503,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		}
 		add("salestax-"+str(x["period"]), sev, str(x["title"]), str(x["text"]), now, "sales/tax")
 	}
+	autoSkipped, err := c.copyweekAutoSkipped()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range autoSkipped {
+		add(fmt.Sprintf("template-auto-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

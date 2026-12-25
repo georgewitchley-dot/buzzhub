@@ -76,6 +76,22 @@ export function detectScheduleChanges() {
   return n;
 }
 
+/** A posted week still tracked for changes (it is not more than a week over). */
+const tracked = (ws) => ws >= addDays(localToday(), -7) && Boolean(db.prepare('SELECT 1 FROM schedule_posts WHERE week_start = ?').get(ws));
+
+/** Round 58: logs shifts just taken off the schedule (already deleted): when any of them is in a posted week still
+ *  tracked, the change check runs at once (the same records, notice and predictability pay as its usual run) and the
+ *  premium owed for these shifts is added up. Used by a single shift delete and by undoing a copy. Sends no alerts. */
+export function logScheduleRemovals(gone) {
+  const hit = gone.filter((g) => tracked(weekStartOf(g.start_local.slice(0, 10))));
+  if (!hit.length) return { posted: false, premiumCents: 0 };
+  const last = db.prepare('SELECT COALESCE(MAX(id), 0) m FROM schedule_changes').get().m;
+  detectScheduleChanges();
+  let premiumCents = 0;
+  for (const g of hit) premiumCents += db.prepare('SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?').get(last, g.id).c;
+  return { posted: true, premiumCents };
+}
+
 export function registerShiftRules({ staff, h }) {
   const { parse, idParam, clientIp, requireAuth, notifyStaff } = h;
   const mgr = requireAuth('manager');
@@ -128,7 +144,6 @@ export function registerShiftRules({ staff, h }) {
   const STAMP = /^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$/;
   const editSchema = z.object({ start: z.string().regex(STAMP, 'Pick a start time'), end: z.string().regex(STAMP, 'Pick an end time'), date: z.string().refine(validDay, 'Pick a day').optional(),
     userId: z.number().int().optional(), note: z.string().trim().max(40).nullable().optional(), role_note: z.string().trim().max(40).nullable().optional() });
-  const tracked = (ws) => ws >= addDays(localToday(), -7) && Boolean(db.prepare('SELECT 1 FROM schedule_posts WHERE week_start = ?').get(ws));
   staff.put('/schedule/:id', mgr, (req, res) => {
     const b = parse(editSchema, req.body);
     const s = db.prepare('SELECT * FROM schedule WHERE id = ?').get(idParam(req)); if (!s) throw err('That shift is not on the schedule any more', 404);
@@ -185,10 +200,8 @@ export function registerShiftRules({ staff, h }) {
    * logged right away with any predictability pay it owes, and the person gets an alert if the shift is today or later. */
   h.scheduleRemoved = (gone) => {
     const day = gone.start_local.slice(0, 10);
-    if (!tracked(weekStartOf(day))) return { posted: false, premiumCents: 0, notice: null };
-    const last = db.prepare('SELECT COALESCE(MAX(id), 0) m FROM schedule_changes').get().m;
-    detectScheduleChanges();
-    const premiumCents = db.prepare('SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?').get(last, gone.id).c;
+    const { posted, premiumCents } = logScheduleRemovals([gone]);
+    if (!posted) return { posted: false, premiumCents: 0, notice: null };
     const d = shiftDayText(day); const range = shiftRangeText(gone.start_local.slice(11, 16), gone.end_local.slice(11, 16));
     let tell = '';
     if (day >= localToday() && gone.name) {
