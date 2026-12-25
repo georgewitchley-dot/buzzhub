@@ -159,7 +159,7 @@ for k in keys:
     check(f'{k}: same answer', res['node'][k] == res['go'].get(k), (res['node'][k], res['go'].get(k)))
 check('same steps', set(res['node']) == set(res['go']))
 
-NOTE = 'Late deliveries are not counted: supplier orders have no expected delivery date.'
+NOTE = 'Late deliveries are not counted: no order in this period has an expected delivery date.'
 for lab in ('node', 'go'):
     e = res[lab]
     sc = e['sc'][1]

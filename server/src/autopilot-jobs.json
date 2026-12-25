@@ -381,7 +381,7 @@
   "run": "standing orders",
   "key": "standing-orders",
   "name": "Standing orders",
-  "desc": "Places supplier orders that repeat on set weekdays.",
+  "desc": "Places supplier orders that repeat on set weekdays. Also tells managers once, from 8:00, about each supplier order that is past its expected delivery day.",
   "every": "15m",
   "group": "Money and suppliers",
   "scope": "account"
@@ -634,6 +634,15 @@
   "key": "equipment-warranty",
   "name": "Warranty ending soon",
   "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free. Also tells owners once when a machine's repairs or age say it may be worth replacing.",
+  "every": "1h",
+  "group": "Safety and upkeep",
+  "scope": "account"
+ },
+ {
+  "run": "warranty claim reminders",
+  "key": "warranty-claim-reminders",
+  "name": "Warranty claim reminders",
+  "desc": "Emails the vendor a polite reminder about an open warranty claim 7 days after the last change or reminder, at most 4 times per claim, from 9:00. Managers can turn it off per claim.",
   "every": "1h",
   "group": "Safety and upkeep",
   "scope": "account"

@@ -524,6 +524,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range overContract {
 		add(fmt.Sprintf("over-contract-%d", i64(x["poId"])), "soon", str(x["supplier"])+" charged more than agreed", str(x["text"])+" See Purchasing, Supplier contracts.", now, "store")
 	}
+	poLate, err := c.poexpectLateList()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range poLate {
+		add(fmt.Sprintf("po-late-%d", i64(x["poId"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
+	}
 	mailFail, err := c.emaillogFailing()
 	if err != nil {
 		return nil, nil, err
