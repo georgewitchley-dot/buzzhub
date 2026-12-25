@@ -81,7 +81,11 @@ func (a *App) setupRealtime() http.Handler {
 		L := d.Slug
 		s.Join(socket.Room(L + ":all"))
 		if d.User != nil {
-			s.Join(socket.Room(L+":staff"), socket.Room(L+":user:"+itoa(d.User.ID)))
+			// an accountant (read-only, reports only) gets no live staff events: they carry guest names and orders
+			if d.User.Role != "accountant" {
+				s.Join(socket.Room(L + ":staff"))
+			}
+			s.Join(socket.Room(L + ":user:" + itoa(d.User.ID)))
 			if auth.RoleRank[d.User.Role] >= auth.RoleRank["manager"] {
 				s.Join(socket.Room(L + ":owners"))
 			}

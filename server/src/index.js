@@ -1615,7 +1615,8 @@ io.on('connection', (socket) => runIn(socket.data.slug, () => {
   const L = socket.data.slug;
   socket.join(`${L}:all`);
   if (socket.data.user) {
-    socket.join(`${L}:staff`);
+    // an accountant (read-only, reports only) gets no live staff events: they carry guest names and orders
+    if (socket.data.user.role !== 'accountant') socket.join(`${L}:staff`);
     socket.join(`${L}:user:${socket.data.user.id}`);
     if (ROLE_RANK[socket.data.user.role] >= ROLE_RANK.manager) socket.join(`${L}:owners`);
   } else if (socket.data.guestId) {
