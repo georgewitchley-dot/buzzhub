@@ -182,7 +182,7 @@ async function undoCopy(id, toast) {
   if (!confirm('Take the copied shifts off the schedule? Shifts changed since the copy, or already started, stay.')) return null;
   try {
     const r = await api(`/staff/schedule/copies/${id}/undo`, { method: 'POST', body: {} });
-    toast(r.text, 'ok'); if (r.tellText) toast(r.tellText, 'ok');
+    toast(r.text, 'ok'); if (r.tellText) toast(r.tellText, 'ok'); if (r.notice) toast(r.notice, 'ok');
     return r;
   } catch (e) { toast(e.message, 'err'); return null; }
 }
@@ -200,6 +200,39 @@ function LastCopy({ copy, onClose }: { copy: any; onClose: () => void; }) {
       {!res && <button className="btn sm" onClick={async () => { const r = await undoCopy(copy.id, toast); if (r) setRes(r); }}>Undo</button>}
       <button className="btn sm ghost" aria-label="Close" onClick={onClose}>×</button>
     </div>
+  );
+}
+
+/** Saved templates, each with a switch to put it on the schedule by itself some weeks ahead, and when it goes on next. */
+function TemplatesPanel() {
+  const toast = useToast();
+  const [d, reload] = useLive(['shifts'], () => api('/staff/schedule/templates'));
+  const [busy, setBusy] = useState<any>(null);
+  if (!d || d.templates.length === 0) return null;
+  const set = async (t, body) => {
+    setBusy(t.id);
+    try {
+      const r = await api(`/staff/schedule/templates/${t.id}/auto`, { method: 'PUT', body: { on: t.auto.on, weeksAhead: t.auto.weeksAhead, notify: t.auto.notify, ...body } });
+      toast(r.auto.on ? r.auto.text : `"${r.name}" is no longer added by itself.`, 'ok'); reload();
+    } catch (e) { toast(e.message, 'err'); }
+    setBusy(null);
+  };
+  return (
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-h"><h3 className="grow">Templates</h3><span className="muted" style={{ fontSize: 13 }}>Switch one on to add it to the schedule by itself every week</span></div>
+      <div className="panel-b stack" style={{ gap: 10 }}>{d.templates.map((t) => (
+        <div key={t.id} className="row wrap" style={{ fontSize: 14, gap: 10, alignItems: 'flex-start' }}>
+          <div className="grow"><b>{t.name}</b> <span className="muted">· {t.count} shift{t.count === 1 ? '' : 's'}, {t.people} {t.people === 1 ? 'person' : 'people'}</span>
+            {t.auto.on && <div className="muted" style={{ fontSize: 13 }}>{t.auto.text}{t.auto.last ? ` Last added to the week of ${dayName(t.auto.last.week)}: ${t.auto.last.added} shift${t.auto.last.added === 1 ? '' : 's'}${t.auto.last.skipped ? `, ${t.auto.last.skipped} left out` : ''}.` : ''}</div>}
+            {t.auto.on && <div className="row wrap" style={{ gap: 10, marginTop: 4, fontSize: 13 }}>
+              <label className="row" style={{ gap: 6 }}>Weeks ahead <select className="input" style={{ width: 'auto', padding: '2px 6px' }} value={t.auto.weeksAhead} disabled={busy === t.id} onChange={(e) => set(t, { weeksAhead: Number(e.target.value) })}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+              <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={t.auto.notify} disabled={busy === t.id} onChange={(e) => set(t, { notify: e.target.checked })} />Tell people about their new shifts</label>
+            </div>}
+          </div>
+          <label className="row" style={{ gap: 6, fontSize: 13.5 }}><input type="checkbox" role="switch" checked={t.auto.on} disabled={busy === t.id} onChange={(e) => set(t, { on: e.target.checked })} aria-label={`Apply ${t.name} automatically`} />Apply automatically</label>
+        </div>
+      ))}</div>
+    </section>
   );
 }
 
@@ -362,6 +395,7 @@ export default function Shifts() {
           )}
         </div>
       </div>
+      {mgr && <TemplatesPanel />}
       {mgr && <RecentCopies />}
       {mgr && <ScheduleCheck />}
       {mgr && <ScheduledVsWorked />}

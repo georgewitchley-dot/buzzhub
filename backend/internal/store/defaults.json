@@ -176,6 +176,8 @@
  "catering_review_ask_days": "2",
  "catering_quote_valid_days": "14",
  "catering_quote_followup_days": "3",
+ "sales_tax_filing": "off",
+ "sales_tax_due_day": "20",
  "catering_require_accept": "0",
  "price_creep_pct": "5",
  "waste_alert_pct": "3",

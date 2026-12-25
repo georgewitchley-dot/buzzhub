@@ -229,16 +229,17 @@ check('job listed', n['autopilot'] == [('Catering quote follow-up', '1h')], n['a
 st = n['st_mgr'][1]
 mo = {m['month']: m for m in st['months']}
 check('report: managers yes, staff no', n['st_mgr'][0] == 200 and n['st_staff'] == 403 and n['st_default'] == (200, True, True, 12), (n['st_mgr'][0], n['st_staff'], n['st_default']))
+# round 58: catering tax is at the rate in effect on the event day (8.875% before today's change to 8%)
 check('PM2: two orders (one late evening in Chicago), the let-go catering event', mo[PM2]['orders'] == 2 and mo[PM2]['taxableCents'] == 14500 and mo[PM2]['orderTaxCents'] == 1160
-      and mo[PM2]['cateringEvents'] == 1 and mo[PM2]['cateringTaxableCents'] == 20000 and mo[PM2]['cateringTaxCents'] == 1600 and mo[PM2]['taxCents'] == 2760 and mo[PM2]['totalTaxableCents'] == 34500, mo[PM2])
+      and mo[PM2]['cateringEvents'] == 1 and mo[PM2]['cateringTaxableCents'] == 20000 and mo[PM2]['cateringTaxCents'] == 1775 and mo[PM2]['taxCents'] == 2935 and mo[PM2]['totalTaxableCents'] == 34500, mo[PM2])
 check('PM1: void and unpaid left out, untaxed order, refund apart, released and untaxed events left out', mo[PM1]['orders'] == 1 and mo[PM1]['exemptCents'] == 2000 and mo[PM1]['orderTaxCents'] == 0
-      and mo[PM1]['refunds'] == 1 and mo[PM1]['refundsCents'] == 1080 and mo[PM1]['cateringEvents'] == 1 and mo[PM1]['cateringTaxableCents'] == 50000 and mo[PM1]['cateringTaxCents'] == 4000, mo[PM1])
+      and mo[PM1]['refunds'] == 1 and mo[PM1]['refundsCents'] == 1080 and mo[PM1]['cateringEvents'] == 1 and mo[PM1]['cateringTaxableCents'] == 50000 and mo[PM1]['cateringTaxCents'] == 4438, mo[PM1])
 check('rates: 8.875 before, 8 from this month', mo[PM1]['rates'] == [8.875] and mo[CM]['rates'] == [8.875, 8] and st['totals']['rates'] == [8.875, 8] and st['rate'] == 8, (mo[PM1]['rates'], mo[CM]['rates']))
-check('text line', mo[PM1]['text'] == f"{mo[PM1]['label']}: taxable sales $500.00, tax $40.00 (orders $0.00, catering $40.00) at 8.875%. Refunds given: $10.80.", mo[PM1]['text'])
+check('text line', mo[PM1]['text'] == f"{mo[PM1]['label']}: taxable sales $500.00, tax $44.38 (orders $0.00, catering $44.38) at 8.875%. Refunds given: $10.80.", mo[PM1]['text'])
 check('this month: future catering events not counted', mo[CM]['orders'] == 1 and mo[CM]['orderTaxCents'] == 320 and mo[CM]['cateringEvents'] == 0, mo[CM])
-check('totals', st['totals']['taxCents'] == 2760 + 4000 + 320 and st['totals']['orders'] == 4, st['totals'])
+check('totals', st['totals']['taxCents'] == 2935 + 4438 + 320 and st['totals']['orders'] == 4, st['totals'])
 sv = n['st_svc'][1]['months'][0]
-check('tax on the service charge when that is on', sv['cateringTaxableCents'] == 55000 and sv['cateringTaxCents'] == 4400 and n['st_svc'][1]['serviceTaxed'] is True, sv)
+check('tax on the service charge when that is on', sv['cateringTaxableCents'] == 55000 and sv['cateringTaxCents'] == 4881 and n['st_svc'][1]['serviceTaxed'] is True, sv)
 check('bad months: 400', [x[0] for x in n['st_bad']] == [400] * 6 and n['st_24'] == 200 and n['st_bad'][2][1] == {'error': 'Pick a start month on or before the end month'}
       and n['st_bad'][3][1] == {'error': 'Pick at most 24 months'}, n['st_bad'])
 csv = n['st_csv']

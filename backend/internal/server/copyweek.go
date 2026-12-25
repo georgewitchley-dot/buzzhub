@@ -7,7 +7,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/georgewitchley-dot/buzzhub/backend/internal/store"
 	"github.com/georgewitchley-dot/buzzhub/backend/internal/valid"
 )
 
@@ -26,6 +28,9 @@ import (
 // week and using a template share copyweekInto: the same skip reasons, overnight shifts, preview, cost and one alert
 // per person. Every real copy is recorded (schedule_copies: the schedule rows it added, as they were) so it can be
 // undone once: shifts that are unchanged and not started yet come off; the rest stay, with a reason each.
+// Round 58: undoing a copy into a posted week logs each removal right away, like deleting one shift
+// (schededitLogRemovals), but people still get only the one "Shifts removed from the schedule" alert. Templates can go
+// on the schedule by themselves (PUT /schedule/templates/{id}/auto, job "schedule templates"; migrations/0074).
 
 func init() { modules = append(modules, (*App).registerCopyWeek) }
 
@@ -224,6 +229,7 @@ type copyweekOpts struct {
 	label       string
 	auditAction string
 	auditText   func(n, left int) string
+	system      bool // a background run: audited and recorded with no user
 }
 
 func copyweekPlural(n int, one, many string) string {
@@ -368,14 +374,22 @@ func (c *C) copyweekInto(o copyweekOpts) (M, error) {
 	}
 	var copyID any
 	if !o.dry {
-		if err := c.Audit(o.auditAction, o.auditText(len(shifts), len(skipped))); err != nil {
+		if o.system {
+			if err := c.AuditAs(nil, o.auditAction, o.auditText(len(shifts), len(skipped)), ""); err != nil {
+				return nil, err
+			}
+		} else if err := c.Audit(o.auditAction, o.auditText(len(shifts), len(skipped))); err != nil {
 			return nil, err
 		}
 		if len(shifts) > 0 {
 			c.Notify("shifts")
 			rowsJ, _ := json.Marshal(added)
 			toldJ, _ := json.Marshal(told)
-			res, err := c.Run(`INSERT INTO schedule_copies (source, label, to_week, rows, told, by_id) VALUES (?, ?, ?, ?, ?, ?)`, o.source, o.label, o.toWeek, string(rowsJ), string(toldJ), c.U.ID)
+			var by any
+			if !o.system && c.U != nil {
+				by = c.U.ID
+			}
+			res, err := c.Run(`INSERT INTO schedule_copies (source, label, to_week, rows, told, by_id) VALUES (?, ?, ?, ?, ?, ?)`, o.source, o.label, o.toWeek, string(rowsJ), string(toldJ), by)
 			if err != nil {
 				return nil, err
 			}
@@ -386,6 +400,42 @@ func (c *C) copyweekInto(o copyweekOpts) (M, error) {
 		}
 	}
 	return M{"copied": len(shifts), "shifts": shifts, "skipped": skipped, "notify": notify, "tell": out, "tellText": tellText, "cost": cost, "copyId": copyID}, nil
+}
+
+// copyweekApplyTemplate is applyTemplate(): a template's shifts into the week starting toWeek through copyweekInto
+// (each on the same weekday). auto: a background run ("On its own: added ...", audited schedule.template_auto).
+func (c *C) copyweekApplyTemplate(tp map[string]any, toWeek string, dry bool, notifyOpt any, auto bool) (M, error) {
+	startDow := payWeekStartDow(c.S())
+	raw := []copyweekTplShift{}
+	_ = json.Unmarshal([]byte(str(tp["shifts"])), &raw)
+	items := []copyweekItem{}
+	for _, s := range raw {
+		d := addDays(toWeek, ((s.Dow-startDow)%7+7)%7)
+		u, err := c.One(`SELECT name, active FROM users WHERE id = ?`, s.UserID)
+		if err != nil {
+			return nil, err
+		}
+		var name, active any
+		if u != nil {
+			name, active = u["name"], u["active"]
+		}
+		items = append(items, copyweekItem{userID: s.UserID, name: name, active: active, startLocal: d + " " + s.Start, endLocal: addDays(d, s.Overnight) + " " + s.End, note: copyweekNoteVal(s.Note)})
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].startLocal < items[j].startLocal }) // same start keeps the saved order
+	tname := str(tp["name"])
+	_, tmd := schedcheckDayText(toWeek)
+	action, verb := "schedule.template_apply", "Added"
+	if auto {
+		action, verb = "schedule.template_auto", "On its own: added"
+	}
+	return c.copyweekInto(copyweekOpts{toWeek: toWeek, items: items, dry: dry, notifyOpt: notifyOpt, source: "template", label: tname, auditAction: action, system: auto,
+		auditText: func(n, left int) string {
+			d := fmt.Sprintf(`%s %s from the template "%s" to the week of %s`, verb, copyweekPlural(n, "shift", "shifts"), tname, tmd)
+			if left > 0 {
+				d += fmt.Sprintf(" (%d left out)", left)
+			}
+			return d
+		}})
 }
 
 // copyweekRowState is one recorded shift of a copy and why it stays ("" = it can come off).
@@ -441,7 +491,12 @@ func (c *C) copyweekTemplateView(tp map[string]any) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	return M{"id": tp["id"], "name": tp["name"], "fromWeek": orNil(tp["from_week"]), "count": len(shifts), "people": len(seen), "shifts": shifts, "by": orNil(by), "createdAt": tp["created_at"]}, nil
+	auto, err := c.copyweekAutoView(tp["id"])
+	if err != nil {
+		return nil, err
+	}
+	return M{"id": tp["id"], "name": tp["name"], "fromWeek": orNil(tp["from_week"]), "count": len(shifts), "people": len(seen), "shifts": shifts, "by": orNil(by), "createdAt": tp["created_at"],
+		"auto": auto}, nil
 }
 
 func (c *C) copyweekView(cp map[string]any, stamp string) (M, error) {
@@ -628,6 +683,9 @@ func (a *App) registerCopyWeek(rt *router) {
 		if _, err := c.Run(`DELETE FROM schedule_templates WHERE id = ?`, tp["id"]); err != nil {
 			return err
 		}
+		if _, err := c.Run(`DELETE FROM schedule_template_auto WHERE template_id = ?`, tp["id"]); err != nil {
+			return err
+		}
 		if err := c.Audit("schedule.template_delete", fmt.Sprintf(`Deleted the template "%s"`, str(tp["name"]))); err != nil {
 			return err
 		}
@@ -650,33 +708,8 @@ func (a *App) registerCopyWeek(rt *router) {
 		}
 		dry := b["dryRun"] == true
 		toWeek := c.copyweekStart(str(b["week"]))
-		startDow := payWeekStartDow(c.S())
-		raw := []copyweekTplShift{}
-		_ = json.Unmarshal([]byte(str(tp["shifts"])), &raw)
-		items := []copyweekItem{}
-		for _, s := range raw {
-			d := addDays(toWeek, ((s.Dow-startDow)%7+7)%7)
-			u, err := c.One(`SELECT name, active FROM users WHERE id = ?`, s.UserID)
-			if err != nil {
-				return err
-			}
-			var name, active any
-			if u != nil {
-				name, active = u["name"], u["active"]
-			}
-			items = append(items, copyweekItem{userID: s.UserID, name: name, active: active, startLocal: d + " " + s.Start, endLocal: addDays(d, s.Overnight) + " " + s.End, note: copyweekNoteVal(s.Note)})
-		}
-		sort.SliceStable(items, func(i, j int) bool { return items[i].startLocal < items[j].startLocal }) // same start keeps the saved order
 		tname := str(tp["name"])
-		_, tmd := schedcheckDayText(toWeek)
-		out, err := c.copyweekInto(copyweekOpts{toWeek: toWeek, items: items, dry: dry, notifyOpt: b["notify"], source: "template", label: tname, auditAction: "schedule.template_apply",
-			auditText: func(n, left int) string {
-				d := fmt.Sprintf(`Added %s from the template "%s" to the week of %s`, copyweekPlural(n, "shift", "shifts"), tname, tmd)
-				if left > 0 {
-					d += fmt.Sprintf(" (%d left out)", left)
-				}
-				return d
-			}})
+		out, err := c.copyweekApplyTemplate(tp, toWeek, dry, b["notify"], false)
 		if err != nil {
 			return err
 		}
@@ -727,6 +760,7 @@ func (a *App) registerCopyWeek(rt *router) {
 			return err
 		}
 		removed, kept := []M{}, []M{}
+		gone := []store.Row{}
 		people := []*copyweekPerson{}
 		byUser := map[int64]*copyweekPerson{}
 		for _, x := range st {
@@ -746,6 +780,7 @@ func (a *App) registerCopyWeek(rt *router) {
 			if _, err := c.Run(`DELETE FROM schedule WHERE id = ?`, x.r.ID); err != nil {
 				return err
 			}
+			gone = append(gone, store.Row{"id": x.r.ID, "user_id": x.r.UserID, "start_local": x.r.Start, "end_local": x.r.End})
 			removed = append(removed, M{"name": name, "day": day, "time": tm})
 			if told[x.r.UserID] {
 				p := byUser[x.r.UserID]
@@ -759,6 +794,19 @@ func (a *App) registerCopyWeek(rt *router) {
 		}
 		if _, err := c.Run(`UPDATE schedule_copies SET undone_at = datetime('now'), undone_by = ?, removed = ?, kept = ? WHERE id = ?`, c.U.ID, len(removed), len(kept), cp["id"]); err != nil {
 			return err
+		}
+		// On a posted week each removal is logged at once (with any predictability pay), as a single delete would be.
+		posted, premium, err := c.schededitLogRemovals(gone)
+		if err != nil {
+			return err
+		}
+		var notice any
+		if posted {
+			n := "This week was already posted, so taking these shifts off is logged."
+			if premium > 0 {
+				n += fmt.Sprintf(" Some are inside the notice window, so $%s predictability pay is owed unless you waive it on the Fair schedule page.", dollars(premium))
+			}
+			notice = n
 		}
 		_, tmd := schedcheckDayText(str(cp["to_week"]))
 		tell, firsts := []M{}, []string{}
@@ -798,6 +846,306 @@ func (a *App) registerCopyWeek(rt *router) {
 			}
 			text += "."
 		}
-		return c.JSON(M{"id": cp["id"], "removed": removed, "kept": kept, "tell": out, "tellText": tellText, "text": text})
+		return c.JSON(M{"id": cp["id"], "removed": removed, "kept": kept, "tell": out, "tellText": tellText, "text": text, "posted": posted, "premiumCents": premium, "notice": notice})
 	})
+
+	/* ===== templates on a schedule ===== */
+	autoBody := valid.Ordered(
+		"on", valid.Bool(),
+		"weeksAhead", valid.Int().MinMsg(1, "Pick 1 to 4 weeks ahead").MaxMsg(4, "Pick 1 to 4 weeks ahead").Optional(),
+		"notify", valid.Bool().Optional(),
+	)
+	rt.staff("PUT /schedule/templates/{id}/auto", "manager", func(c *C) error {
+		tp, err := getTemplate(c)
+		if err != nil {
+			return err
+		}
+		b, err := c.Body(autoBody)
+		if err != nil {
+			return err
+		}
+		was, err := c.One(`SELECT * FROM schedule_template_auto WHERE template_id = ?`, tp["id"])
+		if err != nil {
+			return err
+		}
+		weeks, notify := int64(2), true
+		if was != nil {
+			weeks, notify = i64(was["weeks_ahead"]), truthy(was["notify"])
+		}
+		if b["weeksAhead"] != nil {
+			weeks = i64(b["weeksAhead"])
+		}
+		if b["notify"] != nil {
+			notify = b["notify"] == true
+		}
+		on := b["on"] == true
+		if _, err := c.Run(`INSERT INTO schedule_template_auto (template_id, enabled, weeks_ahead, notify, by_id, at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT (template_id) DO UPDATE SET enabled = excluded.enabled, weeks_ahead = excluded.weeks_ahead, notify = excluded.notify, by_id = excluded.by_id, at = excluded.at`,
+			tp["id"], copyweekBit(on), weeks, copyweekBit(notify), c.U.ID); err != nil {
+			return err
+		}
+		a, err := c.copyweekAutoNext(tp["id"], opsToday(c))
+		if err != nil {
+			return err
+		}
+		name := str(tp["name"])
+		detail := fmt.Sprintf(`"%s" no longer goes on the schedule by itself`, name)
+		if on {
+			detail = fmt.Sprintf(`"%s" goes on the schedule by itself, %s ahead`, name, copyweekPlural(int(weeks), "week", "weeks"))
+			if !notify {
+				detail += ", without alerts"
+			}
+		}
+		if err := c.Audit("schedule.template_auto_set", detail); err != nil {
+			return err
+		}
+		c.Notify("shifts")
+		return c.JSON(M{"id": tp["id"], "name": name, "auto": a})
+	})
+	rt.staff("POST /schedule/templates/auto-check", "manager", func(c *C) error {
+		previews, applied, err := c.copyweekAutoSweep(opsToday(c))
+		if err != nil {
+			return err
+		}
+		text := "Nothing is due yet."
+		if len(applied) > 0 || len(previews) > 0 {
+			text = fmt.Sprintf("%s added, %s sent.", copyweekPlural(len(applied), "template", "templates"), copyweekPlural(len(previews), "preview", "previews"))
+		}
+		return c.JSON(M{"previews": previews, "applied": applied, "text": text})
+	})
+	a.every("schedule templates", time.Hour, func(c *C) error {
+		if schedcheckSub(c.copyweekStamp(), 11, 16) < "07:00" {
+			return nil
+		}
+		_, _, err := c.copyweekAutoSweep(opsToday(c))
+		return err
+	})
+}
+
+/* ===== templates on a schedule (round 58) ===== */
+// A template can be set to go on the schedule by itself: each pay week, on its first day, it is put into the week
+// weeksAhead (1-4) weeks later, unless that week already has this template's shifts (used by hand) or was done before
+// (schedule_template_runs keeps every week, so never twice). Two days before, managers get one preview alert; after it,
+// a Needs you item when some shifts were left out. The copy is recorded like any other, so it can be undone.
+
+func copyweekBit(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (c *C) copyweekRun(tplID any, week string) (store.Row, error) {
+	return c.One(`SELECT * FROM schedule_template_runs WHERE template_id = ? AND week = ?`, tplID, week)
+}
+
+func (c *C) copyweekUsedByHand(name, week string) (bool, error) {
+	r, err := c.One(`SELECT 1 x FROM schedule_copies WHERE source = 'template' AND label = ? AND to_week = ? AND undone_at IS NULL`, name, week)
+	return r != nil, err
+}
+
+func copyweekDayWords(d, today string) string {
+	if d == today {
+		return "today"
+	}
+	wd, md := schedcheckDayText(d)
+	return "on " + wd + ", " + md
+}
+
+// copyweekAutoNext is autoNext(): when the template goes on next, the week it fills and the day it does it.
+func (c *C) copyweekAutoNext(tplID any, today string) (M, error) {
+	a, err := c.One(`SELECT * FROM schedule_template_auto WHERE template_id = ?`, tplID)
+	if err != nil {
+		return nil, err
+	}
+	if a == nil || !truthy(a["enabled"]) {
+		weeks, notify := int64(2), true
+		if a != nil {
+			weeks, notify = i64(a["weeks_ahead"]), truthy(a["notify"])
+		}
+		return M{"on": false, "weeksAhead": weeks, "notify": notify, "nextWeek": nil, "nextOn": nil, "text": "Not on a schedule."}, nil
+	}
+	k := int(i64(a["weeks_ahead"]))
+	ws := c.copyweekStart(today)
+	week, on := addDays(ws, 7*k), today
+	r, err := c.copyweekRun(tplID, week)
+	if err != nil {
+		return nil, err
+	}
+	if r != nil && str(r["status"]) != "previewed" {
+		week, on = addDays(week, 7), addDays(ws, 7)
+	}
+	_, md := schedcheckDayText(week)
+	return M{"on": true, "weeksAhead": int64(k), "notify": truthy(a["notify"]), "nextWeek": week, "nextOn": on,
+		"text": fmt.Sprintf("Goes into the week of %s %s.", md, copyweekDayWords(on, today))}, nil
+}
+
+// copyweekAutoView is the template's auto schedule plus the last week it went into by itself.
+func (c *C) copyweekAutoView(tplID any) (M, error) {
+	v, err := c.copyweekAutoNext(tplID, opsToday(c))
+	if err != nil {
+		return nil, err
+	}
+	last, err := c.One(`SELECT * FROM schedule_template_runs WHERE template_id = ? AND status = 'applied' ORDER BY week DESC, id DESC LIMIT 1`, tplID)
+	if err != nil {
+		return nil, err
+	}
+	v["last"] = nil
+	if last != nil {
+		sk := []M{}
+		_ = json.Unmarshal([]byte(str(last["skipped"])), &sk)
+		v["last"] = M{"week": last["week"], "added": i64(last["added"]), "skipped": len(sk), "at": last["applied_at"]}
+	}
+	return v, nil
+}
+
+// copyweekSkippedText: "Ann Sample Mon 9 am–5 pm (Has approved time off); ... and 2 more".
+func copyweekSkippedText(list []M) string {
+	parts := []string{}
+	for i, x := range list {
+		if i == 3 {
+			break
+		}
+		wd, _ := schedcheckDayText(str(x["day"]))
+		if len(wd) > 3 {
+			wd = wd[:3]
+		}
+		parts = append(parts, fmt.Sprintf("%s %s %s (%s)", str(x["name"]), wd, str(x["time"]), str(x["reason"])))
+	}
+	s := strings.Join(parts, "; ")
+	if len(list) > 3 {
+		s += fmt.Sprintf(" and %d more", len(list)-3)
+	}
+	return s
+}
+
+func copyweekSkippedList(v any) []M {
+	switch x := v.(type) {
+	case []M:
+		return x
+	case []any:
+		out := []M{}
+		for _, e := range x {
+			if m, ok := e.(M); ok {
+				out = append(out, m)
+			} else if m, ok := e.(map[string]any); ok {
+				out = append(out, M(m))
+			}
+		}
+		return out
+	}
+	return []M{}
+}
+
+// copyweekAutoSweep is templateAutoSweep(): applies the templates that are due and sends the previews.
+func (c *C) copyweekAutoSweep(today string) ([]M, []M, error) {
+	previews, applied := []M{}, []M{}
+	s := c.S()
+	tps, err := c.All(`SELECT t.*, a.weeks_ahead, a.notify FROM schedule_templates t JOIN schedule_template_auto a ON a.template_id = t.id WHERE a.enabled = 1 ORDER BY t.id`)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, tp := range tps {
+		name := str(tp["name"])
+		notify := truthy(tp["notify"])
+		ws := c.copyweekStart(today)
+		week := addDays(ws, 7*int(i64(tp["weeks_ahead"])))
+		r, err := c.copyweekRun(tp["id"], week)
+		if err != nil {
+			return nil, nil, err
+		}
+		if r == nil || str(r["status"]) == "previewed" {
+			save := func(status string, copyID any, added int64, skipped []M) error {
+				j, _ := json.Marshal(skipped)
+				_, err := c.Run(`INSERT INTO schedule_template_runs (template_id, week, status, copy_id, added, skipped, applied_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT (template_id, week) DO UPDATE SET status = excluded.status, copy_id = excluded.copy_id, added = excluded.added, skipped = excluded.skipped, applied_at = excluded.applied_at`,
+					tp["id"], week, status, copyID, added, string(j))
+				return err
+			}
+			byHand, err := c.copyweekUsedByHand(name, week)
+			if err != nil {
+				return nil, nil, err
+			}
+			if byHand {
+				if err := save("manual", nil, 0, []M{}); err != nil {
+					return nil, nil, err
+				}
+			} else {
+				out, err := c.copyweekApplyTemplate(tp, week, false, notify, true)
+				if err != nil {
+					return nil, nil, err
+				}
+				sk := copyweekSkippedList(out["skipped"])
+				n := int64(out["copied"].(int))
+				if err := save("applied", out["copyId"], n, sk); err != nil {
+					return nil, nil, err
+				}
+				_, md := schedcheckDayText(week)
+				text := fmt.Sprintf("%s went into the week of %s: %s", name, md, copyweekPlural(int(n), "shift", "shifts"))
+				if len(sk) > 0 {
+					text += fmt.Sprintf(", %d left out.", len(sk))
+				} else {
+					text += "."
+				}
+				applied = append(applied, M{"templateId": tp["id"], "name": name, "week": week, "copyId": out["copyId"], "added": n, "skipped": sk, "text": text})
+			}
+		}
+		// the preview, two days before the next one goes in
+		next, on := addDays(week, 7), addDays(ws, 7)
+		if deskDaysBetween(today, on) > 2 {
+			continue
+		}
+		if r, err := c.copyweekRun(tp["id"], next); err != nil {
+			return nil, nil, err
+		} else if r != nil {
+			continue
+		}
+		if byHand, err := c.copyweekUsedByHand(name, next); err != nil {
+			return nil, nil, err
+		} else if byHand {
+			continue
+		}
+		out, err := c.copyweekApplyTemplate(tp, next, true, notify, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := c.Run(`INSERT INTO schedule_template_runs (template_id, week, status, previewed_at) VALUES (?, ?, 'previewed', datetime('now'))`, tp["id"], next); err != nil {
+			return nil, nil, err
+		}
+		sk := copyweekSkippedList(out["skipped"])
+		n := out["copied"].(int)
+		labor := i64(out["cost"].(M)["laborCents"])
+		_, nmd := schedcheckDayText(next)
+		owd, _ := schedcheckDayText(on)
+		text := fmt.Sprintf("%s will be added to the week of %s on %s: %s, about %s in wages.", name, nmd, owd, copyweekPlural(n, "shift", "shifts"), copyweekDollars(labor))
+		if len(sk) > 0 {
+			text += fmt.Sprintf(" %s would be left out: %s.", copyweekPlural(len(sk), "shift", "shifts"), copyweekSkippedText(sk))
+		}
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": s["business_name"] + ": schedule template", "body": text, "tag": fmt.Sprintf("sched-auto-%v", tp["id"]), "url": "/shifts"}, 0)
+		previews = append(previews, M{"templateId": tp["id"], "name": name, "week": next, "applyOn": on, "count": n, "skipped": len(sk), "laborCents": labor, "text": text})
+	}
+	return previews, applied, nil
+}
+
+// copyweekAutoSkipped is templateAutoSkipped(): runs in the last 7 days that left shifts out, for weeks not over yet.
+func (c *C) copyweekAutoSkipped() ([]M, error) {
+	today := opsToday(c)
+	rows, err := c.All(`SELECT r.*, t.name FROM schedule_template_runs r JOIN schedule_templates t ON t.id = r.template_id
+    WHERE r.status = 'applied' AND r.skipped <> '[]' AND r.applied_at >= datetime('now', '-7 days') ORDER BY r.id`)
+	if err != nil {
+		return nil, err
+	}
+	out := []M{}
+	for _, r := range rows {
+		if addDays(str(r["week"]), 6) < today {
+			continue
+		}
+		sk := []M{}
+		_ = json.Unmarshal([]byte(str(r["skipped"])), &sk)
+		_, md := schedcheckDayText(str(r["week"]))
+		out = append(out, M{"id": r["id"], "templateId": r["template_id"], "name": r["name"], "week": r["week"], "count": len(sk),
+			"title":  fmt.Sprintf("%s left out %s in the week of %s", str(r["name"]), copyweekPlural(len(sk), "shift", "shifts"), md),
+			"detail": fmt.Sprintf("It went on the schedule by itself. Left out: %s. Add cover by hand on the Shifts page if you need it.", copyweekSkippedText(sk))})
+	}
+	return out, nil
 }

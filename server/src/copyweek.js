@@ -13,6 +13,9 @@
 // week and using a template share copyInto(): the same skip reasons, overnight shifts, preview, cost and one alert per
 // person. Every real copy is recorded (schedule_copies: the schedule rows it added, as they were) so it can be undone
 // once: shifts that are unchanged and not started yet come off; the rest stay, with a reason each.
+// Round 58: undoing a copy into a posted week logs each removal right away, like deleting one shift (shiftrules.js
+// logScheduleRemovals), but people still get only the one "Shifts removed from the schedule" alert. Templates can go
+// on the schedule by themselves (PUT /schedule/templates/:id/auto, job "schedule templates").
 
 registerSchema((db) => {
   db.exec(`
@@ -20,13 +23,19 @@ registerSchema((db) => {
     by_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
   CREATE TABLE IF NOT EXISTS schedule_copies (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', to_week TEXT NOT NULL,
     rows TEXT NOT NULL, told TEXT NOT NULL DEFAULT '[]', by_id INTEGER, at TEXT NOT NULL DEFAULT (datetime('now')),
-    undone_at TEXT, undone_by INTEGER, removed INTEGER NOT NULL DEFAULT 0, kept INTEGER NOT NULL DEFAULT 0);`);
+    undone_at TEXT, undone_by INTEGER, removed INTEGER NOT NULL DEFAULT 0, kept INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS schedule_template_auto (template_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, weeks_ahead INTEGER NOT NULL DEFAULT 2,
+    notify INTEGER NOT NULL DEFAULT 1, by_id INTEGER, at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE IF NOT EXISTS schedule_template_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, template_id INTEGER NOT NULL, week TEXT NOT NULL, status TEXT NOT NULL,
+    copy_id INTEGER, added INTEGER NOT NULL DEFAULT 0, skipped TEXT NOT NULL DEFAULT '[]', previewed_at TEXT, applied_at TEXT, UNIQUE (template_id, week));`);
 });
 import { z } from 'zod';
-import { db, payWeekStartDow, audit, localToday, registerSchema, currentTz } from './db.js';
+import { db, payWeekStartDow, audit, localToday, registerSchema, currentTz, getSettings, forEachLocation } from './db.js';
 import { shiftDayText, shiftRangeText, scheduleCheck } from './schedcheck.js';
 import { dayBounds } from './ops.js';
 import { pushToUsers } from './notify.js';
+import { logScheduleRemovals } from './shiftrules.js';
+import { every } from './autopilot.js';
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -80,6 +89,7 @@ export function copyWeekBlock(userId, date, start, end) {
 }
 
 const parseJ = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
+const money = (c) => `$${(c / 100).toFixed(2)}`;
 const plural = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 const lower = (s) => String(s).toLowerCase();
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -97,8 +107,9 @@ const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').g
  * approved time off, is not available then, or already has a shift starting at that time. A preview (dryRun) adds them
  * inside a transaction, prices the week and rolls back. A real copy sends each person one alert (unless notify is
  * false or the week is over), is audited by auditText(copied, leftOut) and recorded in schedule_copies for undo.
+ * who: { user (null for a background job), ip, notifyStaff }.
  */
-function copyInto(req, h, { toWeek, items, dryRun, notifyOpt, source, label, auditAction, auditText }) {
+function copyInto(who, { toWeek, items, dryRun, notifyOpt, source, label, auditAction, auditText }) {
   const taken = new Set(db.prepare('SELECT user_id, start_local FROM schedule WHERE substr(start_local, 1, 10) >= ? AND substr(start_local, 1, 10) <= ?')
     .all(toWeek, addDays(toWeek, 6)).map((r) => `${r.user_id}|${r.start_local}`));
   const ins = db.prepare('INSERT INTO schedule (user_id, start_local, end_local, role_note) VALUES (?, ?, ?, ?)');
@@ -141,15 +152,92 @@ function copyInto(req, h, { toWeek, items, dryRun, notifyOpt, source, label, aud
   }
   let copyId = null;
   if (!dryRun) {
-    audit(req.user, auditAction, auditText(shifts.length, skipped.length), h.clientIp(req));
+    audit(who.user, auditAction, auditText(shifts.length, skipped.length), who.ip);
     if (shifts.length) {
-      h.notifyStaff('shifts');
+      who.notifyStaff('shifts');
       copyId = Number(db.prepare('INSERT INTO schedule_copies (source, label, to_week, rows, told, by_id) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(source, label, toWeek, JSON.stringify(added), JSON.stringify(tell.map((x) => x.uid)), req.user.id).lastInsertRowid);
+        .run(source, label, toWeek, JSON.stringify(added), JSON.stringify(tell.map((x) => x.uid)), who.user?.id ?? null).lastInsertRowid);
     }
     for (const x of tell) pushToUsers(['staff', 'manager', 'owner'], { title: 'New shifts on the schedule', body: x.text, tag: 'schedule', url: '/my-shifts' }, x.uid).catch(() => {});
   }
   return { copied: shifts.length, shifts, skipped, notify, tell: tell.map((x) => ({ name: x.name, text: x.text })), tellText, cost, copyId };
+}
+
+/** Puts a template's shifts into the week starting toWeek through copyInto (each on the same weekday). */
+function applyTemplate(who, tp, toWeek, { dryRun, notifyOpt, auto = false }) {
+  const startDow = payWeekStartDow();
+  const items = parseJ(tp.shifts, []).map((s) => {
+    const d = addDays(toWeek, (s.dow - startDow + 7) % 7);
+    const u = db.prepare('SELECT name, active FROM users WHERE id = ?').get(s.userId);
+    return { user_id: s.userId, name: u?.name || null, active: u?.active, startLocal: `${d} ${s.start}`, endLocal: `${addDays(d, Number(s.overnight) || 0)} ${s.end}`, note: s.note || null };
+  });
+  items.sort((a, c) => cmp(a.startLocal, c.startLocal)); // stable: same start keeps the saved order
+  const t = shiftDayText(toWeek);
+  return copyInto(who, { toWeek, items, dryRun, notifyOpt, source: 'template', label: tp.name, auditAction: auto ? 'schedule.template_auto' : 'schedule.template_apply',
+    auditText: (n, left) => `${auto ? 'On its own: added' : 'Added'} ${plural(n, 'shift', 'shifts')} from the template "${tp.name}" to the week of ${t.md}${left ? ` (${left} left out)` : ''}` });
+}
+
+/* ===== templates on a schedule (round 58) ===== */
+// A template can be set to go on the schedule by itself: each pay week, on its first day, it is put into the week
+// weeksAhead (1-4) weeks later, unless that week already has this template's shifts (used by hand) or was done before
+// (schedule_template_runs keeps every week, so never twice). Two days before, managers get one preview alert; after it,
+// a Needs you item when some shifts were left out. The copy is recorded like any other, so it can be undone.
+const autoOf = (tpId) => db.prepare('SELECT * FROM schedule_template_auto WHERE template_id = ?').get(tpId);
+const runOf = (tpId, week) => db.prepare('SELECT * FROM schedule_template_runs WHERE template_id = ? AND week = ?').get(tpId, week);
+const usedByHand = (tp, week) => Boolean(db.prepare("SELECT 1 FROM schedule_copies WHERE source = 'template' AND label = ? AND to_week = ? AND undone_at IS NULL").get(tp.name, week));
+const dayWords = (d, today) => (d === today ? 'today' : `on ${shiftDayText(d).wd}, ${shiftDayText(d).md}`);
+/** When the template goes on next: the week it fills and the day it does it. */
+function autoNext(a, today) {
+  if (!a || !a.enabled) return { on: false, weeksAhead: a ? a.weeks_ahead : 2, notify: a ? Boolean(a.notify) : true, nextWeek: null, nextOn: null, text: 'Not on a schedule.' };
+  const ws = weekStartOf(today); let week = addDays(ws, 7 * a.weeks_ahead); let on = today;
+  const r = runOf(a.template_id, week);
+  if (r && r.status !== 'previewed') { week = addDays(week, 7); on = addDays(ws, 7); }
+  return { on: true, weeksAhead: a.weeks_ahead, notify: Boolean(a.notify), nextWeek: week, nextOn: on, text: `Goes into the week of ${shiftDayText(week).md} ${dayWords(on, today)}.` };
+}
+const skippedText = (list) => list.slice(0, 3).map((x) => `${x.name} ${shiftDayText(x.day).wd.slice(0, 3)} ${x.time} (${x.reason})`).join('; ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+
+/** Applies the templates that are due and sends the previews. Returns what it did. */
+export function templateAutoSweep(who, today = localToday()) {
+  const s = getSettings(); const previews = []; const applied = [];
+  for (const tp of db.prepare('SELECT t.*, a.weeks_ahead, a.notify FROM schedule_templates t JOIN schedule_template_auto a ON a.template_id = t.id WHERE a.enabled = 1 ORDER BY t.id').all()) {
+    const ws = weekStartOf(today); const week = addDays(ws, 7 * tp.weeks_ahead);
+    const r = runOf(tp.id, week);
+    if (!r || r.status === 'previewed') {
+      const save = (status, out) => db.prepare(`INSERT INTO schedule_template_runs (template_id, week, status, copy_id, added, skipped, applied_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT (template_id, week) DO UPDATE SET status = excluded.status, copy_id = excluded.copy_id, added = excluded.added, skipped = excluded.skipped, applied_at = excluded.applied_at`)
+        .run(tp.id, week, status, out?.copyId ?? null, out?.copied ?? 0, JSON.stringify(out?.skipped || []));
+      if (usedByHand(tp, week)) save('manual', null);
+      else {
+        const out = applyTemplate(who, tp, week, { dryRun: false, notifyOpt: Boolean(tp.notify), auto: true });
+        save('applied', out);
+        const t = shiftDayText(week);
+        let text = `${tp.name} went into the week of ${t.md}: ${plural(out.copied, 'shift', 'shifts')}`;
+        text += out.skipped.length ? `, ${out.skipped.length} left out.` : '.';
+        applied.push({ templateId: tp.id, name: tp.name, week, copyId: out.copyId, added: out.copied, skipped: out.skipped, text });
+      }
+    }
+    // the preview, two days before the next one goes in
+    const next = addDays(week, 7); const on = addDays(ws, 7);
+    if (daysBetween(today, on) <= 2 && !runOf(tp.id, next) && !usedByHand(tp, next)) {
+      const out = applyTemplate(who, tp, next, { dryRun: true, notifyOpt: Boolean(tp.notify), auto: true });
+      db.prepare("INSERT INTO schedule_template_runs (template_id, week, status, previewed_at) VALUES (?, ?, 'previewed', datetime('now'))").run(tp.id, next);
+      const text = `${tp.name} will be added to the week of ${shiftDayText(next).md} on ${shiftDayText(on).wd}: ${plural(out.copied, 'shift', 'shifts')}, about ${wholeDollars(out.cost.laborCents)} in wages.`
+        + (out.skipped.length ? ` ${plural(out.skipped.length, 'shift', 'shifts')} would be left out: ${skippedText(out.skipped)}.` : '');
+      pushToUsers(['manager', 'owner'], { title: `${s.business_name}: schedule template`, body: text, tag: `sched-auto-${tp.id}`, url: '/shifts' }).catch(() => {});
+      previews.push({ templateId: tp.id, name: tp.name, week: next, applyOn: on, count: out.copied, skipped: out.skipped.length, laborCents: out.cost.laborCents, text });
+    }
+  }
+  return { previews, applied };
+}
+
+/** Auto runs in the last 7 days that left shifts out, for weeks not over yet (Needs you). */
+export function templateAutoSkipped(today = localToday()) {
+  return db.prepare(`SELECT r.*, t.name FROM schedule_template_runs r JOIN schedule_templates t ON t.id = r.template_id
+    WHERE r.status = 'applied' AND r.skipped <> '[]' AND r.applied_at >= datetime('now', '-7 days') ORDER BY r.id`).all()
+    .filter((r) => addDays(r.week, 6) >= today)
+    .map((r) => { const sk = parseJ(r.skipped, []); return { id: r.id, templateId: r.template_id, name: r.name, week: r.week, count: sk.length,
+      title: `${r.name} left out ${plural(sk.length, 'shift', 'shifts')} in the week of ${shiftDayText(r.week).md}`,
+      detail: `It went on the schedule by itself. Left out: ${skippedText(sk)}. Add cover by hand on the Shifts page if you need it.` }; });
 }
 
 /** Where each recorded shift of a copy stands now: removable, or kept with a reason. */
@@ -169,6 +257,7 @@ function copyState(c, stamp) {
 export function registerCopyWeek({ staff, h }) {
   const { parse, requireAuth, idParam } = h;
   const mgr = requireAuth('manager');
+  const byReq = (req) => ({ user: req.user, ip: h.clientIp(req), notifyStaff: h.notifyStaff });
   const day = (msg) => z.string().refine(validDay, msg);
   const body = z.object({ from: day('Pick the week to copy'), to: day('Pick the week to copy into'), dryRun: z.boolean().optional(), notify: z.boolean().optional() });
 
@@ -185,7 +274,7 @@ export function registerCopyWeek({ staff, h }) {
       return { user_id: r.user_id, name: r.name, active: r.active, startLocal: `${newDay} ${r.start_local.slice(11, 16)}`, endLocal: `${endDay} ${r.end_local.slice(11, 16)}`, note: r.role_note };
     });
     const f = shiftDayText(fromWeek); const t = shiftDayText(toWeek);
-    const out = copyInto(req, h, { toWeek, items, dryRun: b.dryRun, notifyOpt: b.notify, source: 'week', label: fromWeek, auditAction: 'schedule.copy_week',
+    const out = copyInto(byReq(req), { toWeek, items, dryRun: b.dryRun, notifyOpt: b.notify, source: 'week', label: fromWeek, auditAction: 'schedule.copy_week',
       auditText: (n, left) => `Copied ${plural(n, 'shift', 'shifts')} from the week of ${f.md} to the week of ${t.md}${left ? ` (${left} left out)` : ''}` });
     res.json({ fromWeek, toWeek, dryRun: Boolean(b.dryRun), ...out });
   });
@@ -194,7 +283,9 @@ export function registerCopyWeek({ staff, h }) {
   const templateView = (tp) => {
     const shifts = parseJ(tp.shifts, []).map((s) => ({ userId: s.userId, name: nameOf(s.userId) || 'Someone', dow: s.dow, weekday: DAYS[s.dow].slice(0, 3), start: s.start, end: s.end,
       overnight: s.overnight, time: shiftRangeText(s.start, s.end), note: s.note || null }));
-    return { id: tp.id, name: tp.name, fromWeek: tp.from_week || null, count: shifts.length, people: new Set(shifts.map((s) => s.userId)).size, shifts, by: nameOf(tp.by_id), createdAt: tp.created_at };
+    const last = db.prepare("SELECT * FROM schedule_template_runs WHERE template_id = ? AND status = 'applied' ORDER BY week DESC, id DESC LIMIT 1").get(tp.id);
+    return { id: tp.id, name: tp.name, fromWeek: tp.from_week || null, count: shifts.length, people: new Set(shifts.map((s) => s.userId)).size, shifts, by: nameOf(tp.by_id), createdAt: tp.created_at,
+      auto: { ...autoNext(autoOf(tp.id), localToday()), last: last ? { week: last.week, added: last.added, skipped: parseJ(last.skipped, []).length, at: last.applied_at } : null } };
   };
   staff.get('/schedule/templates', mgr, (req, res) => {
     const list = db.prepare('SELECT * FROM schedule_templates ORDER BY id').all().map(templateView);
@@ -221,6 +312,7 @@ export function registerCopyWeek({ staff, h }) {
   staff.delete('/schedule/templates/:id', mgr, (req, res) => {
     const tp = getTemplate(req);
     db.prepare('DELETE FROM schedule_templates WHERE id = ?').run(tp.id);
+    db.prepare('DELETE FROM schedule_template_auto WHERE template_id = ?').run(tp.id);
     audit(req.user, 'schedule.template_delete', `Deleted the template "${tp.name}"`, h.clientIp(req));
     h.notifyStaff('shifts');
     res.json({ ok: true });
@@ -229,16 +321,8 @@ export function registerCopyWeek({ staff, h }) {
   staff.post('/schedule/templates/:id/apply', mgr, (req, res) => {
     const tp = getTemplate(req);
     const b = parse(applyBody, req.body);
-    const toWeek = weekStartOf(b.week); const startDow = payWeekStartDow();
-    const items = parseJ(tp.shifts, []).map((s) => {
-      const d = addDays(toWeek, (s.dow - startDow + 7) % 7);
-      const u = db.prepare('SELECT name, active FROM users WHERE id = ?').get(s.userId);
-      return { user_id: s.userId, name: u?.name || null, active: u?.active, startLocal: `${d} ${s.start}`, endLocal: `${addDays(d, Number(s.overnight) || 0)} ${s.end}`, note: s.note || null };
-    });
-    items.sort((a, c) => cmp(a.startLocal, c.startLocal)); // stable: same start keeps the saved order
-    const t = shiftDayText(toWeek);
-    const out = copyInto(req, h, { toWeek, items, dryRun: b.dryRun, notifyOpt: b.notify, source: 'template', label: tp.name, auditAction: 'schedule.template_apply',
-      auditText: (n, left) => `Added ${plural(n, 'shift', 'shifts')} from the template "${tp.name}" to the week of ${t.md}${left ? ` (${left} left out)` : ''}` });
+    const toWeek = weekStartOf(b.week);
+    const out = applyTemplate(byReq(req), tp, toWeek, { dryRun: b.dryRun, notifyOpt: b.notify });
     res.json({ templateId: tp.id, template: tp.name, toWeek, dryRun: Boolean(b.dryRun), ...out });
   });
 
@@ -263,17 +347,25 @@ export function registerCopyWeek({ staff, h }) {
     if (!c) throw err('That copy is not there any more', 404);
     if (c.undone_at) throw err('That copy was already undone', 409);
     const told = new Set(parseJ(c.told, []));
-    const removed = []; const kept = []; const mine = new Map();
+    const removed = []; const kept = []; const mine = new Map(); const gone = [];
     db.transaction(() => {
       for (const { r, reason } of copyState(c, localStamp())) {
         const name = nameOf(r.userId) || 'Someone'; const dayS = r.start.slice(0, 10); const time = shiftRangeText(r.start.slice(11, 16), r.end.slice(11, 16));
         if (reason) { kept.push({ name, day: dayS, time, reason }); continue; }
         db.prepare('DELETE FROM schedule WHERE id = ?').run(r.id);
+        gone.push({ id: r.id, user_id: r.userId, start_local: r.start, end_local: r.end });
         removed.push({ name, day: dayS, time });
         if (told.has(r.userId)) { const m = mine.get(r.userId) || { name, items: [] }; mine.set(r.userId, m); m.items.push(`${DAYS[dowOf(dayS)].slice(0, 3)} ${time}`); }
       }
       db.prepare("UPDATE schedule_copies SET undone_at = datetime('now'), undone_by = ?, removed = ?, kept = ? WHERE id = ?").run(req.user.id, removed.length, kept.length, c.id);
     })();
+    // On a posted week each removal is logged at once (with any predictability pay), as a single delete would be.
+    const logged = logScheduleRemovals(gone);
+    let notice = null;
+    if (logged.posted) {
+      notice = 'This week was already posted, so taking these shifts off is logged.'
+        + (logged.premiumCents > 0 ? ` Some are inside the notice window, so ${money(logged.premiumCents)} predictability pay is owed unless you waive it on the Fair schedule page.` : '');
+    }
     const t = shiftDayText(c.to_week);
     const tell = [...mine.entries()].map(([uid, m]) => ({ uid, name: m.name, text: `Taken off your schedule for the week of ${t.md}: ${m.items.join(', ')}` }));
     let tellText = null;
@@ -283,6 +375,28 @@ export function registerCopyWeek({ staff, h }) {
     h.notifyStaff('shifts');
     for (const x of tell) pushToUsers(['staff', 'manager', 'owner'], { title: 'Shifts removed from the schedule', body: x.text, tag: 'schedule', url: '/my-shifts' }, x.uid).catch(() => {});
     const text = removed.length ? `Took ${plural(removed.length, 'shift', 'shifts')} off the schedule${kept.length ? `; ${kept.length} stay` : ''}.` : 'Nothing could be taken off: every shift changed, started or was already gone.';
-    res.json({ id: c.id, removed, kept, tell: tell.map((x) => ({ name: x.name, text: x.text })), tellText, text });
+    res.json({ id: c.id, removed, kept, tell: tell.map((x) => ({ name: x.name, text: x.text })), tellText, text, posted: logged.posted, premiumCents: logged.premiumCents, notice });
   });
+
+  /* ===== templates on a schedule ===== */
+  const autoBody = z.object({ on: z.boolean(), weeksAhead: z.number().int().min(1, 'Pick 1 to 4 weeks ahead').max(4, 'Pick 1 to 4 weeks ahead').optional(), notify: z.boolean().optional() });
+  staff.put('/schedule/templates/:id/auto', mgr, (req, res) => {
+    const tp = getTemplate(req);
+    const b = parse(autoBody, req.body);
+    const was = autoOf(tp.id);
+    const weeks = b.weeksAhead ?? was?.weeks_ahead ?? 2; const notify = b.notify ?? (was ? Boolean(was.notify) : true);
+    db.prepare(`INSERT INTO schedule_template_auto (template_id, enabled, weeks_ahead, notify, by_id, at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT (template_id) DO UPDATE SET enabled = excluded.enabled, weeks_ahead = excluded.weeks_ahead, notify = excluded.notify, by_id = excluded.by_id, at = excluded.at`)
+      .run(tp.id, b.on ? 1 : 0, weeks, notify ? 1 : 0, req.user.id);
+    const a = autoNext(autoOf(tp.id), localToday());
+    audit(req.user, 'schedule.template_auto_set', b.on ? `"${tp.name}" goes on the schedule by itself, ${plural(weeks, 'week', 'weeks')} ahead${notify ? '' : ', without alerts'}` : `"${tp.name}" no longer goes on the schedule by itself`, h.clientIp(req));
+    h.notifyStaff('shifts');
+    res.json({ id: tp.id, name: tp.name, auto: a });
+  });
+  staff.post('/schedule/templates/auto-check', mgr, (req, res) => {
+    const out = templateAutoSweep({ user: null, ip: null, notifyStaff: h.notifyStaff });
+    res.json({ ...out, text: out.applied.length || out.previews.length ? `${plural(out.applied.length, 'template', 'templates')} added, ${plural(out.previews.length, 'preview', 'previews')} sent.` : 'Nothing is due yet.' });
+  });
+  h.templateAutoSkipped = templateAutoSkipped; // "Needs you" (autopilot.js)
+  every('schedule templates', 60 * 60_000, () => forEachLocation(() => { if (localStamp().slice(11, 16) >= '07:00') templateAutoSweep({ user: null, ip: null, notifyStaff: h.notifyStaff }); }).catch(() => {}));
 }

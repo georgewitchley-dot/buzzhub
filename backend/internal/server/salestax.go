@@ -6,7 +6,8 @@ package server
 // own local month. Orders: paid, voids left out, after discounts (taxable = orders with tax on them). Refunds given that
 // month are listed apart like the daily report (sales and tax are not reduced). Catering: events that took place that
 // month (held, used or let go; on or before today) with sales tax added: the amount taxed (price, plus the service
-// charge when catering_service_taxed is on) and the tax. Rates: the tax_rate setting at the start of the month (from
+// charge when catering_service_taxed is on) and the tax at the rate in effect on the event day (settings_history), so it
+// agrees with the month's rate column (the invoice and hold pages keep today's rate). Rates: the tax_rate setting at the start of the month (from
 // settings_history) and any rate it was changed to during the month.
 
 import (
@@ -135,29 +136,6 @@ func (c *C) salestaxReport(from, to string) (M, error) {
 		add(by[d[:7]], "refunds", i64(r["n"]))
 		add(by[d[:7]], "refundsCents", i64(r["c"]))
 	}
-	holds, err := c.All(`SELECT * FROM catering_holds WHERE status IN ('held','used','expired') AND add_tax = 1 AND price_cents IS NOT NULL
-    AND event_date >= ? AND event_date <= ? AND event_date <= ? ORDER BY event_date, id`, a, z, today)
-	if err != nil {
-		return nil, err
-	}
-	for _, h := range holds {
-		x := by[str(h["event_date"])[:7]]
-		if x == nil {
-			continue
-		}
-		price := i64(h["price_cents"])
-		tax := c.caterholdTaxOn(h, price)
-		if tax == 0 {
-			continue
-		}
-		base := price
-		if c.caterholdServiceTaxed() {
-			base += caterholdPctOn(h["service_pct"], price)
-		}
-		add(x, "cateringEvents", 1)
-		add(x, "cateringTaxableCents", base)
-		add(x, "cateringTaxCents", tax)
-	}
 	changes, err := c.All(`SELECT localdate(at) d, old_value, new_value FROM settings_history WHERE key = 'tax_rate' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -185,6 +163,29 @@ func (c *C) salestaxReport(from, to string) (M, error) {
 			return f
 		}
 		return current
+	}
+	holds, err := c.All(`SELECT * FROM catering_holds WHERE status IN ('held','used','expired') AND add_tax = 1 AND price_cents IS NOT NULL
+    AND event_date >= ? AND event_date <= ? AND event_date <= ? ORDER BY event_date, id`, a, z, today)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range holds {
+		x := by[str(h["event_date"])[:7]]
+		if x == nil {
+			continue
+		}
+		price := i64(h["price_cents"])
+		tax := c.caterholdTaxOnAt(h, price, rateAt(str(h["event_date"]))) // the rate in effect on the event day
+		if tax == 0 {
+			continue
+		}
+		base := price
+		if c.caterholdServiceTaxed() {
+			base += caterholdPctOn(h["service_pct"], price)
+		}
+		add(x, "cateringEvents", 1)
+		add(x, "cateringTaxableCents", base)
+		add(x, "cateringTaxCents", tax)
 	}
 	has := func(rs []float64, v float64) bool {
 		for _, r := range rs {
@@ -236,7 +237,7 @@ func (c *C) salestaxReport(from, to string) (M, error) {
 	return M{"from": from, "to": to, "rate": current, "serviceTaxed": s["catering_service_taxed"] == "1", "months": months, "totals": totals,
 		"text": fmt.Sprintf("%s: taxable sales %s, tax collected %s (orders %s, catering %s).", span, watchMoney(totals["totalTaxableCents"].(int64)), watchMoney(totals["taxCents"].(int64)),
 			watchMoney(totals["orderTaxCents"].(int64)), watchMoney(totals["cateringTaxCents"].(int64))),
-		"note": "Paid orders after discounts, voids left out. Refunds are listed apart, as on the daily report; sales and tax are not reduced by them. Catering events count in the month of the event when sales tax is added to them."}, nil
+		"note": "Paid orders after discounts, voids left out. Refunds are listed apart, as on the daily report; sales and tax are not reduced by them. Catering events count in the month of the event when sales tax is added to them, at the tax rate in effect on the event day."}, nil
 }
 
 func salestaxCSV(r M) string {

@@ -261,14 +261,20 @@ func (c *C) caterholdServiceTaxed() bool { return c.S()["catering_service_taxed"
 // caterholdTaxOn: sales tax on a price, worked out like orders do (only when the event adds tax): on the price, plus the
 // service charge when caterholdServiceTaxed.
 func (c *C) caterholdTaxOn(h store.Row, price int64) int64 {
-	if i64(h["add_tax"]) != 1 || price == 0 {
+	return c.caterholdTaxOnAt(h, price, c.caterholdTaxRate())
+}
+
+// caterholdTaxOnAt is caterholdTaxOn at a given rate (the sales tax report passes the rate in effect on the event day;
+// everything else uses today's rate).
+func (c *C) caterholdTaxOnAt(h store.Row, price int64, rate float64) int64 {
+	if i64(h["add_tax"]) != 1 || price == 0 || !(rate > 0) {
 		return 0
 	}
 	base := price
 	if c.caterholdServiceTaxed() {
 		base += caterholdPctOn(h["service_pct"], price)
 	}
-	return roundJS(float64(base) * c.caterholdTaxRate() / 100)
+	return roundJS(float64(base) * rate / 100)
 }
 
 // caterholdOwed: events whose day has passed with a balance still owed, oldest first (h.cateringOwed).

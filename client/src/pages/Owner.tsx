@@ -218,15 +218,21 @@ export function Equipment() {
   const [ev, setEv] = useState<any>({ kind: 'issue', notes: '', cost: '', cert: '', photo: null });
   const [detail, reloadDetail] = useLive(['equipment'], () => (open ? api(`/staff/equipment/${open}`) : Promise.resolve(null)), [open]);
   if (!list) return null;
-  const save = () => api(edit.id ? `/staff/equipment/${edit.id}` : '/staff/equipment', { method: edit.id ? 'PUT' : 'POST', body: { name: edit.name, location: edit.location || undefined, makeModel: edit.make_model || undefined, serial: edit.serial || undefined, vendor: edit.vendor || undefined, vendorPhone: edit.vendor_phone || undefined, warrantyUntil: edit.warranty_until || '', serviceEveryDays: edit.service_every_days ? Number(edit.service_every_days) : null, lastService: edit.last_service || '', notes: edit.notes || undefined } }).then(() => { setEdit(null); reload(); }).catch((e) => toast(e.message, 'err'));
+  const save = () => api(edit.id ? `/staff/equipment/${edit.id}` : '/staff/equipment', { method: edit.id ? 'PUT' : 'POST', body: { name: edit.name, location: edit.location || undefined, makeModel: edit.make_model || undefined, serial: edit.serial || undefined, vendor: edit.vendor || undefined, vendorPhone: edit.vendor_phone || undefined, warrantyUntil: edit.warranty_until || '', serviceEveryDays: edit.service_every_days ? Number(edit.service_every_days) : null, lastService: edit.last_service || '', notes: edit.notes || undefined, warrantyNote: edit.warranty_note || undefined } }).then(() => { setEdit(null); reload(); }).catch((e) => toast(e.message, 'err'));
   const logEv = async () => {
     try {
       const withCert = ev.kind === 'service' || ev.kind === 'repair';
       const photo = withCert && ev.photo ? await certPhoto(ev.photo) : undefined;
-      await api(`/staff/equipment/${open}/events`, { method: 'POST', body: { kind: ev.kind, notes: ev.notes || undefined, costCents: dollars(ev.cost), certNumber: (withCert && ev.cert.trim()) || undefined, photo } });
+      const r = await api(`/staff/equipment/${open}/events`, { method: 'POST', body: { kind: ev.kind, notes: ev.notes || undefined, costCents: dollars(ev.cost), certNumber: (withCert && ev.cert.trim()) || undefined, photo } });
       setEv({ kind: 'issue', notes: '', cost: '', cert: '', photo: null }); reloadDetail(); reload();
+      if (r?.warranty) toast(r.warranty, 'ok');
     } catch (e) { toast(e.message, 'err'); }
   };
+  const wDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  // Warranty badge: under warranty (amber in its last 30 days), or ended
+  const warrantyChip = (e) => (!e.warrantyUntil ? null : e.underWarranty
+    ? <span className={`chip ${e.warrantyDaysLeft <= 30 ? 'amber' : 'teal'}`}>Warranty to {wDay(e.warrantyUntil)}{e.warrantyDaysLeft <= 30 ? ` (${e.warrantyDaysLeft === 0 ? 'ends today' : `${e.warrantyDaysLeft} day${e.warrantyDaysLeft === 1 ? '' : 's'} left`})` : ''}</span>
+    : <span className="chip">Warranty ended {wDay(e.warrantyUntil)}</span>);
   const dueChip = (e) => (e.dueInDays === null ? null : e.dueInDays < 0 ? <span className="chip rose">Service {-e.dueInDays} days late</span> : e.dueInDays <= 14 ? <span className="chip amber">Service in {e.dueInDays} days</span> : <span className="chip">Next service {e.nextService}</span>);
   const F = (k, label, type = 'text', ph = '') => <label className="field grow"><span>{label}</span><input className="input" type={type} value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} placeholder={ph} /></label>;
   return (
@@ -240,7 +246,7 @@ export function Equipment() {
         <section key={e.id} className="panel" style={{ cursor: 'pointer' }} onClick={() => setOpen(e.id)}>
           <div className="panel-h"><h3 className="grow">{e.name}</h3>{downList.some((x: any) => x.id === e.id) && <span className="chip rose">Out of service</span>}{e.openIssues > 0 && <span className="chip rose">{e.openIssues} open problem{e.openIssues === 1 ? '' : 's'}</span>}</div>
           <div className="panel-b stack" style={{ gap: 4, fontSize: 14 }}>
-            <div className="row wrap" style={{ gap: 6 }}>{dueChip(e)}{e.warrantyOk === true && <span className="chip teal">Warranty to {e.warranty_until}</span>}{e.warrantyOk === false && <span className="chip">Warranty ended</span>}</div>
+            <div className="row wrap" style={{ gap: 6 }}>{dueChip(e)}{warrantyChip(e)}</div>
             {e.vendor && <span className="muted">{e.vendor}{e.vendor_phone ? `, ${e.vendor_phone}` : ''}</span>}
             {can('manager') && e.spentYearCents > 0 && <span className="dim">{money(e.spentYearCents, cur)} on repairs and service this year</span>}
           </div>
@@ -249,6 +255,9 @@ export function Equipment() {
       {open && detail && (
         <Modal title={detail.name} onClose={() => setOpen(null)} width={600}>
           <div className="row wrap" style={{ gap: 6 }}>{dueChip(detail)}{detail.location && <span className="chip">{detail.location}</span>}{detail.make_model && <span className="chip">{detail.make_model}</span>}{detail.serial && <span className="chip">SN {detail.serial}</span>}</div>
+          {detail.underWarranty && <div className="panel-b" style={{ border: '1px solid var(--teal)', borderRadius: 'var(--r-md)', fontSize: 13.5 }}>
+            <b>Under warranty until {wDay(detail.warrantyUntil)}.</b> Call {detail.vendor || 'the vendor'}{detail.vendor_phone ? ` (${detail.vendor_phone})` : ''} before paying for a repair.{detail.warranty_note ? ` ${detail.warranty_note}` : ''}</div>}
+          {!detail.underWarranty && detail.warrantyUntil && <div className="dim" style={{ fontSize: 13 }}>Warranty ended {wDay(detail.warrantyUntil)}.{detail.warranty_note ? ` ${detail.warranty_note}` : ''}</div>}
           <DowntimeBox id={detail.id} onChange={reloadDetail} />
           {detail.vendor_phone && <a className="btn" href={`tel:${detail.vendor_phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={16} />Call {detail.vendor || 'the vendor'}</a>}
           <div className="seg" style={{ width: '100%' }}>{[['issue', 'Report a problem'], ['service', 'Serviced'], ['repair', 'Repaired'], ['note', 'Note']].map(([k, l]) => <button key={k} aria-pressed={ev.kind === k} onClick={() => setEv({ ...ev, kind: k })} style={{ flex: 1 }}>{l}</button>)}</div>
@@ -264,6 +273,7 @@ export function Equipment() {
           <div className="row">{F('make_model', 'Make and model')}{F('serial', 'Serial number')}</div>
           <div className="row">{F('vendor', 'Service company')}{F('vendor_phone', 'Their phone', 'tel')}</div>
           <div className="row">{F('service_every_days', 'Service every (days)', 'number', '90')}{F('last_service', 'Last serviced', 'date')}{F('warranty_until', 'Warranty until', 'date')}</div>
+          <label className="field"><span>What the warranty covers, who to call</span><input className="input" value={edit.warranty_note || ''} onChange={(e) => setEdit({ ...edit, warranty_note: e.target.value })} maxLength={300} placeholder="Parts and labor, call the number on the sticker" /></label>
           <label className="field"><span>Notes</span><input className="input" value={edit.notes || ''} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} maxLength={500} /></label>
           <button className="btn primary lg block" disabled={!edit.name} onClick={save}>Save</button>
         </Modal>

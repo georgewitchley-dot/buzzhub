@@ -235,28 +235,52 @@ func (a *App) registerSchedEdit(rt *router) {
 	})
 }
 
+// schededitLogRemovals is logScheduleRemovals() in shiftrules.js (round 58): logs shifts just taken off the schedule
+// (already deleted; each row has id and start_local). When any of them is in a posted week still tracked, the change
+// check runs at once and the premium owed for these shifts is added up. Used by a single delete and by undoing a copy.
+// Sends no alerts.
+func (c *C) schededitLogRemovals(gone []store.Row) (bool, int64, error) {
+	hit := []store.Row{}
+	for _, g := range gone {
+		ok, err := c.schededitTracked(c.shiftrulesWeekStart(schedcheckSub(str(g["start_local"]), 0, 10)))
+		if err != nil {
+			return false, 0, err
+		}
+		if ok {
+			hit = append(hit, g)
+		}
+	}
+	if len(hit) == 0 {
+		return false, 0, nil
+	}
+	last, err := c.One(`SELECT COALESCE(MAX(id), 0) m FROM schedule_changes`)
+	if err != nil {
+		return false, 0, err
+	}
+	if _, err := c.shiftrulesDetect(); err != nil {
+		return false, 0, err
+	}
+	var premium int64
+	for _, g := range hit {
+		sum, err := c.One(`SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?`, i64(last["m"]), g["id"])
+		if err != nil {
+			return false, 0, err
+		}
+		premium += i64(sum["c"])
+	}
+	return true, premium, nil
+}
+
 // schededitRemoved is h.scheduleRemoved in shiftrules.js (round 49): a shift taken off a posted week (DELETE
 // /schedule/:id in ops.go) is handled like an edit. The removal is logged right away with any predictability pay it
 // owes, and the person gets an alert if the shift is today or later. It fills posted, premiumCents and notice in out.
 func (c *C) schededitRemoved(gone store.Row, out M) error {
 	sl, el := str(gone["start_local"]), str(gone["end_local"])
 	day := schedcheckSub(sl, 0, 10)
-	posted, err := c.schededitTracked(c.shiftrulesWeekStart(day))
+	posted, premium, err := c.schededitLogRemovals([]store.Row{gone})
 	if err != nil || !posted {
 		return err
 	}
-	last, err := c.One(`SELECT COALESCE(MAX(id), 0) m FROM schedule_changes`)
-	if err != nil {
-		return err
-	}
-	if _, err := c.shiftrulesDetect(); err != nil {
-		return err
-	}
-	sum, err := c.One(`SELECT COALESCE(SUM(premium_cents), 0) c FROM schedule_changes WHERE id > ? AND schedule_id = ?`, i64(last["m"]), gone["id"])
-	if err != nil {
-		return err
-	}
-	premium := i64(sum["c"])
 	wd, md := schedcheckDayText(day)
 	rng := schedcheckRangeText(schedcheckSub(sl, 11, 16), schedcheckSub(el, 11, 16))
 	tell := ""

@@ -30,7 +30,17 @@ export function providerBase(envName, real, sandbox) {
   if (!seen.has(key)) {
     const why = refusal(sandbox, raw);
     seen.set(key, why ? real : new URL(raw).origin);
-    console.warn(why ? `[payments] ${envName} is ignored: ${why}.` : `[payments] TEST MODE: ${envName} sends payment calls to ${new URL(raw).origin}.`);
+    const area = envName === 'MAIL_API_BASE' ? ['mail', 'emails'] : ['payments', 'payment calls'];
+    console.warn(why ? `[${area[0]}] ${envName} is ignored: ${why}.` : `[${area[0]}] TEST MODE: ${envName} sends ${area[1]} to ${new URL(raw).origin}.`);
   }
   return seen.get(key);
+}
+
+// TEST ONLY mail (round 58): MAIL_API_BASE (e.g. http://127.0.0.1:18182) sends every email (emailGuest in notify.js) as
+// JSON to <base>/send on a fake mail server the contract test runs, instead of the business's SMTP mailbox. Same checks
+// as above: BUZZHUB_TEST_PROVIDERS=1, not production, no RAILWAY_* variable, localhost / 127.0.0.1 only, and a test key
+// (MAIL_API_KEY starting with mk_test_). Otherwise it is ignored (logged once) and email works as before (SMTP_* or off).
+export function mailTestBase() {
+  if (!(process.env.MAIL_API_BASE || '').trim()) return '';
+  return providerBase('MAIL_API_BASE', '', (process.env.MAIL_API_KEY || '').startsWith('mk_test_'));
 }

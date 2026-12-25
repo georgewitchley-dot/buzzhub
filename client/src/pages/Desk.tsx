@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Aurora from '../bits/Aurora';
@@ -126,6 +126,7 @@ export function SalesTax() {
         <a className="btn" href={`/api/staff/reports/sales-tax?${qs}&format=csv`}>Download CSV</a>
       </PageHead>
       {err && <div className="panel empty"><b>{err}</b></div>}
+      <TaxFiling />
       {d && <>
         <div className="print-only" style={{ marginBottom: 8 }}><b>{settings.business_name}</b>: sales tax, {monthName(d.from)} to {monthName(d.to)}</div>
         <div className="kpis" style={{ marginBottom: 18 }}>
@@ -145,6 +146,57 @@ export function SalesTax() {
         <p className="dim" style={{ fontSize: 12.5 }}>{d.note}{d.serviceTaxed ? ' Catering tax includes the tax on service charges.' : ''} Tips and service fees on orders are not counted as taxable sales. This report helps you file; it isn't tax advice.</p>
       </>}
     </div>
+  );
+}
+
+/* Filing reminders (round 58): how often sales tax is filed and the day it is due, the next due date with the tax
+   collected, and "Mark as filed" (owners). GET /staff/reports/sales-tax/periods, POST /staff/reports/sales-tax/filed. */
+const FILING = [['off', 'Off'], ['monthly', 'Every month'], ['quarterly', 'Every quarter'], ['yearly', 'Every year']] as const;
+const dueWhen = (n: number) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : `${-n} day${n === -1 ? '' : 's'} ago`);
+function TaxFiling() {
+  const toast = useToast();
+  const { settings, reloadSettings, user } = useCC() as any; const cur = settings.currency;
+  const owner = user?.role === 'owner';
+  const [d, reload] = useLive(['orders', 'menu'], () => api('/staff/reports/sales-tax/periods').catch(() => null), [settings.sales_tax_filing, settings.sales_tax_due_day]);
+  const [all, setAll] = useState(false);
+  const save = async (body: any) => {
+    try { await api('/staff/settings', { method: 'PUT', body }); toast('Saved.', 'ok'); reloadSettings?.(); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const filed = async (p: any) => {
+    if (!confirm(`Mark sales tax for ${p.label} (${money(p.taxCents, cur)}) as filed?`)) return;
+    try { await api('/staff/reports/sales-tax/filed', { method: 'POST', body: { period: p.period } }); toast(`${p.label} marked as filed.`, 'ok'); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const mode = settings.sales_tax_filing || 'off';
+  const day = Number(settings.sales_tax_due_day || 20);
+  const n = d?.next;
+  const tone = (p: any) => (p.status === 'filed' ? 'teal' : p.status === 'late' ? 'rose' : p.status === 'due' ? 'amber' : '');
+  const word = (p: any) => (p.status === 'filed' ? 'Filed' : p.status === 'open' ? 'Still running' : p.status === 'late' ? 'Late' : p.status === 'due' ? 'Due soon' : 'Not filed');
+  return (
+    <section className="panel no-print" style={{ marginBottom: 18 }}>
+      <div className="panel-h"><h3 className="grow">Filing</h3>
+        <select className="input" style={{ width: 160, height: 34 }} value={mode} onChange={(e) => save({ sales_tax_filing: e.target.value })} aria-label="How often you file sales tax">
+          {FILING.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        {mode !== 'off' && <label className="row" style={{ gap: 6, fontSize: 14 }}>Due on day
+          <select className="input" style={{ width: 70, height: 34 }} value={day} onChange={(e) => save({ sales_tax_due_day: e.target.value })} aria-label="Day of the month it is due">
+            {Array.from({ length: 28 }, (_, i) => i + 1).map((x) => <option key={x} value={x}>{x}</option>)}</select>of the next month</label>}
+      </div>
+      <div className="panel-b stack">
+        {mode === 'off' ? <span className="muted">Pick how often you file sales tax and we will remind you 5 days before it is due and on the day, with the tax you collected.</span>
+          : n && <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <div className="grow"><b style={{ fontSize: 17 }}>{n.label}: {money(n.taxCents, cur)}</b>
+              <div className="dim" style={{ fontSize: 13 }}>{n.ended ? `Due ${n.dueLabel} (${dueWhen(n.daysLeft)}).` : `So far. Due ${n.dueLabel}, after the period ends.`}</div></div>
+            {n.status !== 'open' && <span className={`chip ${tone(n)}`}>{word(n)}</span>}
+            {owner && n.ended && !n.filed && <button className="btn primary" onClick={() => filed(n)}>Mark as filed</button>}
+          </div>}
+        {mode !== 'off' && d?.periods?.length > 0 && <>
+          <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setAll(!all)}>{all ? 'Hide earlier periods' : 'Earlier periods'}</button>
+          {all && <table className="list"><thead><tr><th>Period</th><th>Due</th><th>Tax collected</th><th></th><th></th></tr></thead>
+            <tbody>{d.periods.map((p: any) => <tr key={p.period} title={p.text}><td>{p.label}</td><td className="muted">{p.dueLabel}</td><td className="num">{money(p.taxCents, cur)}</td>
+              <td>{p.status !== 'open' && <span className={`chip ${tone(p)}`}>{word(p)}</span>}{p.filed && p.filedBy && <div className="dim" style={{ fontSize: 11.5 }}>by {p.filedBy}</div>}</td>
+              <td>{owner && p.ended && !p.filed && <button className="btn sm" onClick={() => filed(p)}>Mark as filed</button>}</td></tr>)}</tbody></table>}
+        </>}
+      </div>
+    </section>
   );
 }
 
@@ -180,9 +232,10 @@ const renewalPhoto = async (f: File) => {
 const RENEWAL_STATUS = { pending: 'Waiting for a manager', approved: 'Approved', rejected: 'Not accepted' };
 
 /** Staff: send a photo of a renewed certificate with the new expiry date; see what happened to the last ones. */
-function SendRenewal({ mine, kinds, onClose }: { mine: any[]; kinds: string[]; onClose: () => void }) {
+function SendRenewal({ mine, kinds, pick, onClose }: { mine: any[]; kinds: string[]; pick?: number | null; onClose: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState<any>({ pick: mine[0] ? String(mine[0].id) : 'other', kind: kinds[0], expires: '', file: null });
+  const first = mine.find((c) => c.id === pick) || mine[0];
+  const [f, setF] = useState<any>({ pick: first ? String(first.id) : 'other', kind: kinds[0], expires: '', file: null });
   const [busy, setBusy] = useState(false);
   const send = async () => {
     if (!f.file) { toast('Add a photo of the renewed certificate', 'err'); return; }
@@ -265,7 +318,15 @@ export function Certificates() {
   const { can, user, reloadSettings } = useCC(); const toast = useToast();
   const [d, reload] = useLive(['certs'], () => api('/staff/certificates'));
   const [f, setF] = useState(null);
-  const [renew, setRenew] = useState(false);
+  const [renew, setRenew] = useState<any>(false);
+  // A certificate reminder links here with ?renew=<certificate id>: open the send form for that certificate.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const id = Number(params.get('renew'));
+    if (!id) return;
+    setRenew(id);
+    const next = new URLSearchParams(params); next.delete('renew'); setParams(next, { replace: true });
+  }, [params]);
   if (!d) return null;
   const save = async () => { try { const r = await api('/staff/certificates', { method: 'POST', body: { userId: f.userId ? Number(f.userId) : undefined, kind: f.kind, number: f.number || undefined, issued: f.issued || '', expires: f.expires || '' } }); if (f.file) await api(`/staff/certificates/${r.id}/photo`, { method: 'PUT', body: { dataUrl: await fileToDataUrl(f.file) } }); setF(null); reload(); } catch (e) { toast(e.message, 'err'); } };
   const toggleReq = (k) => { const next = d.required.includes(k) ? d.required.filter((x) => x !== k) : [...d.required, k]; api('/staff/settings', { method: 'PUT', body: { required_certs: JSON.stringify(next) } }).then(() => { reloadSettings?.(); reload(); }); };
@@ -281,7 +342,7 @@ export function Certificates() {
       </PageHead>
       {can('manager') && <PendingRenewals />}
       <MyRenewals />
-      {renew && <SendRenewal mine={d.certificates.filter((c) => c.user_id === user.id)} kinds={d.kinds} onClose={() => setRenew(false)} />}
+      {renew && <SendRenewal mine={d.certificates.filter((c) => c.user_id === user.id)} kinds={d.kinds} pick={typeof renew === 'number' ? renew : null} onClose={() => setRenew(false)} />}
       {can('manager') && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Required for everyone</h3></div><div className="panel-b row wrap" style={{ gap: 6 }}>{d.kinds.filter((k) => k !== 'Other').map((k) => <button key={k} className={`chip ${d.required.includes(k) ? 'teal' : ''}`} style={{ border: 0, cursor: 'pointer' }} aria-pressed={d.required.includes(k)} onClick={() => toggleReq(k)}>{k}</button>)}</div>
         {d.missing.length > 0 && <div className="panel-b" style={{ paddingTop: 0 }}><b className="rose-text">Missing:</b> <span className="muted">{d.missing.map((m) => `${m.name} (${m.kind})`).join(', ')}</span></div>}</section>}
       {soon.length > 0 && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3 className="grow">Expiring soon</h3><span className="muted" style={{ fontSize: 13 }}>Expired, or running out in the next 30 days</span></div>

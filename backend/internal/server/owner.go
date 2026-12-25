@@ -663,6 +663,9 @@ func (c *C) ownerEqView(e store.Row) (store.Row, error) {
 		warranty = str(e["warranty_until"]) >= today
 	}
 	e["nextService"], e["dueInDays"], e["openIssues"], e["spentYearCents"], e["warrantyOk"] = next, due, open, spent, warranty
+	for k, v := range warrantyFields(e, today) {
+		e[k] = v
+	}
 	return e, nil
 }
 
@@ -973,17 +976,18 @@ func (a *App) registerOwner(rt *router) {
 	eqSchema := func() *valid.ObjectS {
 		return valid.Ordered("name", valid.String().Trim().Min(1).Max(60), "location", valid.String().Trim().Max(60).Optional(), "makeModel", valid.String().Trim().Max(80).Optional(),
 			"serial", valid.String().Trim().Max(60).Optional(), "vendor", valid.String().Trim().Max(60).Optional(), "vendorPhone", valid.String().Trim().Max(30).Optional(),
-			"warrantyUntil", dateOrEmpty(), "serviceEveryDays", valid.Int().Min(1).Max(1095).Nullable().Optional(), "lastService", dateOrEmpty(), "notes", valid.String().Trim().Max(500).Optional())
+			"warrantyUntil", dateOrEmpty(), "serviceEveryDays", valid.Int().Min(1).Max(1095).Nullable().Optional(), "lastService", dateOrEmpty(), "notes", valid.String().Trim().Max(500).Optional(),
+			"warrantyNote", valid.String().Trim().Max(300).Optional())
 	}
 	eqArgs := func(b valid.M) []any {
-		return []any{b["name"], orNil(b["location"]), orNil(b["makeModel"]), orNil(b["serial"]), orNil(b["vendor"]), orNil(b["vendorPhone"]), orNil(b["warrantyUntil"]), b["serviceEveryDays"], orNil(b["lastService"]), orNil(b["notes"])}
+		return []any{b["name"], orNil(b["location"]), orNil(b["makeModel"]), orNil(b["serial"]), orNil(b["vendor"]), orNil(b["vendorPhone"]), orNil(b["warrantyUntil"]), b["serviceEveryDays"], orNil(b["lastService"]), orNil(b["notes"]), orNil(b["warrantyNote"])}
 	}
 	rt.staff("POST /equipment", "manager", func(c *C) error {
 		b, err := c.Body(eqSchema())
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`INSERT INTO equipment (name, location, make_model, serial, vendor, vendor_phone, warranty_until, service_every_days, last_service, notes) VALUES (?,?,?,?,?,?,?,?,?,?)`, eqArgs(b)...); err != nil {
+		if _, err := c.Run(`INSERT INTO equipment (name, location, make_model, serial, vendor, vendor_phone, warranty_until, service_every_days, last_service, notes, warranty_note) VALUES (?,?,?,?,?,?,?,?,?,?,?)`, eqArgs(b)...); err != nil {
 			return err
 		}
 		if err := c.Audit("equipment.add", str(b["name"])); err != nil {
@@ -1001,7 +1005,7 @@ func (a *App) registerOwner(rt *router) {
 		if err != nil {
 			return err
 		}
-		if _, err := c.Run(`UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=? WHERE id=?`, append(eqArgs(b), id)...); err != nil {
+		if _, err := c.Run(`UPDATE equipment SET name=?, location=?, make_model=?, serial=?, vendor=?, vendor_phone=?, warranty_until=?, service_every_days=?, last_service=?, notes=?, warranty_note=? WHERE id=?`, append(eqArgs(b), id)...); err != nil {
 			return err
 		}
 		c.Notify("equipment")
@@ -1096,6 +1100,12 @@ func (a *App) registerOwner(rt *router) {
 			return err
 		}
 		c.Notify("equipment")
+		// still under warranty: say so before anyone pays for a repair (warranty.go)
+		if kind == "issue" || kind == "repair" {
+			if w := warrantyRepairText(e, c.ownerToday()); w != "" {
+				return c.JSON(M{"ok": true, "warranty": w})
+			}
+		}
 		return c.OK()
 	})
 	rt.staff("GET /equipment-events/{id}/photo", "staff", func(c *C) error {

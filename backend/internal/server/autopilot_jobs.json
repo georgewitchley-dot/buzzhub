@@ -333,6 +333,15 @@
   "scope": "account"
  },
  {
+  "run": "schedule templates",
+  "key": "schedule-templates",
+  "name": "Schedule templates",
+  "desc": "Puts a schedule template set to apply by itself into the week it is set for, once per week, and tells managers two days before.",
+  "every": "1h",
+  "group": "Team",
+  "scope": "account"
+ },
+ {
   "run": "staff note follow-ups",
   "key": "staff-note-follow-ups",
   "name": "Staff note follow-ups",
@@ -486,6 +495,15 @@
   "scope": "account"
  },
  {
+  "run": "sales tax reminder",
+  "key": "sales-tax-reminder",
+  "name": "Sales tax reminder",
+  "desc": "When sales tax filing reminders are on, tells owners 5 days before and on the day sales tax is due, with the tax collected for the period.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",
@@ -598,6 +616,15 @@
   "key": "gear-checkin",
   "name": "Key check-in",
   "desc": "Every 3 months, asks each person to confirm the keys, fobs and codes they hold, and reminds managers about anyone who hasn't answered after a week.",
+  "every": "1h",
+  "group": "Safety and upkeep",
+  "scope": "account"
+ },
+ {
+  "run": "equipment warranty",
+  "key": "equipment-warranty",
+  "name": "Warranty ending soon",
+  "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free.",
   "every": "1h",
   "group": "Safety and upkeep",
   "scope": "account"

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -175,7 +176,8 @@ type emailMsg struct {
 // emailGuest sends a simple branded email. Returns false when email isn't set up.
 func emailGuest(to string, m emailMsg) (bool, error) {
 	host, user, pass := os.Getenv("SMTP_HOST"), os.Getenv("SMTP_USER"), os.Getenv("SMTP_PASS")
-	if host == "" || user == "" || pass == "" || to == "" {
+	fake := mailTestBase()
+	if ((host == "" || user == "" || pass == "") && fake == "") || to == "" {
 		return false, nil
 	}
 	if m.Accent == "" {
@@ -190,7 +192,11 @@ func emailGuest(to string, m emailMsg) (bool, error) {
 	}
 	from := os.Getenv("SMTP_FROM")
 	if from == "" {
-		from = fmt.Sprintf(`"%s" <%s>`, strings.ReplaceAll(m.BusinessName, `"`, ""), user)
+		addr := user
+		if addr == "" {
+			addr = "test@localhost"
+		}
+		from = fmt.Sprintf(`"%s" <%s>`, strings.ReplaceAll(m.BusinessName, `"`, ""), addr)
 	}
 	esc := html.EscapeString
 	text := m.Message + "\n\n" + m.Button + ": " + m.Link
@@ -203,6 +209,9 @@ func emailGuest(to string, m emailMsg) (bool, error) {
 	}
 	htmlBody := `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px"><h2 style="margin:0 0 8px">` + esc(m.Subject) + `</h2><p style="font-size:16px;color:#333">` + esc(m.Message) +
 		`</p><p><a href="` + esc(m.Link) + `" style="display:inline-block;background:` + esc(m.Accent) + `;color:#1a1406;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">` + esc(m.Button) + `</a></p><p style="color:#888;font-size:12px">` + foot + `</p></div>`
+	if fake != "" {
+		return true, sendTestMail(fake, M{"from": from, "to": to, "subject": m.BusinessName + ": " + m.Subject, "text": text, "html": htmlBody, "unsubscribe": orNil(m.Unsubscribe)})
+	}
 	boundary := fmt.Sprintf("bh%d", time.Now().UnixNano())
 	var b strings.Builder
 	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nDate: %s\r\n", from, to, mimeHeader(m.BusinessName+": "+m.Subject), time.Now().Format(time.RFC1123Z))
@@ -211,6 +220,26 @@ func emailGuest(to string, m emailMsg) (bool, error) {
 	}
 	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%s\r\n\r\n--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, boundary, text, boundary, htmlBody, boundary)
 	return true, sendMail(host, port, user, pass, user, []string{to}, []byte(b.String()))
+}
+
+// sendTestMail (TEST ONLY): posts the email to the contract test's fake mail server (mailTestBase in fakeproviders.go).
+func sendTestMail(base string, mail M) error {
+	body, _ := json.Marshal(mail)
+	req, err := http.NewRequest("POST", base+"/send", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("MAIL_API_KEY"))
+	res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		return fmt.Errorf("The test mail server answered %d", res.StatusCode)
+	}
+	return nil
 }
 
 func mimeHeader(s string) string {

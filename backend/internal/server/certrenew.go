@@ -16,6 +16,8 @@ import (
 // Certificates page, with the photo. Approving it updates the certificate's expiry (or adds the certificate when there
 // is none of that kind on file), marks it checked, makes the photo the certificate's photo and restarts its expiry
 // reminders; rejecting it needs a reason, and the person is told either way.
+// Round 58: the expiry reminders (deskCertReminderSweep) open the send form for that certificate
+// (/certificates?renew=<id>), or say the renewal is waiting for a manager when one is.
 
 func init() { modules = append(modules, (*App).registerCertRenew) }
 
@@ -30,6 +32,14 @@ func (c *C) certrenewPending() ([]store.Row, error) {
 }
 
 func (a *App) registerCertRenew(rt *router) {
+	// Round 58: send the certificate reminders that are due now (the "desk-alerts" job does this from 9 am) and see them.
+	rt.staff("POST /certificates/reminders/check", "manager", func(c *C) error {
+		sent, err := c.deskCertReminderSweep(c.deskToday())
+		if err != nil {
+			return err
+		}
+		return c.JSON(M{"count": len(sent), "sent": sent})
+	})
 	sendBody := valid.Ordered(
 		"certificateId", valid.Int().Optional(),
 		"kind", valid.String().Trim().Max(40).Optional(),

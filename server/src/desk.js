@@ -48,6 +48,26 @@ export function certReminder(dl) {
 export function expiredCertificates(today = localToday()) {
   return db.prepare('SELECT c.id, c.kind, c.expires, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires < ? ORDER BY c.expires, c.id').all(today);
 }
+/** Round 58: sends the certificate reminders that are due: 30 days before, 7 days before, on the day and once expired,
+ *  once each, to managers and to the person. The person's reminder opens the "Send renewed certificate" form for that
+ *  certificate (/certificates?renew=<id>). When a renewal of it is already waiting for a manager, the person is told so
+ *  instead and managers get nothing (they had an alert when it was sent). Returns what went out. */
+export async function certReminderSweep(today = localToday()) {
+  const s = getSettings(); const out = [];
+  for (const c of db.prepare('SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ? ORDER BY c.expires, c.id').all(addDays(today, 30))) {
+    const dl = daysBetween(today, c.expires); const t = certReminder(dl);
+    if (!once(`cert:${c.id}:${t.stage}`)) continue;
+    const waiting = Boolean(db.prepare("SELECT 1 FROM cert_renewals WHERE status = 'pending' AND (certificate_id = ? OR (certificate_id IS NULL AND user_id = ? AND kind = ?))").get(c.id, c.user_id, c.kind));
+    const managers = waiting ? null : { title: `${s.business_name}: certificate ${t.head}`, body: `${c.name}'s ${c.kind} ${t.when}`, tag: `cert-${c.id}`, url: '/certificates' };
+    const mine = waiting
+      ? { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Your renewal is waiting for a manager to check.`, tag: `mycert-${c.id}`, url: '/certificates' }
+      : { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Renew it and send the new one in BuzzHub.`, tag: `mycert-${c.id}`, url: `/certificates?renew=${c.id}` };
+    if (managers) await pushToUsers(['manager', 'owner'], managers).catch(() => {});
+    await pushToUsers(['staff', 'manager', 'owner'], mine, c.user_id).catch(() => {});
+    out.push({ certificateId: c.id, name: c.name, kind: c.kind, expires: c.expires, stage: t.stage, waiting, managers, person: mine });
+  }
+  return out;
+}
 const once = (key) => db.prepare('INSERT OR IGNORE INTO desk_alerts (key) VALUES (?)').run(key).changes > 0;
 const localHM = () => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 export const CERT_KINDS = ['Food handler', 'Food protection manager', 'Alcohol server', 'Allergen awareness', 'First aid / CPR', 'Other'];
@@ -77,12 +97,27 @@ export function salesTax(from, to) {
     COALESCE(SUM(CASE WHEN tax_cents > 0 THEN subtotal_cents - discount_cents ELSE 0 END),0) taxable, COALESCE(SUM(CASE WHEN tax_cents = 0 THEN subtotal_cents - discount_cents ELSE 0 END),0) exempt,
     COALESCE(SUM(tax_cents),0) tax, COALESCE(SUM(tip_cents),0) tips, COALESCE(SUM(fee_cents),0) fees
     FROM orders WHERE paid_at >= ? AND paid_at < ? AND status <> 'void' GROUP BY month ORDER BY month`).all(a, z2);
-  let refunds = []; try { refunds = db.prepare(`SELECT substr(datetime(r.created_at, '${tzOff} minutes'),1,7) month, COALESCE(SUM(r.amount_cents),0) c FROM refunds r WHERE r.created_at >= ? AND r.created_at < ? GROUP BY month`).all(a, z2); } catch { /* none */ }
-  const rf = Object.fromEntries(refunds.map((r) => [r.month, r.c]));
+  // Refunds count in the month they were given (the refunds table's `at`, the same fixed offset as the orders). A refund
+  // is one amount, so its tax is worked out from its order: refund x order tax / order total, rounded to the cent, and
+  // its sales the same way from the order's sales after discounts. Sales and tax above are not reduced by them.
+  const rf = {};
+  for (const r of db.prepare(`SELECT substr(datetime(r.at, '${tzOff} minutes'),1,7) month, r.amount_cents amt, o.subtotal_cents sub, o.discount_cents disc, o.tax_cents tax, o.total_cents total
+    FROM refunds r LEFT JOIN orders o ON o.id = r.order_id WHERE r.at >= ? AND r.at < ? ORDER BY r.id`).all(a, z2)) {
+    const x = rf[r.month] || (rf[r.month] = { n: 0, c: 0, sales: 0, tax: 0 });
+    const total = Number(r.total) || 0; const amt = Number(r.amt);
+    x.n += 1; x.c += amt;
+    if (total > 0) { x.sales += Math.round((amt * ((Number(r.sub) || 0) - (Number(r.disc) || 0))) / total); x.tax += Math.round((amt * (Number(r.tax) || 0)) / total); }
+  }
   let invTax = []; try { invTax = db.prepare("SELECT substr(created_at,1,7) month, COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE created_at >= ? AND created_at < ? GROUP BY month").all(a, z2); } catch { /* none */ }
-  const months = rows.map((r) => ({ month: r.month, orders: r.n, grossCents: r.gross, discountCents: r.disc, netCents: r.gross - r.disc, taxableCents: r.taxable, exemptCents: r.exempt, taxCents: r.tax, tipsCents: r.tips, feesCents: r.fees, refundsCents: rf[r.month] || 0 }));
+  const byM = Object.fromEntries(rows.map((r) => [r.month, r]));
+  const keys = [...new Set([...rows.map((r) => r.month), ...Object.keys(rf)])].sort();
+  const months = keys.map((k) => { const r = byM[k] || { n: 0, gross: 0, disc: 0, taxable: 0, exempt: 0, tax: 0, tips: 0, fees: 0 }; const f = rf[k] || { n: 0, c: 0, sales: 0, tax: 0 };
+    return { month: k, orders: r.n, grossCents: r.gross, discountCents: r.disc, netCents: r.gross - r.disc, taxableCents: r.taxable, exemptCents: r.exempt, taxCents: r.tax, tipsCents: r.tips, feesCents: r.fees,
+      refunds: f.n, refundsCents: f.c, refundSalesCents: f.sales, refundTaxCents: f.tax }; });
   const sum = (k) => months.reduce((x, m) => x + m[k], 0);
-  return { from, to, rate: Number(getSettings().tax_rate), months, totals: { orders: sum('orders'), grossCents: sum('grossCents'), discountCents: sum('discountCents'), netCents: sum('netCents'), taxableCents: sum('taxableCents'), exemptCents: sum('exemptCents'), taxCents: sum('taxCents'), tipsCents: sum('tipsCents'), feesCents: sum('feesCents'), refundsCents: sum('refundsCents') }, invoicePaymentsCents: invTax.reduce((x, r) => x + r.c, 0) };
+  return { from, to, rate: Number(getSettings().tax_rate), months, totals: { orders: sum('orders'), grossCents: sum('grossCents'), discountCents: sum('discountCents'), netCents: sum('netCents'), taxableCents: sum('taxableCents'), exemptCents: sum('exemptCents'), taxCents: sum('taxCents'), tipsCents: sum('tipsCents'), feesCents: sum('feesCents'),
+    refunds: sum('refunds'), refundsCents: sum('refundsCents'), refundSalesCents: sum('refundSalesCents'), refundTaxCents: sum('refundTaxCents') }, invoicePaymentsCents: invTax.reduce((x, r) => x + r.c, 0),
+    note: "Refunds count in the month they were given; sales and tax are not reduced by them. A refund is recorded as one amount, so its tax is worked out from its order: the refund times the order's tax divided by the order's total, rounded to the cent (refunded sales the same way from the order's sales after discounts)." };
 }
 
 /* ---------- cash flow ---------- */
@@ -207,8 +242,8 @@ export function registerDesk({ app, staff, io, h }) {
     if (req.query.format === 'csv') {
       const m = (c) => (c / 100).toFixed(2);
       res.set('Content-Type', 'text/csv').set('Content-Disposition', `attachment; filename="sales-tax-${from}-to-${to}.csv"`);
-      return res.send(['Month,Orders,Gross sales,Discounts,Net sales,Taxable sales,Non-taxable sales,Tax collected,Tips,Fees,Refunds', ...r.months.map((x) => [x.month, x.orders, m(x.grossCents), m(x.discountCents), m(x.netCents), m(x.taxableCents), m(x.exemptCents), m(x.taxCents), m(x.tipsCents), m(x.feesCents), m(x.refundsCents)].join(',')),
-        ['Total', r.totals.orders, m(r.totals.grossCents), m(r.totals.discountCents), m(r.totals.netCents), m(r.totals.taxableCents), m(r.totals.exemptCents), m(r.totals.taxCents), m(r.totals.tipsCents), m(r.totals.feesCents), m(r.totals.refundsCents)].join(',')].join('\n'));
+      const row = (name, x) => [name, x.orders, m(x.grossCents), m(x.discountCents), m(x.netCents), m(x.taxableCents), m(x.exemptCents), m(x.taxCents), m(x.tipsCents), m(x.feesCents), m(x.refundsCents), m(x.refundSalesCents), m(x.refundTaxCents)].join(',');
+      return res.send(['Month,Orders,Gross sales,Discounts,Net sales,Taxable sales,Non-taxable sales,Tax collected,Tips,Fees,Refunds,Refunded sales,Refunded tax', ...r.months.map((x) => row(x.month, x)), row('Total', r.totals)].join('\n'));
     }
     res.json({ ...r, period, year: y, periodTo: to });
   });
@@ -310,13 +345,7 @@ export function registerDesk({ app, staff, io, h }) {
   every('desk-alerts', 10 * 60_000, () => forEachLocation(async () => {
     const s = getSettings(); const today = localToday(); const hm = localHM();
     if (hm < '09:00') return;
-    // certificates: 30 days before, 7 days before, on the day and once expired, once each (the staff member too)
-    for (const c of db.prepare('SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ? ORDER BY c.expires, c.id').all(addDays(today, 30))) {
-      const dl = daysBetween(today, c.expires); const t = certReminder(dl);
-      if (!once(`cert:${c.id}:${t.stage}`)) continue;
-      await pushToUsers(['manager', 'owner'], { title: `${s.business_name}: certificate ${t.head}`, body: `${c.name}'s ${c.kind} ${t.when}`, tag: `cert-${c.id}`, url: '/certificates' }).catch(() => {});
-      await pushToUsers(['staff', 'manager', 'owner'], { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Renew it and add the new one in BuzzHub.`, tag: `mycert-${c.id}`, url: '/certificates' }, c.user_id).catch(() => {});
-    }
+    await certReminderSweep(today);
     // catering follow-up the day after the event, after 10am
     if (s.catering_followup === '1' && hm >= '10:00' && emailEnabled()) {
       for (const inv of db.prepare("SELECT * FROM invoices WHERE event_date IS NOT NULL AND event_date < ? AND event_date >= ? AND status IN ('accepted','deposit_paid','paid') AND email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catering_feedback f WHERE f.invoice_id = invoices.id AND f.sent_at IS NOT NULL)").all(today, addDays(today, -7))) {
