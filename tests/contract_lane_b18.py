@@ -257,8 +257,8 @@ check('request: kept and answered with the list', ok1[0] == 200 and ok1[1]['ok']
       and len(e['r_ok2'][1]['requests']) == 2 and e['r_ok2'][1]['request']['name'] == '', (ok1, e['r_ok2']))
 check('request: the quote page lists them', e['r_page'][6] == [{'message': 'Can we add a vegetarian option for 10 guests?', 'name': 'Ann Sample', 'reply': None},
       {'message': 'Could the tables be set by 11?', 'name': '', 'reply': None}] and e['r_page'][7] is True, e['r_page'])
-check('request: Needs you', e['r_needs'] == [('cat-request', 'soon', 'Ann Sample asked for a change to B18 Smith wedding', f'"Can we add a vegetarian option for 10 guests?" The event is on {D(20)}. Answer it on the Scale for catering page.', '/command/#store'),
-      ('cat-request', 'soon', 'Ann Sample asked for a change to B18 Smith wedding', f'"Could the tables be set by 11?" The event is on {D(20)}. Answer it on the Scale for catering page.', '/command/#store')]
+check('request: Needs you', e['r_needs'] == [('cat-request', 'soon', 'Ann Sample asked for a change to B18 Smith wedding', f'"Can we add a vegetarian option for 10 guests?" The event is on {D(20)}. Answer it on the Scale for catering page.', '/command/#store/catering'),
+      ('cat-request', 'soon', 'Ann Sample asked for a change to B18 Smith wedding', f'"Could the tables be set by 11?" The event is on {D(20)}. Answer it on the Scale for catering page.', '/command/#store/catering')]
       and e['r_hold'][4] == 2, (e['r_needs'], e['r_hold']))
 rl = e['r_list'][1]
 check('request: staff list', e['r_list'][0] == 200 and rl['openCount'] == 2 and rl['emailEnabled'] is True and rl['clientEmail'] == 'ann@example.com'
