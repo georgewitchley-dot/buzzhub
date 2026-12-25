@@ -39,7 +39,7 @@ func proStripe(ctx context.Context, method, path string, form ...string) (M, err
 		}
 		body = strings.NewReader(strings.Join(v, "&"))
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.stripe.com/v1"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, stripeAPIBase()+"/v1"+path, body)
 	if err != nil {
 		return nil, err
 	}

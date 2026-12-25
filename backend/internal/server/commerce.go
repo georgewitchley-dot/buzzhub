@@ -62,7 +62,7 @@ func commerceStripe(ctx context.Context, method, path string, form url.Values) (
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.stripe.com/v1"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, stripeAPIBase()+"/v1"+path, body)
 	if err != nil {
 		return nil, err
 	}

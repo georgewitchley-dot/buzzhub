@@ -7,6 +7,7 @@ import { DeliveryCheck } from './Upkeep';
 import { PaymentCosts } from './Field';
 import { MenuEngineering } from './House';
 import { PriceWatch } from './Plus';
+import { PriceCreep } from './PriceCreep';
 import { Nutrition } from './Owner';
 import { PriceCompare } from './Smart';
 import { Transfers } from './Desk';
@@ -219,7 +220,7 @@ export function Purchasing() {
           ))}</tbody></table></section>
       )}
       {tab === 'eng' && <MenuEngineering />}
-      {tab === 'watch' && <PriceWatch />}
+      {tab === 'watch' && <><PriceCreep /><PriceWatch /></>}
       {tab === 'nutrition' && <Nutrition />}
       {tab === 'compare' && <PriceCompare />}
       {tab === 'transfers' && <Transfers />}

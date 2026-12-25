@@ -75,6 +75,7 @@ import { registerCrewPath } from './crewpath.js';
 import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
+import { registerPriceCreep } from './pricecreep.js';
 import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
 import { registerSchedWorked } from './schedworked.js';
@@ -86,6 +87,7 @@ import { registerSoldEarly } from './soldearly.js';
 import { registerTipHours } from './tiphours.js';
 import { registerPushChoices } from './pushchoices.js';
 import { registerBinder } from './binder.js';
+import { registerCopyWeek } from './copyweek.js';
 import { registerScheduleCheck } from './schedcheck.js';
 import { registerKeyCheck } from './keycheck.js';
 import { registerLockChanges } from './lockchange.js';
@@ -765,6 +767,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_service_pct: z.coerce.number().min(0).max(30),
     catering_service_taxed: z.enum(['0', '1']),
     catering_feedback_days: z.coerce.number().int().min(0).max(30),
+    catering_review_ask_days: z.coerce.number().int().min(0).max(30),
+    price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
@@ -1485,6 +1489,7 @@ registerCrewPath({ app, staff, io, h: G });
 registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
+registerPriceCreep({ app, staff, h: G });
 registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
 registerSchedWorked({ app, staff, io, h: G });
@@ -1496,6 +1501,7 @@ registerSoldEarly({ app, staff, h: G });
 registerTipHours({ app, staff, h: G });
 registerPushChoices({ staff, h: G });
 registerBinder({ app, staff, io, h: G });
+registerCopyWeek({ app, staff, io, h: G });
 registerScheduleCheck({ app, staff, io, h: G });
 registerKeyCheck({ app, staff, io, h: G });
 registerLockChanges({ app, staff, io, h: G });

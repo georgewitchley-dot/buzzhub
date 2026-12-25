@@ -239,15 +239,38 @@ function FeedbackDays({ days, onSaved }: { days: number; onSaved: () => void }) 
     <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
 }
 
+/* How many days after a 4-5 star rating to ask the client for a review (0 = off). */
+function ReviewAskDays({ days, onSaved }: { days: number; onSaved: () => void }) {
+  const toast = useToast();
+  const { reloadSettings } = useCC() as any;
+  const [v, setV] = useState<string | null>(null);
+  if (v === null) return <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={() => setV(String(days))}>Change</button>;
+  const save = async () => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_review_ask_days: v } });
+      toast(Number(v) > 0 ? `Happy clients get a thank-you asking for a review ${v} day${v === '1' ? '' : 's'} after they rate.` : 'Review requests after good ratings turned off.', 'ok');
+      setV(null); reloadSettings?.(); onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Days after a good rating (0 = off):
+    <input className="input" type="number" min={0} max={30} style={{ width: 70, height: 26 }} value={v} onChange={(e) => setV(e.target.value)} />
+    <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
 /** How clients rated their catering events, and the "How did we do?" links waiting to go out. */
 function EventRatings() {
   const toast = useToast();
+  const { settings } = useCC() as any;
+  const askDays = Number(settings?.catering_review_ask_days ?? 2);
+  const reviewUrl = settings?.review_url || '';
   const [d, reload] = useLive(['menu'], () => api('/staff/catering-holds/feedback'), []);
   if (!d) return null;
   const check = async () => {
     try { const r = await api('/staff/catering-holds/feedback-check', { method: 'POST', body: {} }); reload();
-      toast(r.made || r.sent ? `${r.made} new link${r.made === 1 ? '' : 's'}, ${r.sent} emailed.` : 'Nothing new to send.', 'ok'); } catch (e: any) { toast(e.message, 'err'); }
+      const asks = (r.asked || 0) + (r.reviewSent || 0);
+      toast(r.made || r.sent || asks ? `${r.made} new link${r.made === 1 ? '' : 's'}, ${r.sent} emailed${asks ? `, ${r.reviewSent || 0} review request${r.reviewSent === 1 ? '' : 's'} sent` : ''}.` : 'Nothing new to send.', 'ok'); } catch (e: any) { toast(e.message, 'err'); }
   };
+  const copyAsk = (x: any) => { const t = `${x.reviewAskMessage}\n\n${reviewUrl}`; navigator.clipboard?.writeText(t).then(() => toast(`Message copied. Send it to ${x.clientName || 'the client'}.`, 'ok')).catch(() => toast(t, 'ok')); };
   const copy = (x: any) => navigator.clipboard?.writeText(x.link).then(() => toast(`Link copied. Send it to ${x.clientName || 'the client'}.`, 'ok')).catch(() => toast(x.link, 'ok'));
   const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n);
   return (
@@ -258,14 +281,22 @@ function EventRatings() {
       {d.items.length === 0 ? <div className="panel-b muted" style={{ fontSize: 13.5 }}>{d.days > 0 ? `No ratings yet. Clients with an email get a short "How did we do?" link ${d.days} day${d.days === 1 ? '' : 's'} after their event.` : 'Rating requests after catering events are off.'}</div> : (
         <table className="list"><tbody>{d.items.map((x: any) => (
           <tr key={x.holdId}><td style={{ width: 190 }}><b>{x.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(x.eventDate)}{x.clientName ? ` · ${x.clientName}` : ''}</div></td>
-            <td>{x.status === 'rated' ? <><span className={`chip ${x.low ? 'rose' : 'teal'}`} title={`${x.rating} out of 5`}>{stars(x.rating)}</span>{x.comment && <div className="muted" style={{ fontSize: 13.5, marginTop: 4 }}>"{x.comment}"</div>}</>
+            <td>{x.status === 'rated' ? <><span className={`chip ${x.low ? 'rose' : 'teal'}`} title={`${x.rating} out of 5`}>{stars(x.rating)}</span>{x.comment && <div className="muted" style={{ fontSize: 13.5, marginTop: 4 }}>"{x.comment}"</div>}
+                {x.reviewAsk === 'asked' && <div><span className="chip teal" style={{ marginTop: 4 }} title="They were sent a thank-you with your review link">Review asked</span></div>}
+                {x.reviewAsk === 'waiting' && <div><span className="chip amber" style={{ marginTop: 4 }} title={"Email isn't set up, so the thank-you with your review link waits. Copy it and send it yourself."}>Review ask waiting</span></div>}
+                {x.reviewAsk === 'soon' && <div><span className="chip" style={{ marginTop: 4 }} title={`They get a thank-you with your review link ${askDays} day${askDays === 1 ? '' : 's'} after rating`}>Review ask coming</span></div>}</>
               : x.status === 'sent' ? <span className="chip blue">Asked, no answer yet</span>
               : <span className="chip amber" title={d.emailEnabled ? 'It goes out with the next check.' : "Email isn't set up, so it waits. Copy the link and send it yourself."}>Waiting to be sent</span>}</td>
-            <td className="num">{x.status !== 'rated' && <button className="btn sm ghost" onClick={() => copy(x)}>Copy link</button>}</td></tr>
+            <td className="num">{x.status !== 'rated' && <button className="btn sm ghost" onClick={() => copy(x)}>Copy link</button>}
+              {x.reviewAsk === 'waiting' && x.reviewAskMessage && reviewUrl && <button className="btn sm ghost" onClick={() => copyAsk(x)}>Copy review ask</button>}</td></tr>
         ))}</tbody></table>
       )}
       <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>{d.days > 0 ? `Clients with an email get a "How did we do?" link ${d.days} day${d.days === 1 ? '' : 's'} after their event, once. Owners get an alert for 2 stars or less.${d.emailEnabled ? '' : " Email isn't set up, so links wait here for you to copy."}` : 'Rating requests are off.'}
         {' '}<FeedbackDays days={d.days} onSaved={reload} /></div>
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}>{askDays > 0
+        ? (reviewUrl ? `Clients who rate 4 or 5 stars get a short thank-you asking for a Google review ${askDays} day${askDays === 1 ? '' : 's'} later, once.` : 'Add your review link in Settings to ask happy clients for a Google review.')
+        : 'Asking happy clients for a review is off.'}
+        {' '}<ReviewAskDays days={askDays} onSaved={reload} /></div>
     </section>
   );
 }

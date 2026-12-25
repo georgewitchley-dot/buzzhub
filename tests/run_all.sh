@@ -13,6 +13,14 @@ for f in contract_*.py; do
     echo "$t: $(python3 $f 2>&1 | tail -1)"
     continue
   fi
+  if [ "$t" = lane_b13 ]; then  # both servers send Stripe/Square/PayPal calls to the test's fake payment server (test-only override)
+    FP=http://127.0.0.1:${FAKE_PAY_PORT:-18122}
+    BUZZHUB_TEST_PROVIDERS=1 STRIPE_SECRET_KEY=sk_test_fake SQUARE_ACCESS_TOKEN=sq_fake SQUARE_LOCATION_ID=LFAKE SQUARE_ENVIRONMENT=sandbox \
+      PAYPAL_CLIENT_ID=pp_fake PAYPAL_CLIENT_SECRET=pp_fake PAYPAL_ENVIRONMENT=sandbox STRIPE_API_BASE=$FP SQUARE_API_BASE=$FP PAYPAL_API_BASE=$FP \
+      ./fresh.sh || { echo "$t: setup failed"; continue; }
+    echo "$t: $(python3 $f 2>&1 | tail -1)"
+    continue
+  fi
   if [ "$t" = seed ]; then
     for b in restaurant cafe service; do
       ./empty.sh || { echo "seed $b: setup failed"; continue; }

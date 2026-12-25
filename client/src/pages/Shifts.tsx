@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, fmtSlot, minutesSince, money, timeOf, useTick } from '../lib';
 import { Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
@@ -31,6 +31,47 @@ function AddSchedule({ people, date, onClose }: { people?: any; date?: any; onCl
         <label className="field"><span>Position (optional)</span><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={40} placeholder="Host, bar, kitchen…" /></label>
         <button className="btn primary block">Add shift</button>
       </form>
+    </Modal>
+  );
+}
+
+/** Copy every shift from the week before into the chosen week (pay weeks). Shows what will happen first. */
+function CopyWeek({ to: start, onClose }: { to?: any; onClose?: any; }) {
+  const toast = useToast();
+  const [to, setTo] = useState(start);
+  const [p, setP] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!to) return;
+    setP(null);
+    api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to, dryRun: true } }).then(setP).catch((e) => toast(e.message, 'err'));
+  }, [to]);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const r = await api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to } });
+      toast(`Copied ${r.copied} shift${r.copied === 1 ? '' : 's'}${r.skipped.length ? `, ${r.skipped.length} left out` : ''}`, 'ok'); onClose();
+    } catch (e) { toast(e.message, 'err'); setBusy(false); }
+  };
+  return (
+    <Modal title="Copy last week" onClose={onClose} width={520}>
+      <div className="stack">
+        <label className="field"><span>Copy into the week of</span><input className="input" type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+        {!p ? <span className="muted">Looking at last week…</span> : (
+          <>
+            <span className="muted" style={{ fontSize: 13.5 }}>Every shift from the week of {dayName(p.fromWeek)} goes to the same day and time in the week of {dayName(p.toWeek)}.</span>
+            {p.shifts.length === 0 ? <b>Nothing to copy.</b> : (
+              <div><b>{p.copied} shift{p.copied === 1 ? '' : 's'} to add</b>
+                <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 220, overflow: 'auto', fontSize: 13.5 }}>{p.shifts.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time}{x.note ? <span className="dim"> · {x.note}</span> : null}</div>)}</div></div>
+            )}
+            {p.skipped.length > 0 && (
+              <div><b>Left out ({p.skipped.length})</b>
+                <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 160, overflow: 'auto', fontSize: 13.5 }}>{p.skipped.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time} <span className="muted">· {x.reason}</span></div>)}</div></div>
+            )}
+            <button className="btn primary block" disabled={busy || !p.copied} onClick={go}>{p.copied ? `Copy ${p.copied} shift${p.copied === 1 ? '' : 's'}` : 'Nothing to copy'}</button>
+          </>
+        )}
+      </div>
     </Modal>
   );
 }
@@ -91,6 +132,7 @@ export default function Shifts() {
   const [adding, setAdding] = useState(null);
   const [editing, setEditing] = useState(null);
   const [changing, setChanging] = useState<any>(null);
+  const [copying, setCopying] = useState<any>(null);
   useTick(30000);
   if (!data) return null;
   const week = Array.from({ length: 7 }, (_, i) => addDays(data.from, i));
@@ -126,7 +168,7 @@ export default function Shifts() {
       </div>
 
       <div className="grid-2" style={{ marginTop: 18 }}>
-        <section className="panel"><div className="panel-h"><h3 className="grow">Schedule</h3>{mgr && <button className="btn sm primary" onClick={() => setAdding(data.today >= data.from ? data.today : data.from)}>Add shift</button>}</div>
+        <section className="panel"><div className="panel-h"><h3 className="grow">Schedule</h3>{mgr && <button className="btn sm" onClick={() => setCopying(data.from)}>Copy last week</button>}{mgr && <button className="btn sm primary" onClick={() => setAdding(data.today >= data.from ? data.today : data.from)}>Add shift</button>}</div>
           <div className="panel-b sched">
             {week.map((d) => {
               const items = data.schedule.filter((s) => s.start_local.startsWith(d));
@@ -173,6 +215,7 @@ export default function Shifts() {
       {mgr && <ScheduledVsWorked />}
       {mgr && <Forecast />}
       {adding && <AddSchedule people={(people || []).filter((p) => p.active)} date={adding} onClose={() => setAdding(null)} />}
+      {copying && <CopyWeek to={copying} onClose={() => setCopying(null)} />}
       {changing && <EditSchedule shift={changing} people={(people || []).filter((p) => p.active)} onClose={() => setChanging(null)} />}
       {editing && <EditShift shift={editing} onClose={() => setEditing(null)} />}
     </>
