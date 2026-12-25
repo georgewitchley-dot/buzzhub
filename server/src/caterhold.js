@@ -78,6 +78,12 @@
 // today + the setting's days, audited catering.quote_renew). After that day the quote page says it has expired and to
 // contact the business, and accepting it is refused (410). Accepted quotes never expire. The event and the invoice show
 // quoteValidUntil and quoteExpired. The follow-up email for quotes nobody accepted is in catfollow.js.
+// Guests (round 60): an event can carry how many guests it is for (guests, optional, 1-10000; set on create, carried over
+// by Book again unless the copy sends its own, changed or cleared with null by PUT /client). The event, the invoice and
+// the quote page add guests and perGuestCents (the total divided by the guests, rounded to the cent; null without guests
+// or a price); the invoice and the quote page also guestsText ("For 60 guests · about $18.50 a guest"), which the quote
+// email puts above the price. The calendar feed notes say "Guests: 60". The quote page's "What changed" compares it too
+// (quoteseen.js). Clients asking for a change from the quote page: caterreq.js.
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
@@ -112,7 +118,9 @@ registerSchema((d) => {
     // the client's quote page and the latest time the client accepted the quote online (all of them in catering_quote_accepts)
     ['quote_token', 'TEXT'], ['accepted_at', 'TEXT'], ['accepted_name', 'TEXT'], ['accepted_total_cents', 'INTEGER'], ['accepted_ip', 'TEXT'],
     // round 57: the day the quote was first sent, the manager's own valid-until date, and the one follow-up email (catfollow.js)
-    ['quote_sent_on', 'TEXT'], ['quote_valid_until', 'TEXT'], ['quote_followup_at', 'TEXT'], ['quote_followup_emailed', 'INTEGER NOT NULL DEFAULT 0']]) {
+    ['quote_sent_on', 'TEXT'], ['quote_valid_until', 'TEXT'], ['quote_followup_at', 'TEXT'], ['quote_followup_emailed', 'INTEGER NOT NULL DEFAULT 0'],
+    // round 60: how many guests the event is for (optional)
+    ['guests', 'INTEGER']]) {
     if (!cols.has(c)) {
       d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
       // quotes sent before this count from the day the event was made
@@ -190,6 +198,21 @@ const serviceOn = (h, price) => (price && pctOf(h.service_pct) > 0 ? Math.round(
 const tipOn = (h, price) => (price && pctOf(h.tip_pct) > 0 ? Math.round((price * pctOf(h.tip_pct)) / 100) : 0);
 /** What the event costs in all: price + service charge + sales tax (null without a price). */
 const totalOf = (h, price) => (price === null || price === undefined ? null : price + serviceOn(h, price) + taxOn(h, price));
+/** Round 60: the guest count (null when not set) and what the total comes to a guest, rounded to the cent (null without
+ * guests or a price). */
+export const guestsOf = (h, total) => {
+  const g = Number.isInteger(h.guests) && h.guests > 0 ? h.guests : null;
+  return { guests: g, perGuestCents: g && total !== null && total !== undefined ? Math.round(total / g) : null };
+};
+/** "For 60 guests · about $18.50 a guest" ("For 60 guests" without a price), null without guests. */
+export const guestsText = (g) => (g.guests ? `For ${g.guests} guest${g.guests === 1 ? '' : 's'}${g.perGuestCents !== null ? ` · about ${usd(g.perGuestCents)} a guest` : ''}` : null);
+/** The guest count sent with a create, a copy or PUT /client: undefined when left out, null to clear it, else 1 to 10000. */
+function guestsField(v) {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (!Number.isInteger(v) || v < 1 || v > 10000) throw err('Give the number of guests as a whole number from 1 to 10000');
+  return v;
+}
 /** The service charge new events start with, from the catering_service_pct setting (0 when unset or out of range). */
 function defaultServicePct() {
   const n = Number(getSettings().catering_service_pct ?? 0);
@@ -274,7 +297,8 @@ function holdView(h, today = localToday()) {
     noDeposit: held && n > 0 && h.event_date >= today && h.event_date <= addDays(today, n) && money.priceCents !== null && money.priceCents > 0 && money.payments.length === 0,
     depositWarnedAt: h.deposit_warned_at || null,
     clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null,
-    accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today),
+    accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today), ...guestsOf(h, money.totalCents),
+    requestsOpen: db.prepare('SELECT COUNT(*) n FROM catering_quote_requests WHERE hold_id = ? AND replied_at IS NULL').get(h.id).n,
     quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1, ...quoteViewOf(h.id) };
 }
 /** How many days a quote stays valid after it was sent (0 = never expires). */
@@ -413,6 +437,7 @@ function invoiceView(h, hh = null, base = '') {
       return { payLink: link, payPart: link ? due.part : null, payCents: link ? due.cents : 0 };
     })(),
     quoteLink: base ? quoteLink(h, base) : null, accepted: acceptedOf(h, m.totalCents), requireAccept: requireAccept(),
+    ...(() => { const g = guestsOf(h, m.totalCents); return { ...g, guestsText: guestsText(g) }; })(),
     ...(() => { const t = quoteTerms(h, today); return { quoteValidUntil: t.validUntil, quoteExpired: t.expired }; })() };
 }
 /** Whether the client can accept the quote online: a booked event with a price. */
@@ -461,6 +486,7 @@ function feedNotes(h, m) {
   if (h.client_name) out.push(`Client: ${h.client_name}`);
   if (h.client_phone) out.push(`Phone: ${h.client_phone}`);
   if (h.client_email) out.push(`Email: ${h.client_email}`);
+  if (h.guests > 0) out.push(`Guests: ${h.guests}`);
   out.push(h.prep_day_before === 1 ? `Prep the day before (${dayLabel(addDays(h.event_date, -1))}).` : 'Prep on the day.');
   if (m.priceCents !== null) out.push(`Total ${usd(m.totalCents)}${m.serviceCents ? ` with a ${m.servicePct}% service charge${m.taxOnService ? ', taxed' : ''}` : ''}, paid ${usd(m.paidCents)}, ${m.owedCents > 0 ? `${usd(m.owedCents)} still owed` : 'paid in full'}.`);
   if (h.status === 'used') out.push('Marked used.');
@@ -566,7 +592,7 @@ export function registerCaterHold({ app, staff, h }) {
   staff.post('/catering-holds', mgr, (req, res) => {
     const b = parse(z.object({ name: z.string().max(200).default(''), eventDate: z.string().max(20).default(''),
       lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().min(0).max(1e6) })).max(100).default([]), prepDayBefore: z.boolean().default(false),
-      ...clientShape, addTax: z.boolean().default(false), servicePct: z.number().optional(), tipPct: z.number().optional() }), req.body);
+      ...clientShape, addTax: z.boolean().default(false), servicePct: z.number().optional(), tipPct: z.number().optional(), guests: z.number().nullable().optional() }), req.body);
     const name = b.name.trim();
     if (!name) throw err('Give the event a name');
     if (name.length > 80) throw err('Keep the event name under 80 characters');
@@ -580,14 +606,15 @@ export function registerCaterHold({ app, staff, h }) {
     const cf = clientFields(b);
     const svc = pctField(b.servicePct, 'service charge') ?? defaultServicePct();
     const tip = pctField(b.tipPct, 'suggested gratuity') ?? 0;
+    const guests = guestsField(b.guests) ?? null;
     const ings = lines.map((l) => {
       const g = db.prepare('SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1').get(l.ingredientId);
       if (!g) throw err('That ingredient is not on the list', 404);
       return { g, qty: l.qty };
     });
     const id = db.transaction(() => {
-      const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-        .run(name, b.eventDate, req.user.id, b.prepDayBefore ? 1 : 0, cf.client_name || '', cf.client_email || '', cf.client_phone || '', cf.client_note || '', b.addTax ? 1 : 0, svc, tip).lastInsertRowid);
+      const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(name, b.eventDate, req.user.id, b.prepDayBefore ? 1 : 0, cf.client_name || '', cf.client_email || '', cf.client_phone || '', cf.client_note || '', b.addTax ? 1 : 0, svc, tip, guests).lastInsertRowid);
       for (const x of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, x.g.id, x.g.name, x.g.unit, x.qty);
       return hid;
     })();
@@ -597,7 +624,7 @@ export function registerCaterHold({ app, staff, h }) {
   });
   // Book again: a new event on another date with the same ingredients, price (no payments) and prep day.
   staff.post('/catering-holds/:id/copy', mgr, (req, res) => {
-    const b = parse(z.object({ eventDate: z.string().max(20).default(''), name: z.string().max(200).default('') }), req.body);
+    const b = parse(z.object({ eventDate: z.string().max(20).default(''), name: z.string().max(200).default(''), guests: z.number().nullable().optional() }), req.body);
     const x = hold(req);
     const name = b.name.trim() || (x.name.endsWith(' (again)') ? x.name : `${x.name} (again)`);
     if (name.length > 80) throw err('Keep the event name under 80 characters');
@@ -611,10 +638,13 @@ export function registerCaterHold({ app, staff, h }) {
       if (g) ings.push({ g, qty: l.qty }); else leftOut.push(l.name);
     }
     if (!ings.length) throw err('None of the ingredients for this event are on the list any more, so there is nothing to set aside');
+    // the guest count carries over unless a new one is sent (null clears it)
+    const g = guestsField(b.guests);
+    const guests = g === undefined ? guestsOf(x, null).guests : g;
     const id = db.transaction(() => {
-      const hid = Number(db.prepare(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(name, b.eventDate, req.user.id, x.prep_day_before === 1 ? 1 : 0, x.price_cents ?? null,
-        x.client_name || '', x.client_email || '', x.client_phone || '', x.client_note || '', x.add_tax === 1 ? 1 : 0, pctOf(x.service_pct), pctOf(x.tip_pct)).lastInsertRowid);
+      const hid = Number(db.prepare(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(name, b.eventDate, req.user.id, x.prep_day_before === 1 ? 1 : 0, x.price_cents ?? null,
+        x.client_name || '', x.client_email || '', x.client_phone || '', x.client_note || '', x.add_tax === 1 ? 1 : 0, pctOf(x.service_pct), pctOf(x.tip_pct), guests).lastInsertRowid);
       for (const y of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, y.g.id, y.g.name, y.g.unit, y.qty);
       return hid;
     })();
@@ -668,14 +698,16 @@ export function registerCaterHold({ app, staff, h }) {
   // The client for the event, whether sales tax goes on top of the price, the service charge and the suggested gratuity.
   // Only the fields sent change. The total can't go under what is already paid.
   staff.put('/catering-holds/:id/client', mgr, (req, res) => {
-    const b = parse(z.object({ ...clientShape, addTax: z.boolean().optional(), servicePct: z.number().optional(), tipPct: z.number().optional() }), req.body);
+    const b = parse(z.object({ ...clientShape, addTax: z.boolean().optional(), servicePct: z.number().optional(), tipPct: z.number().optional(), guests: z.number().nullable().optional() }), req.body);
     const x = hold(req);
     const cf = clientFields(b);
+    const guests = guestsField(b.guests);
     const svc = pctField(b.servicePct, 'service charge');
     const tip = pctField(b.tipPct, 'suggested gratuity');
     if (b.addTax !== undefined) cf.add_tax = b.addTax ? 1 : 0;
     if (svc !== undefined) cf.service_pct = svc;
     if (tip !== undefined) cf.tip_pct = tip;
+    if (guests !== undefined) cf.guests = guests;
     if (x.price_cents !== null && (cf.add_tax !== undefined || svc !== undefined)) {
       const paid = holdMoney(x).paidCents;
       const next = totalOf({ ...x, ...cf }, x.price_cents);
@@ -692,6 +724,7 @@ export function registerCaterHold({ app, staff, h }) {
     if (cf.add_tax !== undefined) what.push(cf.add_tax ? 'sales tax added' : 'no sales tax');
     if (svc !== undefined) what.push(svc > 0 ? `service charge ${svc}%` : 'no service charge');
     if (tip !== undefined) what.push(tip > 0 ? `suggested gratuity ${tip}%` : 'no suggested gratuity');
+    if (guests !== undefined) what.push(guests ? `${guests} guest${guests === 1 ? '' : 's'}` : 'no guest count');
     audit(req.user, 'catering.client', `${x.name} (${x.event_date}): ${what.join(', ')}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
@@ -705,7 +738,7 @@ export function registerCaterHold({ app, staff, h }) {
     const v = invoiceView(x, h, h.publicBase(req));
     const s = getSettings();
     const word = v.kind === 'quote' ? 'quote' : v.kind === 'paid' ? 'paid invoice' : 'invoice';
-    const lines = [`Price: ${usd(v.subtotalCents)}`];
+    const lines = [...(v.guestsText ? [v.guestsText] : []), `Price: ${usd(v.subtotalCents)}`];
     if (v.serviceCents) lines.push(`Service charge (${v.servicePct}%): ${usd(v.serviceCents)}`);
     if (v.taxCents) lines.push(`${v.taxLabel}: ${usd(v.taxCents)}`);
     if (v.serviceCents || v.taxCents) lines.push(`Total: ${usd(v.totalCents)}`);
@@ -904,7 +937,8 @@ export function registerCaterHold({ app, staff, h }) {
       accepted: v.accepted ? { name: v.accepted.name, at: v.accepted.at, totalCents: v.accepted.totalCents, changed: v.accepted.changed } : null,
       canAccept: open && !v.quoteExpired && (!v.accepted || v.accepted.changed), requireAccept: v.requireAccept, currency: s.currency,
       validUntil: v.quoteValidUntil, validDay: v.quoteValidUntil ? dayLabel(v.quoteValidUntil) : null, expired: v.quoteExpired,
-      expiredText: v.quoteExpired ? expiredMsg(v.quoteValidUntil) : null };
+      expiredText: v.quoteExpired ? expiredMsg(v.quoteValidUntil) : null, guests: v.guests, perGuestCents: v.perGuestCents, guestsText: v.guestsText,
+      ...(h.cateringRequestsPublic ? h.cateringRequestsPublic(x) : {}) };
   };
   const expiredMsg = (until) => `This quote expired on ${dayLabel(until)}. Contact us and we will send you a new one.`;
   app.get('/api/catering-quote/:token', publicLimiter, (req, res) => {

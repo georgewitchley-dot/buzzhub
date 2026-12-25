@@ -160,6 +160,9 @@ func (c *C) caterholdFeedNotes(h store.Row, m M) (string, error) {
 	if v := str(h["client_email"]); v != "" {
 		out = append(out, "Email: "+v)
 	}
+	if h["guests"] != nil && i64(h["guests"]) > 0 {
+		out = append(out, fmt.Sprintf("Guests: %d", i64(h["guests"])))
+	}
 	ev := str(h["event_date"])
 	if i64(h["prep_day_before"]) == 1 {
 		out = append(out, fmt.Sprintf("Prep the day before (%s).", caterholdDayLabel(addDays(ev, -1))))
