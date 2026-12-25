@@ -26,3 +26,22 @@ test('test payment server address is refused outside tests', () => {
     Object.assign(process.env, keep);
   }
 });
+
+test('test mail server address (MAIL_API_BASE) is refused outside tests', async () => {
+  const keep = { ...process.env };
+  try {
+    for (const k of Object.keys(process.env)) if (k.startsWith('RAILWAY_') || k.startsWith('SMTP_')) delete process.env[k];
+    delete process.env.NODE_ENV; delete process.env.APP_ENV;
+    process.env.MAIL_API_BASE = 'http://127.0.0.1:18182';
+    // a test key but no BUZZHUB_TEST_PROVIDERS=1: ignored, and email stays off
+    process.env.MAIL_API_KEY = 'mk_test_x'; delete process.env.BUZZHUB_TEST_PROVIDERS;
+    const { mailTestBase } = await import('../src/fakeproviders.js');
+    assert.equal(mailTestBase(), '');
+    // the flag but not a test key: ignored too
+    process.env.BUZZHUB_TEST_PROVIDERS = '1'; process.env.MAIL_API_KEY = 'live_key';
+    assert.equal(mailTestBase(), '');
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
+    Object.assign(process.env, keep);
+  }
+});

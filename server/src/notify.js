@@ -1,6 +1,7 @@
 // Free notification channels: Web Push (browser/phone notifications) and optional email via your own SMTP.
 import * as webpush from 'web-push';
 import nodemailer from 'nodemailer';
+import { mailTestBase } from './fakeproviders.js';
 import { db, getVapidKeys, forEachLocation } from './db.js';
 import { every } from './autopilot.js';
 import { pushKindOf, pushKindAlways, holdForQuiet } from './pushchoices.js';
@@ -72,14 +73,16 @@ const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
 const mailer = SMTP_HOST && SMTP_USER && SMTP_PASS
   ? nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT || 587), secure: Number(SMTP_PORT) === 465, auth: { user: SMTP_USER, pass: SMTP_PASS } })
   : null;
-export const emailEnabled = () => Boolean(mailer);
+/** Email can go out: SMTP is set up, or (tests only) the fake mail server override in fakeproviders.js is on. */
+export const emailEnabled = () => Boolean(mailer) || Boolean(mailTestBase());
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export async function emailGuest(to, { businessName, subject, message, link, accent = '#ffb020', button = 'Open my buzzer', unsubscribe = null }) {
-  if (!mailer || !to) return { ok: false };
-  await mailer.sendMail({
-    from: SMTP_FROM || `"${businessName.replace(/"/g, '')}" <${SMTP_USER}>`,
+  const fake = mailTestBase();
+  if ((!mailer && !fake) || !to) return { ok: false };
+  const mail = {
+    from: SMTP_FROM || `"${businessName.replace(/"/g, '')}" <${SMTP_USER || 'test@localhost'}>`,
     to,
     subject: `${businessName}: ${subject}`,
     text: `${message}\n\n${button}: ${link}${unsubscribe ? `\n\nNo longer want offers? Unsubscribe: ${unsubscribe}` : ''}`,
@@ -88,6 +91,14 @@ export async function emailGuest(to, { businessName, subject, message, link, acc
       <p><a href="${esc(link)}" style="display:inline-block;background:${esc(accent)};color:#1a1406;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">${esc(button)}</a></p>
       <p style="color:#888;font-size:12px">${esc(businessName)}${unsubscribe ? ` · <a href="${esc(unsubscribe)}" style="color:#888">Unsubscribe from offers</a>` : ''}</p></div>`,
     ...(unsubscribe ? { headers: { 'List-Unsubscribe': `<${unsubscribe}>` } } : {}),
-  });
+  };
+  if (fake) {
+    // TEST ONLY: the contract test's fake mail server (fakeproviders.js)
+    const r = await fetch(`${fake}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.MAIL_API_KEY}` },
+      body: JSON.stringify(mail), signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`The test mail server answered ${r.status}`);
+    return { ok: true };
+  }
+  await mailer.sendMail(mail);
   return { ok: true };
 }

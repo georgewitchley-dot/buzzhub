@@ -5,7 +5,7 @@ package server
 // po_lines.cost_cents per unit and received_qty), the supplier's average change weighted by spend, what it costs a
 // month at the volume bought in the period, flagged above the price_creep_pct setting (default 5, 0 = off).
 // GET /suppliers/price-creep?days=90 (managers; 7-365, default 90). alertedAt per supplier: when owners and managers
-// were last told (price_creep_alerts).
+// were last told (price_creep_alerts); askedOn: the day a manager last emailed the supplier about its prices.
 // Alert (autopilot job "price creep", checked every hour, acts on Mondays from 9:00 in the business time zone): every
 // supplier flagged over the last 90 days that nobody was told about in the last 30 days gets one phone alert to owners
 // and managers with the plain text (push tag price-creep-<supplier id>), audited (supplier.price_creep), remembered in
@@ -236,6 +236,11 @@ func (c *C) priceCreep(days int) (M, error) {
 		if err != nil {
 			return nil, err
 		}
+		// askedOn: the day a manager last emailed this supplier about its prices (pricequestion.go), or null
+		asked, err := c.Val(`SELECT MAX(asked_on) d FROM supplier_price_questions WHERE supplier_id = ?`, s.id)
+		if err != nil {
+			return nil, err
+		}
 		var menu []priceCreepPlate
 		if flagged {
 			if menu, err = c.priceCreepMenu(deltas, deltaOrder); err != nil {
@@ -250,7 +255,7 @@ func (c *C) priceCreep(days int) (M, error) {
 			menuItems = append(menuItems, m.view())
 		}
 		outs = append(outs, supOut{M{"supplierId": s.id, "name": s.name, "items": len(ls), "compared": compared, "upCount": upCount, "avgPct": avg,
-			"extraCentsPerMonth": extraCents, "flagged": flagged, "text": text, "lines": ls, "alertedAt": alerted,
+			"extraCentsPerMonth": extraCents, "flagged": flagged, "text": text, "lines": ls, "alertedAt": alerted, "askedOn": asked,
 			"cheaperCount": cheaperCount, "menuItems": menuItems, "menuCount": len(menu)}, flagged, avg, s.name, s.id, menu})
 	}
 	sort.SliceStable(outs, func(i, j int) bool {
