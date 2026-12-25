@@ -180,6 +180,10 @@ func (a *App) registerCatQuote(rt *router) {
 			return err
 		}
 		c.W.Header().Set("Cache-Control", "no-store")
+		// what the client saw is kept to show "What changed since you last looked"; signed-in staff are not recorded
+		if err := c.quoteseenSeen(x["id"], v, !c.quoteseenIsStaff()); err != nil {
+			return err
+		}
 		return c.JSON(v)
 	}, a.publicLim())
 	rt.pub("POST /api/catering-quote/{token}/accept", func(c *C) error {
@@ -246,6 +250,9 @@ func (a *App) registerCatQuote(rt *router) {
 		}
 		v, err := c.catquotePublic(y)
 		if err != nil {
+			return err
+		}
+		if err := c.quoteseenAccepted(x["id"], v); err != nil {
 			return err
 		}
 		return c.JSON(v)

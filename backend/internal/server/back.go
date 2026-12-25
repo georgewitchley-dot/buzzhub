@@ -1032,6 +1032,18 @@ func (a *App) registerBack(rt *router) {
 			return err
 		}
 		c.Notify("menu")
+		// lines paid above a price agreed with the supplier (supplierscore.go) are flagged on the answer
+		over, err := c.G("overContractAnswer", po["id"])
+		if err != nil {
+			return err
+		}
+		if m, ok := over.(M); ok {
+			out := M{"ok": true}
+			for k, v := range m {
+				out[k] = v
+			}
+			return c.JSON(out)
+		}
 		return c.OK()
 	})
 	rt.staff("POST /purchase-orders/{id}/cancel", "manager", func(c *C) error {

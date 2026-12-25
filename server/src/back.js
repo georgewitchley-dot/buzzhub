@@ -299,7 +299,9 @@ export function registerBack({ app, staff, h }) {
       }
       db.prepare("UPDATE purchase_orders SET status = 'received', received_at = datetime('now') WHERE id = ?").run(po.id);
     })();
-    audit(req.user, 'po.receive', `PO ${po.id}`, clientIp(req)); notifyStaff('menu'); res.json({ ok: true });
+    audit(req.user, 'po.receive', `PO ${po.id}`, clientIp(req)); notifyStaff('menu');
+    // lines paid above a price agreed with the supplier (supplierscore.js) are flagged on the answer
+    res.json({ ok: true, ...(h.overContractAnswer ? h.overContractAnswer(po.id) : {}) });
   });
   staff.post('/purchase-orders/:id/cancel', mgr, (req, res) => {
     db.prepare("UPDATE purchase_orders SET status = 'cancelled' WHERE id = ? AND status IN ('draft','sent')").run(idParam(req)); res.json({ ok: true });

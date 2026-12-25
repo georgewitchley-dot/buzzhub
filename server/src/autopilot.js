@@ -223,6 +223,7 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.salesTaxDue ? h.salesTaxDue() : []) add(`salestax-${x.period}`, x.late ? 'urgent' : 'soon', x.title, x.text, now, 'sales/tax');
     for (const x of h.templateAutoSkipped ? h.templateAutoSkipped() : []) add(`template-auto-${x.id}`, 'soon', x.title, x.detail, now, 'store');
     for (const x of h.equipClaimsStale ? h.equipClaimsStale() : []) add(`eq-claim-${x.id}`, 'soon', x.title, x.detail, now, 'store');
+    for (const x of h.overContractRecent ? h.overContractRecent() : []) add(`over-contract-${x.poId}`, 'soon', `${x.supplier} charged more than agreed`, `${x.text} See Purchasing, Supplier contracts.`, now, 'store');
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {
       add('drawer', 'info', `Last cash drawer was ${cl.drawer.diffCents > 0 ? 'over' : 'short'} ${money(Math.abs(cl.drawer.diffCents))}`, 'Check the count in Cash.', iso(cl.drawer.closedAt), 'store');
     }

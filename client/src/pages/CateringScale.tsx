@@ -462,6 +462,9 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
         {!done && <><button className="btn sm ghost" style={{ padding: '0 4px', height: 20 }} title="Give the client more time from today" onClick={() => renew(h)}>Renew</button>
           <button className="btn sm ghost" style={{ padding: '0 4px', height: 20 }} title="Pick the last day the client can accept" onClick={() => validTo(h)}>Change date</button></>}
         {h.quoteFollowupAt && <div className="dim">{h.quoteFollowupEmailed ? 'Reminder emailed to the client' : 'Not accepted yet; owners were told'}</div>}</div>}
+      {h.priceCents !== null && !['released', 'expired'].includes(h.status) && (h.quoteViewedOn
+        ? <div className="dim" style={{ fontSize: 12 }}>Client last looked at the quote {dayName(h.quoteViewedOn)}{h.quoteViews > 1 ? ` (${h.quoteViews} times)` : ''}</div>
+        : h.quoteSentOn ? <div className="dim" style={{ fontSize: 12 }}>Client has not opened the quote link yet</div> : null)}
       {h.timesBooked > 1 && <span className="chip" style={{ fontSize: 11.5 }} title="Counts this event and the times it was booked again">Booked {h.timesBooked} times</span>}
       {!done && <label className="row dim" style={{ fontSize: 12, gap: 4 }} title="When it shows on the kitchen's prep list"><input type="checkbox" checked={h.prepDayBefore} onChange={(e) => prepDay(h, e.target.checked)} />Prep the day before</label>}</td>
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
