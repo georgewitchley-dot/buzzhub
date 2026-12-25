@@ -108,6 +108,10 @@ sent emails log with the fake answering 500 to check failed emails and "try agai
 the supplier order email's "Please deliver by" and the warranty claim reminders to the vendor (a failed send is not
 counted).
 
+`contract_lane_c19.py` does the same on `127.0.0.1:18422` (`FAKE_MAIL_PORT`; `run_all.sh` passes `FAKE_MAIL_PORT_C19`):
+the supplier order spreadsheet attached to the order email, and the weekly report by email (failed sends tried again,
+at most 3 times).
+
 ## When a check fails
 
 The Node server is live, so it is the reference: normally the Go side is changed to match. If Node

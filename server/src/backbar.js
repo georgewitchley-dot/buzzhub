@@ -6,6 +6,7 @@ import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, cu
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
 import { heldQty } from './caterhold.js';
+import { deliveryFrom, setDefaultExpected } from './supdelivery.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -310,7 +311,9 @@ export function registerBackbar({ app, staff, h }) {
   staff.get('/standing-orders', mgr, (req, res) => {
     const today = localToday();
     res.json(db.prepare('SELECT x.*, s.name supplier FROM standing_orders x LEFT JOIN suppliers s ON s.id = x.supplier_id WHERE x.active = 1 ORDER BY x.dow, x.name, x.id').all().map((x) => ({
-      id: x.id, supplierId: x.supplier_id, supplier: x.supplier || '', name: x.name, dow: x.dow, mode: x.mode, notes: x.notes || '', lastRun: x.last_run || null, nextRun: nextRun(x, today), lines: linesFor(x) })));
+      id: x.id, supplierId: x.supplier_id, supplier: x.supplier || '', name: x.name, dow: x.dow, mode: x.mode, notes: x.notes || '', lastRun: x.last_run || null, nextRun: nextRun(x, today), lines: linesFor(x),
+      // round 61: the delivery day an order placed on the next run arrives (supdelivery.js), null without delivery days
+      arrivesOn: deliveryFrom(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(x.supplier_id), nextRun(x, today)) })));
   });
   staff.post('/standing-orders', mgr, (req, res) => {
     const b = parse(soSchema, req.body); checkSo(b);
@@ -332,6 +335,7 @@ export function registerBackbar({ app, staff, h }) {
       for (const l of lines) db.prepare('INSERT INTO po_lines (po_id, ingredient_id, qty, cost_cents) VALUES (?,?,?,?)').run(poId, l.ingredientId, l.qty, l.costCents);
       db.prepare('UPDATE standing_orders SET last_run = ? WHERE id = ?').run(localToday(), x.id);
     })();
+    setDefaultExpected(poId); // round 61: the supplier's next delivery day
     notifyStaff('purchasing');
     return { poId, lines: lines.length };
   };

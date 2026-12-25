@@ -11,6 +11,7 @@ import { heldMap } from './caterhold.js';
 import { reportExtras, extrasText } from './otweeks.js';
 import { warrantyFields, warrantyRepairText } from './warranty.js';
 import { equipReplaceFields, replaceSweep, claimsFor } from './equipcare.js';
+import { setDefaultExpected } from './supdelivery.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -183,6 +184,7 @@ export function autoReorder(userId = null) {
       for (const l of lines) db.prepare('INSERT INTO po_lines (po_id, ingredient_id, qty, cost_cents) VALUES (?,?,?,?)').run(id, l.g.id, l.qty, l.g.cost_cents);
       return id;
     })();
+    setDefaultExpected(pid); // round 61: the supplier's next delivery day (supdelivery.js)
     made.push({ poId: pid, supplierId: Number(sid), items: lines.map((l) => `${l.qty} ${l.g.unit} ${l.g.name}`) });
   }
   if (made.length) {
@@ -355,8 +357,11 @@ export function registerOwner({ app, staff, io, h }) {
 
   /* ===== weekly owner report ===== */
   staff.get('/weekly-report', owner, (req, res) => { const w = /^\d{4}-\d{2}-\d{2}$/.test(req.query.week || '') ? req.query.week : lastMonday(); const r = weeklyReport(w); res.json({ ...r, text: reportText(r) }); });
-  async function sendReport(week) {
-    const s = getSettings(); const r = weeklyReport(week); const text = reportText(r); const to = (s.report_email || '').split(',').map((x) => x.trim()).filter(Boolean);
+  async function sendReport(week, auto = false) {
+    const s = getSettings(); const r = weeklyReport(week); const text = reportText(r);
+    // round 61: on Mondays, an address that gets the weekly report by email with its spreadsheet (weeklymail.js) is not sent this one too
+    const covered = auto && s.weekly_report_mail === '1' ? (s.weekly_report_emails || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean) : [];
+    const to = (s.report_email || '').split(',').map((x) => x.trim()).filter(Boolean).filter((x) => !covered.includes(x.toLowerCase()));
     let emailed = 0;
     if (to.length && emailEnabled()) for (const addr of to) { const x = await emailGuest(addr, { kind: 'weekly-report', businessName: s.business_name, subject: `${s.business_name}: weekly report, ${r.from} to ${r.to}`, message: text, accent: s.accent, button: 'Open the command center', link: process.env.PUBLIC_URL || '' }).catch(() => ({ ok: false })); if (x?.ok) emailed += 1; }
     await pushToUsers(['owner'], { title: `${s.business_name}: last week ${fmt(r.now.salesCents)}`, body: `${r.changePct !== null ? `${r.changePct >= 0 ? '+' : ''}${r.changePct}% vs the week before. ` : ''}Labor ${r.now.laborPct ?? 'n/a'}%. Tap for the full report.`, tag: 'weekly', url: '/report' }).catch(() => {});
@@ -437,7 +442,7 @@ export function registerOwner({ app, staff, io, h }) {
     // auto reorder, at most every 2 hours during the day
     if (s.auto_reorder === '1' && hm >= '06:00' && hm <= '22:00' && once(`ar:${today}:${Math.floor(Number(hm.slice(0, 2)) / 2)}`)) autoReorder();
     // weekly owner report on Monday at the chosen hour
-    if (s.weekly_report === '1' && localDow() === 1 && Number(hm.slice(0, 2)) >= Number(s.weekly_report_hour || 8) && once(`wr:${today}`)) await sendReport(lastMonday());
+    if (s.weekly_report === '1' && localDow() === 1 && Number(hm.slice(0, 2)) >= Number(s.weekly_report_hour || 8) && once(`wr:${today}`)) await sendReport(lastMonday(), true);
     // stale table calls clear themselves
     db.prepare("UPDATE table_calls SET ack_at = datetime('now') WHERE ack_at IS NULL AND at < datetime('now','-30 minutes')").run();
   }));

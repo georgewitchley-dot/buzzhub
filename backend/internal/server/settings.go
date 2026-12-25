@@ -441,6 +441,8 @@ var settingsFields = []field{
 	{"equipment_life_years", valid.Coerce().Int().Min(0).Max(50)},
 	{"accountant_email", valid.String().Trim().Max(200).Refine(func(v string) bool { return v == "" || looseEmail.MatchString(v) }, "Enter one email address")},
 	{"accountant_pack", valid.Enum("0", "1")},
+	{"weekly_report_emails", valid.String().Trim().Max(600).Refine(weeklymailEmailsOK, "Enter up to 5 email addresses separated by commas")},
+	{"weekly_report_mail", valid.Enum("0", "1")},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
@@ -527,6 +529,11 @@ func (a *App) putSettings(c *C) error {
 	for _, k := range []string{"accountant_email", "accountant_pack"} {
 		if v, ok := kv[k]; ok && v != before[k] && c.U.Role != "owner" {
 			return forbidden("Only the owner can change the accountant summary")
+		}
+	}
+	for _, k := range []string{"weekly_report_emails", "weekly_report_mail"} {
+		if v, ok := kv[k]; ok && v != before[k] && c.U.Role != "owner" {
+			return forbidden("Only the owner can change the weekly report email")
 		}
 	}
 	if err := c.Tx.SetSettings(c.Ctx, kv); err != nil {

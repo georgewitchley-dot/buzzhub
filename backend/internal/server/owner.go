@@ -456,7 +456,7 @@ func (c *C) ownerLastMonday() string {
 	return ownerAddDays(t, float64(-((dow(t)+6)%7)-7))
 }
 
-func (c *C) ownerSendReport(week string) (M, error) {
+func (c *C) ownerSendReport(week string, auto bool) (M, error) {
 	s := c.S()
 	r, err := c.ownerWeeklyReport(week)
 	if err != nil {
@@ -464,10 +464,19 @@ func (c *C) ownerSendReport(week string) (M, error) {
 	}
 	text := ownerReportText(r)
 	emailed := 0
+	// round 61: on Mondays, an address that gets the weekly report by email with its spreadsheet (weeklymail.go) is not sent this one too
+	covered := map[string]bool{}
+	if auto && s["weekly_report_mail"] == "1" {
+		for _, x := range strings.Split(s["weekly_report_emails"], ",") {
+			if x = strings.ToLower(strings.TrimSpace(x)); x != "" {
+				covered[x] = true
+			}
+		}
+	}
 	if emailEnabled() {
 		for _, addr := range strings.Split(s["report_email"], ",") {
 			addr = strings.TrimSpace(addr)
-			if addr == "" {
+			if addr == "" || covered[strings.ToLower(addr)] {
 				continue
 			}
 			ok, err := emailGuest(addr, emailMsg{Kind: "weekly-report", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("%s: weekly report, %s to %s", s["business_name"], r["from"], r["to"]), Message: text, Accent: s["accent"], Button: "Open the command center", Link: c.a.cfg.PublicURL})
@@ -625,6 +634,10 @@ func (c *C) ownerAutoReorder(userID any) ([]any, error) {
 				return nil, err
 			}
 			items = append(items, fmt.Sprintf("%s %s %s", fmtJSNum(l.qty), str(l.g["unit"]), str(l.g["name"])))
+		}
+		// round 61: the supplier's next delivery day (supdelivery.go)
+		if _, err := c.supdeliverySetDefault(res.LastID); err != nil {
+			return nil, err
 		}
 		made = append(made, M{"poId": res.LastID, "supplierId": sid, "items": items})
 	}
@@ -1316,7 +1329,7 @@ func (a *App) registerOwner(rt *router) {
 		if !ownerDateRx.MatchString(w) {
 			w = c.ownerLastMonday()
 		}
-		r, err := c.ownerSendReport(w)
+		r, err := c.ownerSendReport(w, false)
 		if err != nil {
 			return err
 		}
@@ -1729,7 +1742,7 @@ func (a *App) registerOwner(rt *router) {
 				return err
 			}
 			if first {
-				if _, err := c.ownerSendReport(c.ownerLastMonday()); err != nil {
+				if _, err := c.ownerSendReport(c.ownerLastMonday(), true); err != nil {
 					return err
 				}
 			}

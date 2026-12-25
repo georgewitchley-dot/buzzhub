@@ -72,9 +72,9 @@ export function Insights() {
 /* ================= Purchasing: ingredients, recipes, suppliers, orders ================= */
 function IngredientModal({ ing, suppliers, currency, onClose }: { ing?: any; suppliers?: any; currency?: any; onClose?: any; }) {
   const toast = useToast();
-  const [f, setF] = useState(ing ? { name: ing.name, unit: ing.unit, cost: (ing.cost_cents / 100).toFixed(2), low: String(ing.low_raw ?? ing.lowMark ?? 0), par: ing.par ?? '', supplierId: ing.supplier_id || '', track: ing.stock !== null } : { name: '', unit: 'each', cost: '', low: '0', par: '', supplierId: '', track: true });
+  const [f, setF] = useState(ing ? { name: ing.name, unit: ing.unit, cost: (ing.cost_cents / 100).toFixed(2), low: String(ing.low_raw ?? ing.lowMark ?? 0), par: ing.par ?? '', supplierId: ing.supplier_id || '', track: ing.stock !== null, code: ing.supplier_code || '' } : { name: '', unit: 'each', cost: '', low: '0', par: '', supplierId: '', track: true, code: '' });
   const save = async () => {
-    const body = { name: f.name, unit: f.unit, costCents: r2(num(f.cost) * 100), low: num(f.low), par: f.par === '' ? null : num(f.par), supplierId: f.supplierId ? Number(f.supplierId) : null, track: f.track };
+    const body = { name: f.name, unit: f.unit, costCents: r2(num(f.cost) * 100), low: num(f.low), par: f.par === '' ? null : num(f.par), supplierId: f.supplierId ? Number(f.supplierId) : null, track: f.track, supplierCode: f.code || '' };
     try { await api(ing ? `/staff/ingredients/${ing.id}` : '/staff/ingredients', { method: ing ? 'PUT' : 'POST', body }); onClose(); } catch (e) { toast(e.message, 'err'); }
   };
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -84,6 +84,7 @@ function IngredientModal({ ing, suppliers, currency, onClose }: { ing?: any; sup
         <label className="field" style={{ width: 120 }}><span>Counted in</span><input className="input" value={f.unit} onChange={set('unit')} maxLength={12} placeholder="each, lb, oz" /></label></div>
       <div className="row"><label className="field grow"><span>Cost per {f.unit || 'unit'} ({currency})</span><input className="input" inputMode="decimal" value={f.cost} onChange={set('cost')} /></label>
         <label className="field grow"><span>Supplier</span><select className="input" value={f.supplierId} onChange={set('supplierId')}><option value="">None</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label></div>
+      {f.supplierId && <label className="field"><span>Supplier's item code (optional)</span><input className="input" value={f.code} onChange={set('code')} maxLength={40} placeholder="Goes on the order spreadsheet" /></label>}
       <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.track} onChange={(e) => setF({ ...f, track: e.target.checked })} />Track how much is on hand</label>
       {f.track && <div className="row"><label className="field grow"><span>Warn me at</span><input className="input" inputMode="decimal" value={f.low} onChange={set('low')} /></label>
         <label className="field grow"><span>Order up to (optional)</span><input className="input" inputMode="decimal" value={f.par} onChange={set('par')} /></label></div>}
@@ -114,16 +115,23 @@ function RecipeModal({ item, ingredients, currency, onClose }: { item?: any; ing
     </Modal>
   );
 }
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const niceDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 function SupplierModal({ sup, onClose }: { sup?: any; onClose?: any; }) {
   const toast = useToast();
-  const [f, setF] = useState(sup || { name: '', email: '', phone: '', notes: '' });
-  const save = async () => { try { await api(sup ? `/staff/suppliers/${sup.id}` : '/staff/suppliers', { method: sup ? 'PUT' : 'POST', body: { name: f.name, email: f.email || '', phone: f.phone || undefined, notes: f.notes || undefined } }); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  const [f, setF] = useState(sup ? { ...sup, days: sup.deliveryDays || [], lead: String(sup.leadDays ?? 1), csv: sup.attachCsv !== false } : { name: '', email: '', phone: '', notes: '', days: [], lead: '1', csv: true });
+  const save = async () => { try { await api(sup ? `/staff/suppliers/${sup.id}` : '/staff/suppliers', { method: sup ? 'PUT' : 'POST', body: { name: f.name, email: f.email || '', phone: f.phone || undefined, notes: f.notes || undefined, deliveryDays: f.days, leadDays: Number(f.lead) || 0, attachCsv: f.csv } }); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  const toggleDay = (i) => setF({ ...f, days: f.days.includes(i) ? f.days.filter((x) => x !== i) : [...f.days, i].sort() });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   return (
     <Modal title={sup ? `Edit ${sup.name}` : 'Add a supplier'} onClose={onClose} width={480}>
       <label className="field"><span>Name</span><input className="input" value={f.name} onChange={set('name')} maxLength={60} /></label>
       <div className="row"><label className="field grow"><span>Email for orders</span><input className="input" type="email" value={f.email || ''} onChange={set('email')} /></label><label className="field grow"><span>Phone</span><input className="input" value={f.phone || ''} onChange={set('phone')} /></label></div>
-      <label className="field"><span>Notes</span><input className="input" value={f.notes || ''} onChange={set('notes')} maxLength={200} placeholder="Delivers Tue and Fri, order by 2 PM" /></label>
+      <label className="field"><span>Notes</span><input className="input" value={f.notes || ''} onChange={set('notes')} maxLength={200} placeholder="Order by 2 PM" /></label>
+      <div className="field"><span>Delivery days</span><div className="row wrap" style={{ gap: 6 }}>{WEEKDAYS.map((d, i) => <button key={d} type="button" className={`chip${f.days.includes(i) ? ' teal' : ''}`} aria-pressed={f.days.includes(i)} onClick={() => toggleDay(i)}>{d}</button>)}</div></div>
+      <label className="field"><span>Days from ordering to the earliest delivery</span><select className="input" value={f.lead} onChange={set('lead')}>{Array.from({ length: 15 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'Same day' : i === 1 ? '1 day' : `${i} days`}</option>)}</select></label>
+      <span className="dim" style={{ fontSize: 12.5 }}>{f.days.length ? 'An order without an expected date gets the first delivery day that is far enough away.' : 'Pick the days they deliver and new orders get an expected date on their own.'}</span>
+      <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={f.csv} onChange={(e) => setF({ ...f, csv: e.target.checked })} />Attach the order as a spreadsheet when it is emailed</label>
       <button className="btn primary lg block" disabled={!f.name} onClick={save}>Save supplier</button>
     </Modal>
   );
@@ -135,6 +143,7 @@ function NewPoModal({ data, po, currency, onClose }: { data?: any; po?: any; cur
   const [notes, setNotes] = useState('');
   const [expectedOn, setExpectedOn] = useState('');
   const byId = Object.fromEntries(data.ingredients.map((g) => [g.id, g]));
+  const nextDelivery = data.suppliers.find((s) => String(s.id) === String(supplierId))?.nextDelivery;
   const total = lines.reduce((a, l) => a + (byId[l.ingredientId]?.cost_cents || 0) * num(l.qty), 0);
   const save = async () => { try { const r = await api('/staff/purchase-orders', { method: 'POST', body: { supplierId: Number(supplierId), notes: notes || undefined, expectedOn: expectedOn || null, lines: lines.filter((l) => l.ingredientId && num(l.qty) > 0).map((l) => ({ ingredientId: Number(l.ingredientId), qty: num(l.qty) })) } }); toast(r.unusual?.length ? `Saved as a draft. Check it before sending: ${r.unusual.map((u) => u.text).join(' ')}` : 'Order saved as a draft', 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
   return (
@@ -151,6 +160,7 @@ function NewPoModal({ data, po, currency, onClose }: { data?: any; po?: any; cur
       <button className="btn sm" onClick={() => setLines([...lines, { ingredientId: '', qty: '1' }])}>Add a line</button>
       <label className="field"><span>Notes for the supplier</span><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} /></label>
       <label className="field"><span>Expected delivery (optional)</span><input className="input" type="date" value={expectedOn} onChange={(e) => setExpectedOn(e.target.value)} /></label>
+      {!expectedOn && nextDelivery && <span className="dim" style={{ fontSize: 12.5 }}>Left empty, it is expected on their next delivery day: {niceDay(nextDelivery)}.</span>}
       <div className="totals"><div className="grand"><span>Estimated cost</span><span>{money(Math.round(total), currency)}</span></div></div>
       <button className="btn primary lg block" disabled={!supplierId} onClick={save}>Save order</button>
     </Modal>
@@ -225,7 +235,7 @@ export function Purchasing() {
                   <td style={{ textAlign: 'right' }}><button className="btn sm ghost" onClick={() => setModal({ kind: 'ing', ing: g })}>Edit</button></td></tr>
               ))}</tbody></table>
           )}
-          {d.suppliers.length > 0 && <div className="panel-b row wrap" style={{ gap: 6 }}><span className="muted">Suppliers:</span>{d.suppliers.map((s) => <button key={s.id} className="chip" onClick={() => setModal({ kind: 'sup', sup: s })}>{s.name}</button>)}</div>}
+          {d.suppliers.length > 0 && <div className="panel-b row wrap" style={{ gap: 6 }}><span className="muted">Suppliers:</span>{d.suppliers.map((s) => <button key={s.id} className="chip" onClick={() => setModal({ kind: 'sup', sup: s })} title={s.nextDelivery ? `Delivers ${s.deliveryDays.map((x) => WEEKDAYS[x]).join(', ')}. Next delivery ${niceDay(s.nextDelivery)}.` : undefined}>{s.name}{s.nextDelivery ? ` · next ${niceDay(s.nextDelivery)}` : ''}</button>)}</div>}
         </section>
       )}
       {tab === 'recipes' && (

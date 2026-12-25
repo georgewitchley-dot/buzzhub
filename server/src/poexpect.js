@@ -1,8 +1,8 @@
 // Round 60: expected delivery days on supplier orders. Ported to Go in backend/internal/server/poexpect.go.
 // - purchase_orders.expected_on (columns added in back.js): set with POST /purchase-orders {expectedOn} or
 //   POST /purchase-orders/:id/send {expectedOn}, changed later with PUT /purchase-orders/:id/expected {expectedOn | null}
-//   (managers; audited po.expected). Suppliers have no usual delivery days on file (standing orders only keep the day the
-//   order is placed), so there is no default: an order without a date stays without one.
+//   (managers; audited po.expected). Round 61 (supdelivery.js): an order made or sent without a date gets the supplier's
+//   next delivery day when the supplier has delivery days on file; otherwise it stays without one.
 // - The order answers add expectedOn and late (not received or cancelled, and the expected day is before today).
 // - A late order is a Needs you item ("Order #12 from Fresh Farms was due yesterday", h.poLateList) and managers and
 //   owners get one phone alert per order (tag stock-late-<id>, the "Stock and orders" kind; late_warned_at), from 8:00 in
