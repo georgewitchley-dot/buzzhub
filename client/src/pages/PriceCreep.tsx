@@ -2,7 +2,7 @@
 // on the first one in the period, the average rise weighted by spend and what it adds a month (GET /suppliers/price-creep).
 import { Fragment, useState } from 'react';
 import { api, money } from '../lib';
-import { useToast } from '../ui';
+import { Modal, useToast } from '../ui';
 import { useCC, useLive } from './CommandCenter';
 
 export function PriceCreep() {
@@ -11,7 +11,23 @@ export function PriceCreep() {
   const [d, reload] = useLive(['menu'], () => api(`/staff/suppliers/price-creep?days=${days}`), [days]);
   const [open, setOpen] = useState<number | null>(null);
   const [pct, setPct] = useState<string | null>(null);
+  // Ask a supplier about its price rises: preview the email, add a note, send (POST /suppliers/:id/price-question)
+  const [ask, setAsk] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
   if (!d) return null;
+  const preview = async (s: any, note = '') => {
+    try {
+      const p = await api(`/staff/suppliers/${s.supplierId}/price-question`, { method: 'POST', body: { preview: true, days, note: note || undefined } });
+      setAsk({ s, note, ...p });
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const sendAsk = async () => {
+    setBusy(true);
+    try {
+      const r = await api(`/staff/suppliers/${ask.s.supplierId}/price-question`, { method: 'POST', body: { days, note: ask.note || undefined } });
+      toast(`Sent to ${r.to}. Their answer comes to your email.`, 'ok'); setAsk(null); reload();
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
   const savePct = async () => {
     try {
       await api('/staff/settings', { method: 'PUT', body: { price_creep_pct: pct } });
@@ -54,11 +70,13 @@ export function PriceCreep() {
             <tr><td><b>{s.name}</b>{s.flagged && <span className="chip rose" style={{ marginLeft: 6 }}>Up more than {d.thresholdPct}%</span>}<div className="dim" style={{ fontSize: 12 }}>{s.text}</div>
               {s.menuCount > 0 && <div className="dim" style={{ fontSize: 12 }}>Makes {s.menuCount} menu item{s.menuCount === 1 ? '' : 's'} cost more to make.</div>}
               {s.cheaperCount > 0 && <div className="dim" style={{ fontSize: 12 }}>{s.cheaperCount} item{s.cheaperCount === 1 ? ' was' : 's were'} cheaper from another supplier.</div>}
-              {s.alertedAt && <div className="dim" style={{ fontSize: 11.5 }}>Owners and managers were told on {new Date(`${String(s.alertedAt).replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'short', day: 'numeric' })}.</div>}</td>
+              {s.alertedAt && <div className="dim" style={{ fontSize: 11.5 }}>Owners and managers were told on {new Date(`${String(s.alertedAt).replace(' ', 'T')}Z`).toLocaleDateString([], { month: 'short', day: 'numeric' })}.</div>}
+              {s.askedOn && <div className="dim" style={{ fontSize: 11.5 }}>You asked them about it on {day(s.askedOn)}.</div>}</td>
               <td className="num">{s.upCount} of {s.compared}</td>
               <td className="num"><span className={`chip ${s.avgPct > 0 ? 'rose' : 'teal'}`}>{s.avgPct > 0 ? '+' : ''}{s.avgPct}%</span></td>
               <td className="num">{s.extraCentsPerMonth > 0 ? `${c2(s.extraCentsPerMonth)} more` : s.extraCentsPerMonth < 0 ? `${c2(-s.extraCentsPerMonth)} less` : 'No change'}</td>
-              <td style={{ textAlign: 'right' }}><button className="btn sm ghost" onClick={() => setOpen(open === s.supplierId ? null : s.supplierId)}>{open === s.supplierId ? 'Hide items' : 'See items'}</button></td></tr>
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{s.upCount > 0 && <button className="btn sm ghost" onClick={() => preview(s)}>Ask them about it</button>}
+                <button className="btn sm ghost" onClick={() => setOpen(open === s.supplierId ? null : s.supplierId)}>{open === s.supplierId ? 'Hide items' : 'See items'}</button></td></tr>
             {open === s.supplierId && <tr><td colSpan={5} style={{ padding: 0 }}>
               <table className="list"><thead><tr><th>Item</th><th>First delivery</th><th>Last delivery</th><th>Change</th><th>Times it went up</th><th>A month</th></tr></thead>
                 <tbody>{s.lines.map((l: any) => (
@@ -81,6 +99,19 @@ export function PriceCreep() {
             <input className="input" type="number" min={0} max={100} style={{ width: 70, height: 26 }} value={pct} onChange={(e) => setPct(e.target.value)} />
             <button className="btn sm primary" onClick={savePct}>Save</button><button className="btn sm ghost" onClick={() => setPct(null)}>Cancel</button></span>}
         {' '}{d.thresholdPct > 0 && <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={checkNow}>Send alerts now</button>}</div>
+      {ask && <Modal title={`Ask ${ask.s.name} about their prices`} onClose={() => setAsk(null)} width={560}>
+        <div className="stack" style={{ gap: 10 }}>
+          <div style={{ fontSize: 13.5 }}>{ask.to ? <>To: <b>{ask.to}</b></> : <span style={{ color: 'var(--bad)' }}>This supplier has no email on file. Add one in Purchasing, Suppliers, or copy the message below and send it yourself.</span>}</div>
+          <div style={{ fontSize: 13.5 }}>Subject: <b>{ask.subject}</b></div>
+          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font)', fontSize: 13.5, margin: 0, padding: 10, border: '1px solid var(--line)', borderRadius: 'var(--r-md)' }}>{ask.body}</pre>
+          <label className="field"><span>Add a line of your own (optional)</span>
+            <textarea className="input" rows={2} maxLength={500} value={ask.note} onChange={(e) => setAsk({ ...ask, note: e.target.value })} onBlur={() => preview(ask.s, ask.note)} /></label>
+          {ask.s.askedOn && <div className="dim" style={{ fontSize: 12.5 }}>You last asked them on {day(ask.s.askedOn)}. You can ask once a week.</div>}
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button className="btn ghost" onClick={() => setAsk(null)}>Cancel</button>
+            <button className="btn primary" disabled={!ask.to || busy} onClick={sendAsk}>{busy ? 'Sending…' : 'Send'}</button></div>
+        </div>
+      </Modal>}
     </section>
   );
 }

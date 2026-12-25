@@ -12,6 +12,7 @@
 //   - flagged when avgPct is more than the price_creep_pct setting (default 5, 0 = off), with plain text such as
 //     "Fresh Farms: 6 of 9 items cost more than 90 days ago, about 7% on average, about $85 more a month."
 //   - alertedAt: when owners and managers were last told about this supplier (price_creep_alerts), or null;
+//   - askedOn: the day a manager last emailed the supplier about its prices (pricequestion.js), or null;
 //   - per item cheaper {supplierId, name, unitCents, lastOn} (or null) and per supplier cheaperCount: another supplier
 //     was paid less for the same item (see cheaperElsewhere);
 //   - per flagged supplier menuItems (up to 20) and menuCount: the menu items whose recipe cost goes up because of its
@@ -97,8 +98,10 @@ export function priceCreep(days, now = Date.now()) {
           + (avgPct > 0 ? `, ${about(avgPct)} on average, ${usdT} more a month.` : less ? `, but ${less}.` : ', but about the same overall.');
     }
     const al = db.prepare('SELECT alerted_at FROM price_creep_alerts WHERE supplier_id = ?').get(s.supplierId);
+    // askedOn: the day a manager last emailed this supplier about its prices (pricequestion.js), or null
+    const asked = db.prepare('SELECT MAX(asked_on) d FROM supplier_price_questions WHERE supplier_id = ?').get(s.supplierId).d || null;
     const menu = flagged ? menuImpact(new Map(lines.filter((l) => l.up).map((l) => [l.ingredientId, l.lastCents - l.firstCents]))) : [];
-    out.push({ supplierId: s.supplierId, name: s.name, items: lines.length, compared, upCount, avgPct, extraCentsPerMonth: extraCents, flagged, text, lines, alertedAt: al ? al.alerted_at : null,
+    out.push({ supplierId: s.supplierId, name: s.name, items: lines.length, compared, upCount, avgPct, extraCentsPerMonth: extraCents, flagged, text, lines, alertedAt: al ? al.alerted_at : null, askedOn: asked,
       cheaperCount, menuItems: menu.slice(0, MENU_PER_SUPPLIER).map((m) => m.view), menuCount: menu.length, menuRaw: menu });
   }
   out.sort((a, b) => Number(b.flagged) - Number(a.flagged) || desc(a.avgPct, b.avgPct) || cmp(a.name, b.name) || a.supplierId - b.supplierId);

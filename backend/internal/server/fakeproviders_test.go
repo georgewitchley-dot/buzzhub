@@ -50,3 +50,26 @@ func TestFakeProvidersRefused(t *testing.T) {
 		t.Errorf("railway: %q", why)
 	}
 }
+
+// The test-only mail server address is ignored without the flag or without a test key, and email stays off.
+func TestFakeMailRefused(t *testing.T) {
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "RAILWAY_") || strings.HasPrefix(k, "SMTP_") {
+			t.Setenv(k, "")
+			os.Unsetenv(k)
+		}
+	}
+	t.Setenv("NODE_ENV", "")
+	t.Setenv("APP_ENV", "")
+	t.Setenv("MAIL_API_BASE", "http://127.0.0.1:18182")
+	t.Setenv("MAIL_API_KEY", "mk_test_x")
+	t.Setenv("BUZZHUB_TEST_PROVIDERS", "")
+	if b := mailTestBase(); b != "" || emailEnabled() {
+		t.Fatalf("no flag: %q %v", b, emailEnabled())
+	}
+	t.Setenv("BUZZHUB_TEST_PROVIDERS", "1")
+	t.Setenv("MAIL_API_KEY", "live_key")
+	if b := mailTestBase(); b != "" {
+		t.Fatalf("live key: %q", b)
+	}
+}

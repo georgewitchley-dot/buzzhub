@@ -603,6 +603,15 @@
   "scope": "account"
  },
  {
+  "run": "equipment warranty",
+  "key": "equipment-warranty",
+  "name": "Warranty ending soon",
+  "desc": "Tells owners and managers once, a month before a machine's warranty ends, so anything wrong gets fixed for free.",
+  "every": "1h",
+  "group": "Safety and upkeep",
+  "scope": "account"
+ },
+ {
   "run": "print.cleanup",
   "key": "print-cleanup",
   "name": "Printer queue",

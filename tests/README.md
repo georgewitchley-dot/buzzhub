@@ -88,6 +88,15 @@ that can't go out twice) works the same way with its own fake on `127.0.0.1:1814
 logged) on a production or Railway server, with live keys, or for any address other than localhost /
 127.0.0.1: see `server/src/fakeproviders.js`.
 
+`contract_lane_c16.py` runs a fake mail server on `127.0.0.1:18182` (`FAKE_MAIL_PORT`) and checks that
+emails really go out (the catering quote follow-up, the "How did we do?" email, the review ask, and asking
+a supplier about a price rise). Both servers must be started with the TEST-ONLY mail override
+`BUZZHUB_TEST_PROVIDERS=1 MAIL_API_KEY=mk_test_fake MAIL_API_BASE=http://127.0.0.1:18182`; `run_all.sh`
+does that for that file. Every email (`emailGuest`) is then posted as JSON (`from`, `to`, `subject`,
+`text`, `html`) to `<MAIL_API_BASE>/send` instead of going through SMTP. Same guards as the payment
+override: ignored (and logged) without `BUZZHUB_TEST_PROVIDERS=1`, on a production or Railway server,
+without a `mk_test_` key, or for any address other than localhost / 127.0.0.1.
+
 ## When a check fails
 
 The Node server is live, so it is the reference: normally the Go side is changed to match. If Node

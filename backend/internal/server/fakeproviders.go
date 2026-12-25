@@ -63,12 +63,16 @@ func providerBase(envName, real string, sandbox bool) string {
 		return v.(string)
 	}
 	base := real
+	area, what := "payments", "payment calls"
+	if envName == "MAIL_API_BASE" {
+		area, what = "mail", "emails"
+	}
 	if why := fakeProvidersRefusal(sandbox, raw); why != "" {
-		log.Printf("[payments] %s is ignored: %s.", envName, why)
+		log.Printf("[%s] %s is ignored: %s.", area, envName, why)
 	} else {
 		u, _ := url.Parse(raw)
 		base = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
-		log.Printf("[payments] TEST MODE: %s sends payment calls to %s.", envName, base)
+		log.Printf("[%s] TEST MODE: %s sends %s to %s.", area, envName, what, base)
 	}
 	if v, loaded := fakeProvidersSeen.LoadOrStore(key, base); loaded {
 		return v.(string)
@@ -79,4 +83,14 @@ func providerBase(envName, real string, sandbox bool) string {
 // stripeAPIBase is https://api.stripe.com, or the test override above.
 func stripeAPIBase() string {
 	return providerBase("STRIPE_API_BASE", "https://api.stripe.com", strings.HasPrefix(os.Getenv("STRIPE_SECRET_KEY"), "sk_test_"))
+}
+
+// mailTestBase (round 58, TEST ONLY): MAIL_API_BASE (e.g. http://127.0.0.1:18182) sends every email (emailGuest) as JSON
+// to <base>/send on the contract test's fake mail server instead of SMTP. Same checks as above, with a test key
+// (MAIL_API_KEY starting with mk_test_). Otherwise "" (ignored, logged once) and email works as before.
+func mailTestBase() string {
+	if strings.TrimSpace(os.Getenv("MAIL_API_BASE")) == "" {
+		return ""
+	}
+	return providerBase("MAIL_API_BASE", "", strings.HasPrefix(os.Getenv("MAIL_API_KEY"), "mk_test_"))
 }

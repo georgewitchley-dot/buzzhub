@@ -22,6 +22,12 @@ for f in contract_*.py; do
     echo "$t: $(FAKE_PAY_PORT=$FPP python3 $f 2>&1 | tail -1)"
     continue
   fi
+  if [ "$t" = lane_c16 ]; then  # both servers send every email to the test's fake mail server (test-only override)
+    FMP=${FAKE_MAIL_PORT:-18182}
+    BUZZHUB_TEST_PROVIDERS=1 MAIL_API_KEY=mk_test_fake MAIL_API_BASE=http://127.0.0.1:$FMP ./fresh.sh || { echo "$t: setup failed"; continue; }
+    echo "$t: $(FAKE_MAIL_PORT=$FMP python3 $f 2>&1 | tail -1)"
+    continue
+  fi
   if [ "$t" = seed ]; then
     for b in restaurant cafe service; do
       ./empty.sh || { echo "seed $b: setup failed"; continue; }

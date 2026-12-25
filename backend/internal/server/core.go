@@ -15,7 +15,7 @@ import (
 )
 
 func emailEnabled() bool {
-	return os.Getenv("SMTP_HOST") != "" && os.Getenv("SMTP_USER") != "" && os.Getenv("SMTP_PASS") != ""
+	return (os.Getenv("SMTP_HOST") != "" && os.Getenv("SMTP_USER") != "" && os.Getenv("SMTP_PASS") != "") || mailTestBase() != ""
 }
 
 /* ---------- first-run setup ---------- */
