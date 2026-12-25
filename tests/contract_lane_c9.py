@@ -107,7 +107,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r.append(st)                                               # 14
     slug = SLUG[lab] = d.get('slug')
     sj = jar + '_up'
-    subprocess.run(['cp', jar, sj])
+    subprocess.run(['cp', jarpath(jar), jarpath(sj)])
     r.append(C('POST', '/locations/switch', {'slug': slug}, j=sj)[0])                                         # 15
     r.append(C('PUT', '/settings', {'payroll_week_start': 1, 'labor_target_pct': 28, 'ot_weekly_hours': 40}, j=sj)[0])  # 16
     for t in ('orders', 'order_items', 'shifts', 'schedule', 'premium_days', 'ot_requests', 'void_log', 'refunds'):

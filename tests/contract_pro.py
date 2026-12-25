@@ -37,7 +37,7 @@ for base, jar, cjar, lab in [(N, JN, CN, 'node'), (G, JG, CG, 'go')]:
     # deposits (customer side)
     o['depNoCustomer'] = call(base, 'POST', '/api/c/bookings/1/deposit', {})
     o['confirmNoCustomer'] = call(base, 'POST', '/api/c/deposit/confirm', {})
-    subprocess.run(['rm', '-f', cjar])
+    subprocess.run(['rm', '-f', jarpath(cjar)])
     c, d = call(base, 'POST', '/api/c/register', {'name': 'CT Cust', 'email': f'ct-{lab}-{uniq}@example.com', 'password': 'correct horse battery 9'}, jar=cjar)
     check(f'{lab}: customer signs up', c == 200, (c, d))
     o['dep'] = call(base, 'POST', '/api/c/bookings/1/deposit', {}, jar=cjar)

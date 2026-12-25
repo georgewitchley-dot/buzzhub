@@ -91,3 +91,14 @@ logged) on a production or Railway server, with live keys, or for any address ot
 The Node server is live, so it is the reference: normally the Go side is changed to match. If Node
 itself is wrong, fix both servers (CLAUDE.md). The deliberate differences are listed in HANDOFF.md
 section 0; don't "fix" those. Never weaken or skip a check to get green.
+
+## Writing a suite: two rules that keep it from failing now and then
+
+- **Cookie jars.** Name jars as you like (`'/tmp/j36b_n'`); `call`, `login` and `tablekit.raw` give each
+  run its own copy (`jarpath()`), so two runs of the same suite at the same time don't sign each other
+  out. If a suite runs `curl` itself, or copies, reads or removes a jar, pass the path through
+  `jarpath(jar)` too.
+- **Save times.** A time each server sets when it saves a row (`created_at`, `updated_at`, `at`,
+  `sent_at`, ...) is only the same on both servers when the two saves fall in the same second. Compare
+  its form, not its value (see "deposits after" in `contract_house.py`). To find such checks, run with
+  `CONTRACT_SPLIT_SECONDS=1`: Go then always answers in a later second than Node did just before.

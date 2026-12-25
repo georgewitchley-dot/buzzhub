@@ -1,7 +1,7 @@
 import subprocess, uuid
 from contractlib import *
 JN, JG, CJ = '/tmp/j6_n', '/tmp/j6_g', '/tmp/j6_c'
-subprocess.run(['rm', '-f', CJ])
+subprocess.run(['rm', '-f', jarpath(CJ)])
 email = f'club-{uuid.uuid4().hex[:8]}@example.com'
 c, d = call(N, 'POST', '/api/c/register', {'name': 'Club Tester', 'email': email, 'password': 'Correct-Horse-42', 'phone': '(555) 010-7788'}, jar=CJ)
 check('register customer on node', c == 200, (c, d)); cid = d['customer']['id']

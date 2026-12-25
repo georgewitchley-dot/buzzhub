@@ -67,7 +67,7 @@ both("UPDATE tables SET status = 'open', guest_id = NULL WHERE id IN (1, 2)")
 # prepay a pre-order (customer account)
 email = f'ct{uuid.uuid4().hex[:8]}@example.com'
 for base, jar, lab in [(N, CN, 'node'), (G, CG, 'go')]:
-    subprocess.run(['rm', '-f', jar])
+    subprocess.run(['rm', '-f', jarpath(jar)])
     c, d = call(base, 'POST', '/api/c/register', {'name': 'Pat Late', 'email': (lab + email), 'password': 'Sunny-Days-42!'}, jar=jar)
     check(f'{lab}: customer registered', c == 200, (c, d))
 cn = sqlite(f"SELECT id FROM customers WHERE email = 'node{email}'")[0]['id']; cg = int(pg(f"SELECT id FROM customers WHERE email = 'go{email}'"))

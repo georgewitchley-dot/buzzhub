@@ -60,7 +60,7 @@ check('feedback audit the same', [list(r) for r in node_sql(q)] == pg_sql(q), (n
 mail = f'ct{uuid.uuid4().hex[:8]}@example.com'
 cn, cg = '/tmp/j3c_n', '/tmp/j3c_g'
 for base, jar in [(N, cn), (G, cg)]:
-    subprocess.run(['rm', '-f', jar])
+    subprocess.run(['rm', '-f', jarpath(jar)])
     c, d = call(base, 'POST', '/api/c/register', {'name': 'Loyal Tester', 'email': mail, 'password': 'Very-good-pass-123'}, jar=jar)
     check(f'{base}: register customer', c == 200, (c, d))
 a, b = call(N, 'GET', '/api/c/loyalty', jar=cn), call(G, 'GET', '/api/c/loyalty', jar=cg)
