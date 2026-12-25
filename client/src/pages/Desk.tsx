@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Aurora from '../bits/Aurora';
-import { api, applyAccent, money } from '../lib';
+import { api, applyAccent, imageToPng, money } from '../lib';
 import { Icon, Modal, Puck, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { printPage } from '../printing';
@@ -171,10 +171,101 @@ export function Transfers() {
 }
 
 /* ================= Staff certificates ================= */
+// A phone photo of a renewed certificate is shrunk to a JPEG under the 1 MB the server takes; a PDF goes as it is.
+const renewalPhoto = async (f: File) => {
+  if (f.type === 'application/pdf') { const d = String(await fileToDataUrl(f)); if (d.length > 1_330_000) throw new Error('That PDF is too big (1 MB at most). Send a photo instead.'); return d; }
+  for (const [m, q] of [[1800, 0.8], [1400, 0.7], [1100, 0.6], [800, 0.5]] as const) { const d = await imageToPng(f, m, 'image/jpeg', q); if (d.length <= 1_300_000) return d; }
+  throw new Error('That photo is too big. Try again a little closer.');
+};
+const RENEWAL_STATUS = { pending: 'Waiting for a manager', approved: 'Approved', rejected: 'Not accepted' };
+
+/** Staff: send a photo of a renewed certificate with the new expiry date; see what happened to the last ones. */
+function SendRenewal({ mine, kinds, onClose }: { mine: any[]; kinds: string[]; onClose: () => void }) {
+  const toast = useToast();
+  const [f, setF] = useState<any>({ pick: mine[0] ? String(mine[0].id) : 'other', kind: kinds[0], expires: '', file: null });
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!f.file) { toast('Add a photo of the renewed certificate', 'err'); return; }
+    setBusy(true);
+    try {
+      const photo = await renewalPhoto(f.file);
+      const r = await api('/staff/me/certificates/renewal', { method: 'POST', body: { ...(f.pick === 'other' ? { kind: f.kind } : { certificateId: Number(f.pick) }), expires: f.expires, photo } });
+      toast(r.text, 'ok'); onClose();
+    } catch (e) { toast(e.message, 'err'); setBusy(false); }
+  };
+  return (
+    <Modal title="Send renewed certificate" onClose={onClose} width={460}>
+      <div className="stack">
+        <label className="field"><span>Which one did you renew?</span><select className="input" value={f.pick} onChange={(e) => setF({ ...f, pick: e.target.value })}>
+          {mine.map((c) => <option key={c.id} value={c.id}>{c.kind}{c.expires ? ` (ends ${c.expires})` : ''}</option>)}<option value="other">Another one</option></select></label>
+        {f.pick === 'other' && <label className="field"><span>Type</span><select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{kinds.map((k) => <option key={k}>{k}</option>)}</select></label>}
+        <label className="field"><span>New expiry date</span><input className="input" type="date" value={f.expires} onChange={(e) => setF({ ...f, expires: e.target.value })} /></label>
+        <label className="field"><span>Photo of the new certificate</span><input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setF({ ...f, file: e.target.files?.[0] || null })} /></label>
+        <span className="dim" style={{ fontSize: 12.5 }}>A manager checks it, then your certificate is updated. You get an alert either way.</span>
+        <button className="btn primary lg block" disabled={busy || !f.expires} onClick={send}>{busy ? 'Sending…' : 'Send it'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Managers: renewed certificates staff sent, with the photo, to approve or turn back with a reason. */
+function PendingRenewals() {
+  const toast = useToast();
+  const [d, reload] = useLive(['certs'], () => api('/staff/certificates/renewals'));
+  const [rej, setRej] = useState<any>(null);
+  if (!d || d.renewals.length === 0) return null;
+  const approve = (r) => api(`/staff/certificates/renewals/${r.id}/approve`, { method: 'POST', body: {} }).then((x) => { toast(x.text, 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  const reject = () => api(`/staff/certificates/renewals/${rej.id}/reject`, { method: 'POST', body: { reason: rej.reason } }).then((x) => { toast(x.text, 'ok'); setRej(null); reload(); }).catch((e) => toast(e.message, 'err'));
+  return (
+    <section className="panel" style={{ marginBottom: 18 }}>
+      <div className="panel-h"><h3 className="grow">Renewed certificates to check</h3><span className="chip amber">{d.renewals.length}</span></div>
+      <div className="panel-b stack" style={{ gap: 12 }}>
+        {d.renewals.map((r) => (
+          <div key={r.id} className="row wrap" style={{ gap: 12, alignItems: 'flex-start' }}>
+            <a href={r.photo} target="_blank" rel="noreferrer" title="Open the photo">
+              {r.isPdf ? <span className="btn sm">Open the PDF</span> : <img src={r.photo} alt={`${r.name}'s renewed ${r.kind}`} style={{ width: 120, height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line)' }} />}
+            </a>
+            <div className="grow" style={{ fontSize: 14 }}>
+              <b>{r.name}: {r.kind}</b>
+              <div className="muted">New expiry {r.expires}{r.oldExpires ? `, was ${r.oldExpires}` : ', none on file yet'}</div>
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              <button className="btn sm primary" onClick={() => approve(r)}>Approve</button>
+              <button className="btn sm ghost" onClick={() => setRej({ id: r.id, name: r.name, reason: '' })}>Reject</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {rej && (
+        <Modal title={`Turn back ${rej.name.split(' ')[0]}'s certificate`} onClose={() => setRej(null)} width={420}>
+          <label className="field"><span>Why? They see this in their alert</span><input className="input" value={rej.reason} maxLength={200} placeholder="The photo is blurry" onChange={(e) => setRej({ ...rej, reason: e.target.value })} /></label>
+          <button className="btn primary block" disabled={!rej.reason.trim()} onClick={reject}>Send it back</button>
+        </Modal>
+      )}
+    </section>
+  );
+}
+
+/** Staff: the renewed certificates they sent lately and what happened to them. */
+function MyRenewals() {
+  const [d] = useLive(['certs'], () => api('/staff/me/certificates/renewals'));
+  if (!d || d.renewals.length === 0) return null;
+  return (
+    <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Renewals you sent</h3></div>
+      <div className="panel-b stack" style={{ gap: 6 }}>{d.renewals.slice(0, 5).map((r) => (
+        <div key={r.id} className="row wrap" style={{ fontSize: 14 }}><b className="grow">{r.kind}, good until {r.expires}</b>
+          <span className={`chip ${r.status === 'approved' ? 'teal' : r.status === 'rejected' ? 'rose' : 'amber'}`}>{RENEWAL_STATUS[r.status] || r.status}</span>
+          {r.reason && <span className="muted">“{r.reason}”</span>}</div>
+      ))}</div>
+    </section>
+  );
+}
+
 export function Certificates() {
   const { can, user, reloadSettings } = useCC(); const toast = useToast();
   const [d, reload] = useLive(['certs'], () => api('/staff/certificates'));
   const [f, setF] = useState(null);
+  const [renew, setRenew] = useState(false);
   if (!d) return null;
   const save = async () => { try { const r = await api('/staff/certificates', { method: 'POST', body: { userId: f.userId ? Number(f.userId) : undefined, kind: f.kind, number: f.number || undefined, issued: f.issued || '', expires: f.expires || '' } }); if (f.file) await api(`/staff/certificates/${r.id}/photo`, { method: 'PUT', body: { dataUrl: await fileToDataUrl(f.file) } }); setF(null); reload(); } catch (e) { toast(e.message, 'err'); } };
   const toggleReq = (k) => { const next = d.required.includes(k) ? d.required.filter((x) => x !== k) : [...d.required, k]; api('/staff/settings', { method: 'PUT', body: { required_certs: JSON.stringify(next) } }).then(() => { reloadSettings?.(); reload(); }); };
@@ -185,8 +276,12 @@ export function Certificates() {
   return (
     <>
       <PageHead title="Certificates" sub="Food handler cards, alcohol server permits and other required training. Managers and the person get a reminder 30 and 7 days before one expires, and on the day.">
+        <button className="btn" onClick={() => setRenew(true)}>Send renewed certificate</button>
         <button className="btn primary" onClick={() => setF({ userId: can('manager') ? d.team[0]?.id : '', kind: d.kinds[0], number: '', issued: '', expires: '' })}>{can('manager') ? 'Add a certificate' : 'Add mine'}</button>
       </PageHead>
+      {can('manager') && <PendingRenewals />}
+      <MyRenewals />
+      {renew && <SendRenewal mine={d.certificates.filter((c) => c.user_id === user.id)} kinds={d.kinds} onClose={() => setRenew(false)} />}
       {can('manager') && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Required for everyone</h3></div><div className="panel-b row wrap" style={{ gap: 6 }}>{d.kinds.filter((k) => k !== 'Other').map((k) => <button key={k} className={`chip ${d.required.includes(k) ? 'teal' : ''}`} style={{ border: 0, cursor: 'pointer' }} aria-pressed={d.required.includes(k)} onClick={() => toggleReq(k)}>{k}</button>)}</div>
         {d.missing.length > 0 && <div className="panel-b" style={{ paddingTop: 0 }}><b className="rose-text">Missing:</b> <span className="muted">{d.missing.map((m) => `${m.name} (${m.kind})`).join(', ')}</span></div>}</section>}
       {soon.length > 0 && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3 className="grow">Expiring soon</h3><span className="muted" style={{ fontSize: 13 }}>Expired, or running out in the next 30 days</span></div>
