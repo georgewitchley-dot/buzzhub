@@ -341,7 +341,7 @@ func (a *App) registerMore(rt *router) {
 				msg += " until " + str(p["bonus_until"])
 			}
 			msg += "."
-			m := emailMsg{BusinessName: s["business_name"], Subject: "Your bonus card", Message: msg, Accent: s["accent"]}
+			m := emailMsg{Kind: "bonus-card", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Your bonus card", Message: msg, Accent: s["accent"]}
 			c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(email, m) }() })
 		}
 		last := code

@@ -28,7 +28,7 @@ the reference port of `index.js` and shows every pattern below.
 | `orderHooks.inserted/voided.push(f)` | `a.orders.inserted/voided = append(...)` |
 | `setInterval(() => forEachLocation(fn), ms)` | `a.every("name", d, func(c *C) error {...})` inside your register function |
 | `pushToGuest/pushToCustomer/pushToUsers` | `a.pushToGuest(c.Ctx, c.Tx, id, M{...})` etc. (`notify.go`) |
-| `emailGuest(to, {...})` | `emailGuest(to, emailMsg{...})` |
+| `emailGuest(to, { kind, ... })` | `emailGuest(to, emailMsg{Kind: ..., Slug: c.Slug(), ...})` (every send is logged, emaillog.go) |
 | `QRCode.toString(link, {type:'svg', margin:1})` | `qrSVG(link, 1, dark, light, highEC)` |
 | `publicBase(req)` | `c.PublicBase()` |
 | customers: `requireCustomer`, `customerFromReq` | `c.requireCustomer()`, `c.Customer()` |

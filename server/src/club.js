@@ -266,7 +266,7 @@ export function registerClub({ app, staff, h }) {
       db.prepare('UPDATE memberships SET renewal_payment_id = ? WHERE id = ?').run(pid, m.id);
       const msg = `Your ${m.plan_name} membership renews on ${m.current_until}. Tap to renew for ${fmt(m.price_cents)}.`;
       pushToCustomer(m.customer_id, { title: `${s.business_name}: time to renew`, body: msg, tag: 'renew', url: url.replace(base, '') }).catch(() => {});
-      if (emailEnabled() && m.email) emailGuest(m.email, { businessName: s.business_name, subject: `Renew your ${m.plan_name} membership`, message: msg, link: url, accent: s.accent, button: 'Renew now' }).catch(() => {});
+      if (emailEnabled() && m.email) emailGuest(m.email, { kind: 'membership-renewal', businessName: s.business_name, subject: `Renew your ${m.plan_name} membership`, message: msg, link: url, accent: s.accent, button: 'Renew now' }).catch(() => {});
     }
   }
   every('renewals', 60 * 60_000, () => forEachLocation(() => renewals().catch((e) => console.error('renewals', e.message))));
@@ -298,7 +298,7 @@ export function registerClub({ app, staff, h }) {
     const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(idParam(req)); if (!inv) throw err('Not found', 404);
     const v = view(inv, publicBase(req)); const s = getSettings(); let emailed = false;
     if (inv.email && emailEnabled()) {
-      const r = await emailGuest(inv.email, { businessName: s.business_name, subject: `${inv.status === 'draft' ? 'Quote' : 'Invoice'}: ${inv.title}`, message: `Hi ${inv.customer_name},\n\nHere is your ${inv.title} for ${fmt(v.totalCents)}${v.depositCents ? `, with a ${fmt(v.depositCents)} deposit to confirm` : ''}. Review it and pay securely at the link below.`, link: v.link, accent: s.accent, button: 'View and pay' }).catch(() => ({ ok: false }));
+      const r = await emailGuest(inv.email, { kind: 'invoice', businessName: s.business_name, subject: `${inv.status === 'draft' ? 'Quote' : 'Invoice'}: ${inv.title}`, message: `Hi ${inv.customer_name},\n\nHere is your ${inv.title} for ${fmt(v.totalCents)}${v.depositCents ? `, with a ${fmt(v.depositCents)} deposit to confirm` : ''}. Review it and pay securely at the link below.`, link: v.link, accent: s.accent, button: 'View and pay' }).catch(() => ({ ok: false }));
       emailed = r.ok;
     }
     db.prepare("UPDATE invoices SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = datetime('now') WHERE id = ?").run(inv.id);

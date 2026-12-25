@@ -59,7 +59,7 @@ export async function emailReceipt(o, to, base) {
   const lines = r.items.map((i) => `${i.qty} × ${i.name}${i.mods.length ? ` (${i.mods.join(', ')})` : ''}  ${fmt(i.cents)}`).join('\n');
   const tot = [`Subtotal ${fmt(r.subtotalCents)}`, r.discountCents ? `Discount −${fmt(r.discountCents)}` : '', `Tax ${fmt(r.taxCents)}`, r.feeCents ? `Delivery ${fmt(r.feeCents)}` : '', r.tipCents ? `Tip ${fmt(r.tipCents)}` : '', `Total ${fmt(r.totalCents)}`].filter(Boolean).join('\n');
   const tok = receiptToken(o.id);
-  const res = await emailGuest(to, { businessName: s.business_name, subject: `Receipt for order #${o.number}`, message: `Thanks for visiting!\n\n${lines}\n\n${tot}${r.proof ? `\n\nYour delivery ${r.proof.photo && r.proof.signature ? 'photo and signature are' : r.proof.photo ? 'photo is' : 'signature is'} on the receipt.` : ''}`, link: `${base}/r/${tok}`, accent: s.accent, button: 'View receipt' }).catch(() => ({ ok: false }));
+  const res = await emailGuest(to, { kind: 'receipt', businessName: s.business_name, subject: `Receipt for order #${o.number}`, message: `Thanks for visiting!\n\n${lines}\n\n${tot}${r.proof ? `\n\nYour delivery ${r.proof.photo && r.proof.signature ? 'photo and signature are' : r.proof.photo ? 'photo is' : 'signature is'} on the receipt.` : ''}`, link: `${base}/r/${tok}`, accent: s.accent, button: 'View receipt' }).catch(() => ({ ok: false }));
   return res.ok;
 }
 

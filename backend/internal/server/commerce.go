@@ -333,7 +333,7 @@ func (c *C) commerceEmailCard(code, email string, cents int64) {
 		return
 	}
 	link := c.a.cfg.PublicURL + "/gift" + commerceLQ(c)
-	msg := emailMsg{BusinessName: s["business_name"], Subject: "Your gift card", Message: fmt.Sprintf("Here's your %s gift card for $%s. Code: %s. Show this code when you pay.", s["business_name"], dollars(cents), code), Link: link, Accent: s["accent"]}
+	msg := emailMsg{Kind: "gift-card", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Your gift card", Message: fmt.Sprintf("Here's your %s gift card for $%s. Code: %s. Show this code when you pay.", s["business_name"], dollars(cents), code), Link: link, Accent: s["accent"]}
 	c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(email, msg) }() })
 }
 

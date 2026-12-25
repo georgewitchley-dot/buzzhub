@@ -115,7 +115,7 @@ export function registerFlow({ app, staff, h }) {
         const time = b.start_local.slice(11);
         const body = `You're booked tomorrow at ${time}. Want your food started the moment you sit down? Order ahead from your account.`;
         await pushToCustomer(b.customer_id, { title: `${s.business_name}: order ahead`, body, tag: `preorder-${b.id}`, url: currentSlug() === 'main' ? '/account' : `/account?l=${currentSlug()}` }).catch(() => {});
-        if (emailEnabled() && b.email) await emailGuest(b.email, { businessName: s.business_name, subject: 'Order ahead for tomorrow', message: body, link: `${process.env.PUBLIC_URL || ''}/account`, accent: s.accent }).catch(() => {});
+        if (emailEnabled() && b.email) await emailGuest(b.email, { kind: 'order-ahead', businessName: s.business_name, subject: 'Order ahead for tomorrow', message: body, link: `${process.env.PUBLIC_URL || ''}/account`, accent: s.accent }).catch(() => {});
         audit(null, 'booking.preorder_reminder', `#${b.id} ${b.name}`, null);
       }
     } catch (e) { console.error('preorder reminders', e); }

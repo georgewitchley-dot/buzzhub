@@ -196,7 +196,7 @@ func (c *C) proEmailReceipt(o store.Row, to, base string) (bool, error) {
 		}
 		extra = "\n\nYour delivery " + what + " on the receipt."
 	}
-	ok, err := emailGuest(to, emailMsg{BusinessName: s["business_name"], Subject: fmt.Sprintf("Receipt for order #%v", o["number"]), Message: "Thanks for visiting!\n\n" + strings.Join(ls, "\n") + "\n\n" + strings.Join(tot, "\n") + extra,
+	ok, err := emailGuest(to, emailMsg{Kind: "receipt", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("Receipt for order #%v", o["number"]), Message: "Thanks for visiting!\n\n" + strings.Join(ls, "\n") + "\n\n" + strings.Join(tot, "\n") + extra,
 		Link: base + "/r/" + str(tok), Accent: s["accent"], Button: "View receipt"})
 	if err != nil {
 		return false, nil

@@ -328,6 +328,7 @@ const DEFAULTS = {
   referral_enabled: '0', referral_reward_cents: '500', referral_min_cents: '1500',
   catering_quote_valid_days: '14', catering_quote_followup_days: '3',
   sales_tax_filing: 'off', sales_tax_due_day: '20',
+  accountant_email: '', accountant_pack: '0',
   recovery_enabled: '1', recovery_max_rating: '2', recovery_kind: 'pct', recovery_value: '20', recovery_days: '30', recovery_message: '',
   chat_enabled: '1', chat_quick: '["Your table is almost ready","We have your order, it will be out soon","Running about 10 minutes behind, sorry!","Come to the host stand please"]',
   business_address: '', business_phone: '', acct_map: '{}',

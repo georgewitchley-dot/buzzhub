@@ -348,7 +348,7 @@ func (c *C) crewTellCustomer(b store.Row, subject, message string) {
 		return
 	}
 	s := c.S()
-	m := emailMsg{BusinessName: s["business_name"], Subject: subject, Message: message, Accent: s["accent"], Link: os.Getenv("PUBLIC_URL") + "/event-room/" + str(b["token"]) + c.crewLocQS(), Button: "See your booking"}
+	m := emailMsg{Kind: "event-booking", Slug: c.Slug(), BusinessName: s["business_name"], Subject: subject, Message: message, Accent: s["accent"], Link: os.Getenv("PUBLIC_URL") + "/event-room/" + str(b["token"]) + c.crewLocQS(), Button: "See your booking"}
 	to := str(b["email"])
 	c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(to, m) }() })
 }

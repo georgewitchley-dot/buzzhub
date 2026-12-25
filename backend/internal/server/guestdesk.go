@@ -299,7 +299,7 @@ func (c *C) guestdeskWishSweep() error {
 		biz := s["business_name"]
 		c.a.pushToCustomer(c.Ctx, c.Tx, i64(w["customer_id"]), M{"title": biz + ": a time opened", "body": msg, "tag": fmt.Sprintf("wish-%d", i64(w["id"])), "url": "/account"})
 		if cu != nil && truthy(cu["email"]) && emailEnabled() {
-			em := emailMsg{BusinessName: biz, Subject: "A time opened at " + biz, Message: msg, Button: "Book now"}
+			em := emailMsg{Kind: "waitlist-opening", Slug: c.Slug(), BusinessName: biz, Subject: "A time opened at " + biz, Message: msg, Button: "Book now"}
 			to := str(cu["email"])
 			c.Tx.AfterCommit(func() { go func() { _, _ = emailGuest(to, em) }() })
 		}
@@ -662,7 +662,7 @@ func (a *App) registerGuestDesk(rt *router) {
 		if who == "" {
 			who = str(a["name"])
 		}
-		if _, err := emailGuest(str(a["email"]), emailMsg{BusinessName: biz, Subject: fmt.Sprintf("%s statement for %s", biz, mo),
+		if _, err := emailGuest(str(a["email"]), emailMsg{Kind: "statement", Slug: c.Slug(), BusinessName: biz, Subject: fmt.Sprintf("%s statement for %s", biz, mo),
 			Message: fmt.Sprintf("Hello %s, your house account balance is %s. Thank you for your business.", who, guestdeskMoney(bal)), Button: "Statement"}); err != nil {
 			return err
 		}

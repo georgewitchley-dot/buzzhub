@@ -217,7 +217,7 @@ export function registerCrew({ app, staff, h }) {
     const at = (t) => new Date(Date.parse(`${b.date}T00:00:00Z`) - off * 60000 + mins(t) * 60000).toISOString().replace('T', ' ').slice(0, 19);
     return db.prepare(`SELECT COALESCE(SUM(subtotal_cents - discount_cents),0) c FROM orders WHERE status <> 'void' AND table_id IN (${ids.join(',')}) AND created_at BETWEEN ? AND ?`).get(at(b.start_time), at(b.end_time)).c;
   };
-  const tellCustomer = (b, subject, message) => { if (!b.email || !emailEnabled()) return; const s = getSettings(); emailGuest(b.email, { businessName: s.business_name, subject, message, accent: s.accent, link: `${process.env.PUBLIC_URL || ''}/event-room/${b.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`, button: 'See your booking' }).catch(() => {}); };
+  const tellCustomer = (b, subject, message) => { if (!b.email || !emailEnabled()) return; const s = getSettings(); emailGuest(b.email, { kind: 'event-booking', businessName: s.business_name, subject, message, accent: s.accent, link: `${process.env.PUBLIC_URL || ''}/event-room/${b.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}`, button: 'See your booking' }).catch(() => {}); };
 
   staff.get('/rooms', mgr, (req, res) => {
     const bookings = db.prepare('SELECT * FROM room_bookings WHERE date >= ? ORDER BY date, start_time').all(addDays(localToday(), -7)).map((b) => { const v = bookingView(b); return b.date === localToday() || b.status === 'done' ? { ...v, spendCents: spendFor(b) } : v; });

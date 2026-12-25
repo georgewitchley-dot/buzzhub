@@ -193,7 +193,7 @@ func (c *C) crmSendFlow(f crmFlow, cu store.Row, s map[string]string, base strin
 		reached = 1
 	}
 	if emailEnabled() && base != "" {
-		ok, _ := emailGuest(str(cu["email"]), emailMsg{BusinessName: s["business_name"], Subject: f.label, Message: msg, Link: base + url, Accent: s["accent"], Button: "Use my offer",
+		ok, _ := emailGuest(str(cu["email"]), emailMsg{Kind: "offer", Slug: c.Slug(), BusinessName: s["business_name"], Subject: f.label, Message: msg, Link: base + url, Accent: s["accent"], Button: "Use my offer",
 			Unsubscribe: fmt.Sprintf("%s/api/unsub/%s/%s/%s?l=%s", base, slug, backJSStr(cu["id"]), c.a.crmUnsubSig(cu["id"], slug), slug)})
 		if ok {
 			reached = 1

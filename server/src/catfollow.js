@@ -41,7 +41,7 @@ export async function quoteFollowupSweep(base, today = localToday()) {
     let emailed = false;
     if (mail) {
       const link = quoteLink(x, base);
-      const r = await emailGuest(x.client_email, { businessName: s.business_name, subject: `Your quote for ${x.name}`,
+      const r = await emailGuest(x.client_email, { kind: 'catering-followup', businessName: s.business_name, subject: `Your quote for ${x.name}`,
         message: `Hi ${firstName(x)},\n\nJust checking in on your quote C-${x.id} for ${x.name} on ${dayLabel(x.event_date)}. You can see it and accept it online with the button below.${valid}\n\nQuestions? Just reply${s.business_phone ? ` or call us at ${s.business_phone}` : ''}.`,
         link, accent: s.accent, button: 'See and accept the quote' }).catch(() => ({ ok: false }));
       if (!r?.ok) continue;

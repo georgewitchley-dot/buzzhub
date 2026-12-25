@@ -351,7 +351,7 @@ export function registerOwner({ app, staff, io, h }) {
   async function sendReport(week) {
     const s = getSettings(); const r = weeklyReport(week); const text = reportText(r); const to = (s.report_email || '').split(',').map((x) => x.trim()).filter(Boolean);
     let emailed = 0;
-    if (to.length && emailEnabled()) for (const addr of to) { const x = await emailGuest(addr, { businessName: s.business_name, subject: `${s.business_name}: weekly report, ${r.from} to ${r.to}`, message: text, accent: s.accent, button: 'Open the command center', link: process.env.PUBLIC_URL || '' }).catch(() => ({ ok: false })); if (x?.ok) emailed += 1; }
+    if (to.length && emailEnabled()) for (const addr of to) { const x = await emailGuest(addr, { kind: 'weekly-report', businessName: s.business_name, subject: `${s.business_name}: weekly report, ${r.from} to ${r.to}`, message: text, accent: s.accent, button: 'Open the command center', link: process.env.PUBLIC_URL || '' }).catch(() => ({ ok: false })); if (x?.ok) emailed += 1; }
     await pushToUsers(['owner'], { title: `${s.business_name}: last week ${fmt(r.now.salesCents)}`, body: `${r.changePct !== null ? `${r.changePct >= 0 ? '+' : ''}${r.changePct}% vs the week before. ` : ''}Labor ${r.now.laborPct ?? 'n/a'}%. Tap for the full report.`, tag: 'weekly', url: '/report' }).catch(() => {});
     return { emailed, text };
   }

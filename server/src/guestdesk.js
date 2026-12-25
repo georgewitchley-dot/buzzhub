@@ -156,7 +156,7 @@ export function registerGuestDesk({ app, staff, h }) {
       if (!a.email) throw err('Add an email to this account first', 409);
       if (!emailEnabled()) throw err('Email is not set up on this server', 409);
       const bal = balanceOf(a.id);
-      await emailGuest(a.email, { businessName: biz(), subject: `${biz()} statement for ${month}`, message: `Hello ${a.contact || a.name}, your house account balance is ${money(bal)}. Thank you for your business.`, link: '', button: 'Statement' });
+      await emailGuest(a.email, { kind: 'statement', businessName: biz(), subject: `${biz()} statement for ${month}`, message: `Hello ${a.contact || a.name}, your house account balance is ${money(bal)}. Thank you for your business.`, link: '', button: 'Statement' });
       audit(req.user, 'account.statement', `${a.name} ${month}`, clientIp(req));
       res.json({ ok: true });
     } catch (e) { next(e); }
@@ -254,7 +254,7 @@ export function registerGuestDesk({ app, staff, h }) {
       const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(w.customer_id);
       const msg = `A table opened on ${w.day} at ${slot.time}. Book it before someone else does.`;
       Promise.resolve(pushToCustomer(w.customer_id, { title: `${s.business_name}: a time opened`, body: msg, tag: `wish-${w.id}`, url: '/account' })).catch(() => {});
-      if (c?.email && emailEnabled()) emailGuest(c.email, { businessName: s.business_name, subject: `A time opened at ${s.business_name}`, message: msg, link: '', button: 'Book now' }).catch(() => {});
+      if (c?.email && emailEnabled()) emailGuest(c.email, { kind: 'waitlist-opening', businessName: s.business_name, subject: `A time opened at ${s.business_name}`, message: msg, link: '', button: 'Book now' }).catch(() => {});
     }
   };
   // a cancellation frees a slot: check the waiting list right away instead of on the next sweep

@@ -402,7 +402,7 @@ func (c *C) alertGuest(g store.Row, title, body, tag, kind string) alertResult {
 	c.Emit("guest:"+itoa(i64(g["id"])), ev, M{"message": body, "at": nowMs()})
 	res := alertResult{Push: c.a.pushToGuest(c.Ctx, c.Tx, i64(g["id"]), M{"title": title, "body": body, "tag": tag, "url": "/b/" + str(g["token"]), "kind": kind})}
 	if truthy(g["email"]) && truthy(g["notify_email"]) && emailEnabled() {
-		ok, err := emailGuest(str(g["email"]), emailMsg{BusinessName: s["business_name"], Subject: title, Message: body, Link: c.linkFor(g), Accent: s["accent"]})
+		ok, err := emailGuest(str(g["email"]), emailMsg{Kind: "guest-alert", Slug: c.Slug(), BusinessName: s["business_name"], Subject: title, Message: body, Link: c.linkFor(g), Accent: s["accent"]})
 		if err != nil {
 			c.a.log.Error("email failed", "err", err)
 		}

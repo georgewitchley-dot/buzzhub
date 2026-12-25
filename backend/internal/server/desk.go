@@ -268,8 +268,11 @@ func (c *C) deskSalesTax(from, to string) (M, error) {
 			x.tax += roundJS(float64(amt*i64(r["tax"])) / float64(total))
 		}
 	}
-	// The Node query for invoice payments reads a created_at column that table doesn't have, so it always fails and
-	// counts 0 there; this keeps the same answer.
+	// Invoice payments (club.js) count by their at, grouped by month with the same fixed offset as the orders.
+	invPaid, err := c.N(`SELECT COALESCE(SUM(amount_cents),0) FROM invoice_payments WHERE at >= ? AND at < ?`, a, z2)
+	if err != nil {
+		return nil, err
+	}
 	byM := map[string]M{}
 	keys := []string{}
 	for _, r := range rows {
@@ -304,7 +307,7 @@ func (c *C) deskSalesTax(from, to string) (M, error) {
 			totals[k] = totals[k].(int64) + m[k].(int64)
 		}
 	}
-	return M{"from": from, "to": to, "rate": deskNum(c.S()["tax_rate"]), "months": months, "totals": totals, "invoicePaymentsCents": int64(0), "note": deskTaxNote}, nil
+	return M{"from": from, "to": to, "rate": deskNum(c.S()["tax_rate"]), "months": months, "totals": totals, "invoicePaymentsCents": invPaid, "note": deskTaxNote}, nil
 }
 
 /* ---------- cash flow ---------- */
@@ -1551,7 +1554,7 @@ func (a *App) registerDesk(rt *router) {
 					l = "?l=" + c.Slug()
 				}
 				first := strings.Split(str(inv["customer_name"]), " ")[0]
-				_, _ = emailGuest(str(inv["email"]), emailMsg{BusinessName: s["business_name"], Subject: "Thanks for choosing " + s["business_name"],
+				_, _ = emailGuest(str(inv["email"]), emailMsg{Kind: "catering-rating", Slug: c.Slug(), BusinessName: s["business_name"], Subject: "Thanks for choosing " + s["business_name"],
 					Message: fmt.Sprintf("Hi %s,\n\nThank you for having us cater %s. How did we do? It takes 10 seconds, and it helps a lot.\n\nPlanning another event? You can book again from the same link.", first, str(inv["title"])),
 					Link:    base + "/rate/" + str(inv["token"]) + l, Accent: s["accent"], Button: "Rate your catering"})
 			}
