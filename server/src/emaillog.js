@@ -11,6 +11,10 @@
 // - Needs you (autopilot.js, h.emailsFailing): 3 or more emails that failed in the last 24 hours and were not sent on a
 //   later try.
 // - Kept 90 days: job "sent emails cleanup" (both autopilot job lists).
+// - Round 60: attachments (notify.js, CSV / plain text only): the list and detail show their names, types and sizes
+//   (attachments), never the content. The content is kept (attachments_data) when 500 KB or less in all, so Retry sends
+//   them again; otherwise Retry sends the email without them and says "Attachments were too big to keep; sent without
+//   them." (withoutAttachments).
 import { db, audit, registerSchema, forEachLocation } from './db.js';
 import { emailEnabled, sendBuiltEmail, setEmailLogger } from './notify.js';
 import { every } from './autopilot.js';
@@ -21,6 +25,10 @@ registerSchema((d) => {
     html_body TEXT, unsubscribe TEXT, body_cut INTEGER NOT NULL DEFAULT 0, retry_of INTEGER, user_id INTEGER);
   CREATE INDEX IF NOT EXISTS idx_email_log_at ON email_log (at);
   CREATE INDEX IF NOT EXISTS idx_email_log_retry ON email_log (retry_of);`);
+  // round 60: attachments (names, types and sizes as JSON) and their content (JSON, base64) when 500 KB or less
+  const cols = d.prepare('PRAGMA table_info(email_log)').all().map((c) => c.name);
+  if (!cols.includes('attachments')) d.exec('ALTER TABLE email_log ADD COLUMN attachments TEXT');
+  if (!cols.includes('attachments_data')) d.exec('ALTER TABLE email_log ADD COLUMN attachments_data TEXT');
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -28,6 +36,8 @@ const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 export const EMAIL_BODY_CAP = 100_000;
 /** Days the log is kept. */
 export const EMAIL_KEEP_DAYS = 90;
+/** Attachments kept for Retry: at most this many bytes in all per email (round 60). */
+export const EMAIL_ATTACH_KEEP = 500 * 1024;
 /** Failed emails in 24 hours that make a Needs you item. */
 export const EMAIL_FAIL_ALERT = 3;
 const LIST_MAX = 200;
@@ -36,18 +46,26 @@ const ts = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
 setEmailLogger(({ mail, kind, unsubscribe, ok, error, retryOf, userId }) => {
   const text = String(mail.text ?? ''); const html = mail.html == null ? '' : String(mail.html);
   const cut = text.length > EMAIL_BODY_CAP || html.length > EMAIL_BODY_CAP;
-  return Number(db.prepare(`INSERT INTO email_log (kind, to_addr, from_addr, subject, status, error, text_body, html_body, unsubscribe, body_cut, retry_of, user_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(String(kind || 'email').slice(0, 40), String(mail.to ?? ''), String(mail.from ?? ''), String(mail.subject ?? ''), ok ? 'sent' : 'failed',
+  const files = mail.attachments || [];
+  const total = files.reduce((n, a) => n + a.content.length, 0);
+  const meta = files.length ? JSON.stringify(files.map((a) => ({ filename: a.filename, contentType: a.contentType, size: a.content.length }))) : null;
+  const data = files.length && total <= EMAIL_ATTACH_KEEP ? JSON.stringify(files.map((a) => a.content.toString('base64'))) : null;
+  return Number(db.prepare(`INSERT INTO email_log (kind, to_addr, from_addr, subject, status, error, text_body, html_body, unsubscribe, body_cut, retry_of, user_id, attachments, attachments_data)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(String(kind || 'email').slice(0, 40), String(mail.to ?? ''), String(mail.from ?? ''), String(mail.subject ?? ''), ok ? 'sent' : 'failed',
     ok ? null : String(error || 'The email could not be sent.').slice(0, 500), text.slice(0, EMAIL_BODY_CAP), html && html.length <= EMAIL_BODY_CAP ? html : null, unsubscribe || null, cut ? 1 : 0,
-    retryOf ?? null, userId ?? null).lastInsertRowid);
+    retryOf ?? null, userId ?? null, meta, data).lastInsertRowid);
 });
+
+/** The attachments of a log row: names, types and sizes (never the content). */
+const filesOf = (r) => { try { return r.attachments ? JSON.parse(r.attachments) : []; } catch { return []; } };
 
 const rootOf = (r) => r.retry_of ?? r.id;
 /** The first attempts (roots) that went out on a later try. */
 const resentRoots = () => new Set(db.prepare("SELECT DISTINCT retry_of r FROM email_log WHERE retry_of IS NOT NULL AND status = 'sent'").all().map((x) => Number(x.r)));
 const rowView = (r, resent) => {
   const done = r.status === 'failed' && resent.has(rootOf(r));
-  return { id: r.id, at: r.at, to: r.to_addr, subject: r.subject, kind: r.kind, status: r.status, retryOf: r.retry_of ?? null, resent: done, canRetry: r.status === 'failed' && !done };
+  return { id: r.id, at: r.at, to: r.to_addr, subject: r.subject, kind: r.kind, status: r.status, retryOf: r.retry_of ?? null, resent: done, canRetry: r.status === 'failed' && !done,
+    attachments: filesOf(r) };
 };
 
 /** Failed emails (counted once with their retries) in the last 24 hours that no later try sent. */
@@ -87,7 +105,8 @@ export function emailDetail(id) {
   const resent = resentRoots();
   const attempts = db.prepare('SELECT e.id, e.at, e.status, e.error, u.name FROM email_log e LEFT JOIN users u ON u.id = e.user_id WHERE e.id = ? OR e.retry_of = ? ORDER BY e.id').all(root, root)
     .map((a) => ({ id: a.id, at: a.at, status: a.status, error: a.error ?? null, by: a.name ?? null }));
-  return { ...rowView(r, resent), from: r.from_addr, error: r.error ?? null, text: r.text_body, html: r.html_body ?? null, bodyCut: r.body_cut === 1, root, attempts };
+  return { ...rowView(r, resent), from: r.from_addr, error: r.error ?? null, text: r.text_body, html: r.html_body ?? null, bodyCut: r.body_cut === 1, root, attempts,
+    attachmentsKept: Boolean(r.attachments_data) };
 }
 
 /** Sends a failed email again. Answers {ok, status, error, id, retryOf, text}. */
@@ -99,11 +118,19 @@ export async function emailRetry(id, user, ip = null) {
   if (resentRoots().has(root)) throw err('This email already went out on a later try.', 409);
   if (db.prepare('SELECT 1 FROM email_log WHERE retry_of = ? AND at >= ?').get(root, ts(Date.now() - 60_000))) throw err('This email was just tried again. Wait a minute before trying once more.', 429);
   if (!emailEnabled()) throw err('Email is not set up. Add SMTP settings in Railway.', 503);
+  // attachments go again when their content was kept (500 KB or less), else the email goes without them
+  const files = filesOf(r); let kept = [];
+  try { kept = r.attachments_data ? JSON.parse(r.attachments_data) : []; } catch { kept = []; }
+  const withFiles = files.length > 0 && kept.length === files.length;
+  const dropped = files.length > 0 && !withFiles;
   const mail = { from: r.from_addr, to: r.to_addr, subject: r.subject, text: r.text_body, ...(r.html_body ? { html: r.html_body } : {}),
-    ...(r.unsubscribe ? { headers: { 'List-Unsubscribe': `<${r.unsubscribe}>` } } : {}) };
+    ...(r.unsubscribe ? { headers: { 'List-Unsubscribe': `<${r.unsubscribe}>` } } : {}),
+    ...(withFiles ? { attachments: files.map((a, i) => ({ filename: a.filename, contentType: a.contentType, content: Buffer.from(String(kept[i]), 'base64') })) } : {}) };
   const x = await sendBuiltEmail(mail, { kind: r.kind, unsubscribe: r.unsubscribe, retryOf: root, userId: user.id });
-  audit(user, 'email.retry', `${r.kind} email to ${r.to_addr} ("${r.subject}"): ${x.ok ? 'sent' : `failed again (${x.error})`}`, ip);
-  return { ok: x.ok, status: x.ok ? 'sent' : 'failed', error: x.ok ? null : x.error, id: x.logId, retryOf: root, text: x.ok ? 'Sent.' : `It didn't go out again: ${x.error}` };
+  audit(user, 'email.retry', `${r.kind} email to ${r.to_addr} ("${r.subject}"): ${x.ok ? 'sent' : `failed again (${x.error})`}${dropped ? ' without its attachments' : ''}`, ip);
+  const note = dropped ? ' Attachments were too big to keep; sent without them.' : '';
+  return { ok: x.ok, status: x.ok ? 'sent' : 'failed', error: x.ok ? null : x.error, id: x.logId, retryOf: root, withoutAttachments: dropped,
+    text: x.ok ? `Sent.${note}` : `It didn't go out again: ${x.error}` };
 }
 
 /** Deletes log rows older than 90 days. */

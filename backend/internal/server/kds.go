@@ -211,7 +211,7 @@ func (c *C) kdsUser() *auth.User {
 	if c.U != nil {
 		return c.U
 	}
-	u, err := c.a.sess.UserFromToken(c.Ctx, c.Tx, cookie(c.R, auth.SessionCookie))
+	u, err := c.a.sess.StaffFromToken(c.Ctx, c.Tx, cookie(c.R, auth.SessionCookie))
 	if err != nil {
 		return nil
 	}

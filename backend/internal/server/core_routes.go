@@ -1509,11 +1509,16 @@ func (a *App) registerCore(rt *router) {
 		return c.JSON(rows)
 	})
 	rt.staff("POST /users", "manager", func(c *C) error {
-		b, err := c.Body(valid.Object(map[string]valid.Schema{"name": valid.String().Trim().Min(1).Max(40), "role": valid.Enum("owner", "manager", "staff"), "pin": valid.String()}))
+		b, err := c.Body(valid.Object(map[string]valid.Schema{"name": valid.String().Trim().Min(1).Max(40), "role": valid.Enum("owner", "manager", "staff", "accountant"), "pin": valid.String()}))
 		if err != nil {
 			return err
 		}
 		role := str(b["role"])
+		if role == "accountant" {
+			if err := c.accountantRule(0); err != nil {
+				return err
+			}
+		}
 		if auth.RoleRank[role] >= auth.RoleRank[c.U.Role] && c.U.Role != "owner" {
 			return forbidden("You can only add roles below yours")
 		}
@@ -1552,7 +1557,10 @@ func (a *App) registerCore(rt *router) {
 		if c.U.Role != "owner" && auth.RoleRank[str(t["role"])] >= auth.RoleRank[c.U.Role] && i64(t["id"]) != c.U.ID {
 			return forbidden("Not allowed")
 		}
-		b, err := c.Body(valid.Object(map[string]valid.Schema{"name": valid.String().Trim().Min(1).Max(40).Optional(), "role": valid.Enum("owner", "manager", "staff").Optional(), "pin": valid.String().Optional(), "active": valid.Bool().Optional()}))
+		if str(t["role"]) == "accountant" && c.U.Role != "owner" {
+			return forbidden("Only the owner can change an accountant")
+		}
+		b, err := c.Body(valid.Object(map[string]valid.Schema{"name": valid.String().Trim().Min(1).Max(40).Optional(), "role": valid.Enum("owner", "manager", "staff", "accountant").Optional(), "pin": valid.String().Optional(), "active": valid.Bool().Optional()}))
 		if err != nil {
 			return err
 		}
@@ -1560,6 +1568,19 @@ func (a *App) registerCore(rt *router) {
 		active, hasActive := b["active"].(bool)
 		if hasRole && role != "" && c.U.Role != "owner" {
 			return forbidden("Only the owner can change roles")
+		}
+		// an accountant again (new role, or turned back on): at most 3
+		newRole, newActive := str(t["role"]), i64(t["active"]) != 0
+		if hasRole && role != "" {
+			newRole = role
+		}
+		if hasActive {
+			newActive = active
+		}
+		if newRole == "accountant" && newActive && !(str(t["role"]) == "accountant" && i64(t["active"]) != 0) {
+			if err := c.accountantRule(id); err != nil {
+				return err
+			}
 		}
 		if ((hasActive && !active) || (hasRole && role != "owner")) && str(t["role"]) == "owner" {
 			n, err := c.N(`SELECT COUNT(*) c FROM users WHERE role='owner' AND active=1`)

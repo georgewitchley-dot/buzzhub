@@ -158,6 +158,7 @@ function TaxFiling() {
   const toast = useToast();
   const { settings, reloadSettings, user } = useCC() as any; const cur = settings.currency;
   const owner = user?.role === 'owner';
+  const ro = user?.role === 'accountant'; // read-only (round 60)
   const [d, reload] = useLive(['orders', 'menu'], () => api('/staff/reports/sales-tax/periods').catch(() => null), [settings.sales_tax_filing, settings.sales_tax_due_day]);
   const [all, setAll] = useState(false);
   const save = async (body: any) => {
@@ -175,10 +176,10 @@ function TaxFiling() {
   return (
     <section className="panel no-print" style={{ marginBottom: 18 }}>
       <div className="panel-h"><h3 className="grow">Filing</h3>
-        <select className="input" style={{ width: 160, height: 34 }} value={mode} onChange={(e) => save({ sales_tax_filing: e.target.value })} aria-label="How often you file sales tax">
+        <select className="input" style={{ width: 160, height: 34 }} value={mode} disabled={ro} onChange={(e) => save({ sales_tax_filing: e.target.value })} aria-label="How often you file sales tax">
           {FILING.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         {mode !== 'off' && <label className="row" style={{ gap: 6, fontSize: 14 }}>Due on day
-          <select className="input" style={{ width: 70, height: 34 }} value={day} onChange={(e) => save({ sales_tax_due_day: e.target.value })} aria-label="Day of the month it is due">
+          <select className="input" style={{ width: 70, height: 34 }} value={day} disabled={ro} onChange={(e) => save({ sales_tax_due_day: e.target.value })} aria-label="Day of the month it is due">
             {Array.from({ length: 28 }, (_, i) => i + 1).map((x) => <option key={x} value={x}>{x}</option>)}</select>of the next month</label>}
       </div>
       <div className="panel-b stack">
@@ -202,18 +203,20 @@ function TaxFiling() {
 }
 
 /* Monthly accountant summary (round 59, owners): the accountant's email, on/off, a preview of last month's email and
-   "Send now". GET /staff/accountant-pack?month=, POST /staff/accountant-pack. The numbers go in the email as plain tables
-   (no attachments), with links to the spreadsheets, which need a sign-in. */
+   "Send now". GET /staff/accountant-pack?month=, POST /staff/accountant-pack. The numbers go in the email as plain tables,
+   with links to the spreadsheets, which need a sign-in; round 60: the three spreadsheets are attached too. An accountant
+   signed in to BuzzHub sees the preview only. */
 function AccountantPack() {
   const toast = useToast();
   const { settings, reloadSettings, user } = useCC() as any; const cur = settings.currency;
+  const accountant = user?.role === 'accountant';
   const owner = user?.role === 'owner';
   const [month, setMonth] = useState('');
-  const [d, reload] = useLive(['orders', 'emails'], () => (owner ? api(`/staff/accountant-pack${month ? `?month=${month}` : ''}`).catch(() => null) : Promise.resolve(null)), [month, owner, settings.accountant_email, settings.accountant_pack]);
+  const [d, reload] = useLive(['orders', 'emails'], () => (owner || accountant ? api(`/staff/accountant-pack${month ? `?month=${month}` : ''}`).catch(() => null) : Promise.resolve(null)), [month, owner, accountant, settings.accountant_email, settings.accountant_pack]);
   const [email, setEmail] = useState<string | null>(null);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!owner) return null;
+  if (!owner && !accountant) return null;
   const save = async (body: any) => {
     try { await api('/staff/settings', { method: 'PUT', body }); toast('Saved.', 'ok'); setEmail(null); reloadSettings?.(); reload(); } catch (e: any) { toast(e.message, 'err'); }
   };
@@ -228,14 +231,14 @@ function AccountantPack() {
   return (
     <section className="panel no-print" style={{ marginBottom: 18 }}>
       <div className="panel-h"><h3 className="grow">Monthly summary for your accountant</h3>
-        <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={on} disabled={!settings.accountant_email} onChange={(e) => save({ accountant_pack: e.target.checked ? '1' : '0' })} />Email it on the 1st</label>
+        <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={on} disabled={!settings.accountant_email || accountant} onChange={(e) => save({ accountant_pack: e.target.checked ? '1' : '0' })} />Email it on the 1st</label>
       </div>
       <div className="panel-b stack">
-        <span className="muted">On the 1st of each month we email your accountant one summary of the month before: sales after discounts, sales tax, refunds, tips, payroll and catering.</span>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <span className="muted">On the 1st of each month we email your accountant one summary of the month before: sales after discounts, sales tax, refunds, tips, payroll and catering, with the spreadsheets attached.</span>
+        {!accountant && <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <input className="input grow" type="email" placeholder="Accountant's email" value={val} onChange={(e) => setEmail(e.target.value)} maxLength={200} aria-label="Accountant's email" />
           {email !== null && email.trim() !== (settings.accountant_email || '') && <button className="btn primary" onClick={() => save({ accountant_email: email.trim() })}>Save</button>}
-        </div>
+        </div>}
         {d && <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <input className="input" type="month" style={{ width: 160 }} value={d.month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" />
           <div className="grow" style={{ fontSize: 14 }}>
@@ -243,14 +246,15 @@ function AccountantPack() {
             <div className="dim" style={{ fontSize: 12.5 }}>{d.sent ? (d.sent.status === 'sent' ? `Sent to ${d.sent.to} ${d.sent.auto ? 'automatically' : `by ${d.sent.by || 'an owner'}`}.` : `Last try failed: ${d.sent.error}. See Sent emails.`) : 'Not sent yet.'}</div>
           </div>
           <button className="btn" onClick={() => setShow(true)}>Preview</button>
-          <button className="btn primary" disabled={busy || !settings.accountant_email || !d.emailEnabled} onClick={send}>{busy ? 'Sending…' : 'Send now'}</button>
+          {!accountant && <button className="btn primary" disabled={busy || !settings.accountant_email || !d.emailEnabled} onClick={send}>{busy ? 'Sending…' : 'Send now'}</button>}
         </div>}
-        {d && !d.emailEnabled && <span className="dim" style={{ fontSize: 12.5 }}>Email is not set up yet. Add the email (SMTP) settings in Railway to send it.</span>}
+        {d && !d.emailEnabled && !accountant && <span className="dim" style={{ fontSize: 12.5 }}>Email is not set up yet. Add the email (SMTP) settings in Railway to send it.</span>}
       </div>
       {show && d && <Modal title={d.subject} onClose={() => setShow(false)} width={640}>
         <div className="stack">
           <div className="dim" style={{ fontSize: 13 }}>To: {settings.accountant_email || 'add an email first'}</div>
           <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12.5, maxHeight: 420, overflow: 'auto', margin: 0 }}>{d.text}</pre>
+          {d.attachments?.length > 0 && <div className="dim" style={{ fontSize: 13 }}>Attached: {d.attachments.map((x: any) => `${x.filename} (${Math.max(1, Math.round(x.size / 1024))} KB)`).join(', ')}</div>}
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{d.downloads.map((x: any) => <a key={x.path} className="btn sm" href={x.path}>{x.label} (CSV)</a>)}</div>
           <span className="dim" style={{ fontSize: 12.5 }}>{d.note}</span>
         </div>

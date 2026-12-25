@@ -1,14 +1,53 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
-import { db, getJwtSecret, currentSlug } from './db.js';
+import fs from 'node:fs';
+import { db, getJwtSecret, currentSlug, registerSchema } from './db.js';
 
 export const SESSION_COOKIE = 'bh_session';
 const SESSION_HOURS = 12;
 const JWT_SECRET = getJwtSecret();
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-export const ROLE_RANK = { staff: 1, manager: 2, owner: 3 };
+// 'accountant' (round 60) is read-only: below staff, and limited to the requests in accountant-routes.json.
+export const ROLE_RANK = { accountant: 0, staff: 1, manager: 2, owner: 3 };
+
+// users.role allows 'accountant' (round 60). SQLite cannot change a CHECK, so the table is rebuilt once, as it is,
+// with every column (and index) it has now, only the CHECK changed.
+const OLD_ROLES = "CHECK (role IN ('owner','manager','staff'))";
+registerSchema((d) => {
+  const sql = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()?.sql || '';
+  if (!sql.includes(OLD_ROLES)) return;
+  const idx = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users' AND sql IS NOT NULL").all().map((r) => r.sql);
+  const cols = d.prepare('PRAGMA table_info(users)').all().map((c) => `"${c.name}"`).join(', ');
+  d.pragma('foreign_keys = OFF');
+  try {
+    d.transaction(() => {
+      d.exec(sql.replace(OLD_ROLES, "CHECK (role IN ('owner','manager','staff','accountant'))").replace(/^CREATE TABLE (IF NOT EXISTS )?("?)users\2/, 'CREATE TABLE users_r60'));
+      d.exec(`INSERT INTO users_r60 (${cols}) SELECT ${cols} FROM users; DROP TABLE users; ALTER TABLE users_r60 RENAME TO users;`);
+      for (const x of idx) d.exec(x);
+    })();
+  } finally { d.pragma('foreign_keys = ON'); }
+});
+
+/* ---------- Accountant allowlist (round 60) ---------- */
+// The ONLY requests an accountant may make (method + full path; ':x' matches one segment). The same file as the Go
+// server's backend/internal/server/accountant_routes.json. Checked in requireAuth, so no route needs its own check.
+const ACCT = JSON.parse(fs.readFileSync(new URL('./accountant-routes.json', import.meta.url), 'utf8'));
+export const ACCOUNTANT_ROUTES = ACCT.routes;
+export const ACCOUNTANT_ONLY_REPORTS = ACCT.message;
+const ACCT_PATTERNS = ACCT.routes.map((r) => { const [m, p] = r.split(' '); return { m, segs: p.split('/') }; });
+/** True when an accountant may make this request (HEAD counts as GET). */
+export function accountantMay(method, fullPath) {
+  const m = method === 'HEAD' ? 'GET' : method;
+  const segs = String(fullPath || '').split('?')[0].split('/');
+  return ACCT_PATTERNS.some((x) => x.m === m && x.segs.length === segs.length && x.segs.every((s, i) => (s.startsWith(':') ? segs[i] !== '' : s === segs[i])));
+}
+/** A signed-in person for the device screens (kitchen, line, pass, print, ...): an accountant counts as signed out there. */
+export function staffFromToken(token) {
+  const u = userFromToken(token);
+  return u && u.role === 'accountant' ? null : u;
+}
 
 /* ---------- PIN hashing ---------- */
 export const hashPin = (pin) => bcrypt.hash(pin, 12);
@@ -108,7 +147,10 @@ export function requireAuth(minRole = 'staff') {
   return (req, res, next) => {
     const user = userFromToken(req.cookies?.[SESSION_COOKIE]);
     if (!user) return res.status(401).json({ error: 'Locked' });
-    if (ROLE_RANK[user.role] < ROLE_RANK[minRole]) return res.status(403).json({ error: 'Not allowed for your role' });
+    if (user.role === 'accountant') {
+      // read-only: only the reports in the allowlist, whatever role the route asks for
+      if (!accountantMay(req.method, `${req.baseUrl || ''}${req.path}`)) return res.status(403).json({ error: ACCOUNTANT_ONLY_REPORTS });
+    } else if (!(ROLE_RANK[user.role] >= ROLE_RANK[minRole])) return res.status(403).json({ error: 'Not allowed for your role' });
     req.user = user;
     next();
   };

@@ -22,8 +22,8 @@ for f in contract_*.py; do
     echo "$t: $(FAKE_PAY_PORT=$FPP python3 $f 2>&1 | tail -1)"
     continue
   fi
-  if [ "$t" = lane_c16 ] || [ "$t" = lane_a17 ] || [ "$t" = lane_b18 ] || [ "$t" = lane_a18 ]; then  # both servers send every email to the test's fake mail server (test-only override)
-    case $t in lane_c16) FMP=${FAKE_MAIL_PORT:-18182};; lane_a17) FMP=${FAKE_MAIL_PORT_A17:-18212};; lane_b18) FMP=${FAKE_MAIL_PORT_B18:-18292};; *) FMP=${FAKE_MAIL_PORT_A18:-18272};; esac
+  if [ "$t" = lane_c16 ] || [ "$t" = lane_a17 ] || [ "$t" = lane_b18 ] || [ "$t" = lane_a18 ] || [ "$t" = lane_c18 ]; then  # both servers send every email to the test's fake mail server (test-only override)
+    case $t in lane_c16) FMP=${FAKE_MAIL_PORT:-18182};; lane_a17) FMP=${FAKE_MAIL_PORT_A17:-18212};; lane_b18) FMP=${FAKE_MAIL_PORT_B18:-18292};; lane_c18) FMP=${FAKE_MAIL_PORT_C18:-18322};; *) FMP=${FAKE_MAIL_PORT_A18:-18272};; esac
     BUZZHUB_TEST_PROVIDERS=1 MAIL_API_KEY=mk_test_fake MAIL_API_BASE=http://127.0.0.1:$FMP ./fresh.sh || { echo "$t: setup failed"; continue; }
     echo "$t: $(FAKE_MAIL_PORT=$FMP python3 $f 2>&1 | tail -1)"
     continue

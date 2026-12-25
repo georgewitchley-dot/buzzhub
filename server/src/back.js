@@ -129,6 +129,12 @@ export function payroll(from, to) {
   }).sort((a, b) => a.name.localeCompare(b.name));
   return { from, to, overtimeAfter: otAt, people: out, totals: out.reduce((t, p) => ({ hours: round(t.hours + p.regular + p.overtime), overtime: round(t.overtime + p.overtime), grossCents: t.grossCents + p.grossCents, tipsCents: t.tipsCents + p.tipsCents }), { hours: 0, overtime: 0, grossCents: 0, tipsCents: 0 }) };
 }
+/** The payroll report as CSV (the payroll download, and the accountant summary's attachment). */
+export function payrollCsv(p) {
+  const head = ['Name', 'Role', 'Shifts', 'Regular hours', 'Overtime hours', 'Hourly rate', 'Regular pay', 'Overtime pay', 'Tips paid', 'Cash tips declared', 'Holiday pay', 'Gross'];
+  const body = p.people.map((x) => [x.name, x.role, x.shifts, x.regular, x.overtime, (x.rateCents / 100).toFixed(2), (x.regularPayCents / 100).toFixed(2), (x.overtimePayCents / 100).toFixed(2), (x.tipsCents / 100).toFixed(2), (x.declaredTipsCents / 100).toFixed(2), ((x.premiumPayCents || 0) / 100).toFixed(2), (x.grossCents / 100).toFixed(2)]);
+  return [head, ...body].map((r) => r.map(csvCell).join(',')).join('\n');
+}
 const csvCell = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? `'${s}` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 async function laborAlerts() {
@@ -328,11 +334,9 @@ export function registerBack({ app, staff, h }) {
       return res.send(h.payrollFile(p, req.query.format));
     }
     if (req.query.format === 'csv') {
-      const head = ['Name', 'Role', 'Shifts', 'Regular hours', 'Overtime hours', 'Hourly rate', 'Regular pay', 'Overtime pay', 'Tips paid', 'Cash tips declared', 'Holiday pay', 'Gross'];
-      const body = p.people.map((x) => [x.name, x.role, x.shifts, x.regular, x.overtime, (x.rateCents / 100).toFixed(2), (x.regularPayCents / 100).toFixed(2), (x.overtimePayCents / 100).toFixed(2), (x.tipsCents / 100).toFixed(2), (x.declaredTipsCents / 100).toFixed(2), ((x.premiumPayCents || 0) / 100).toFixed(2), (x.grossCents / 100).toFixed(2)]);
       audit(req.user, 'payroll.export', `${from}..${to}`, clientIp(req));
       res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="payroll-${from}-to-${to}.csv"`);
-      return res.send([head, ...body].map((r) => r.map(csvCell).join(',')).join('\n'));
+      return res.send(payrollCsv(p));
     }
     res.json(p);
   });

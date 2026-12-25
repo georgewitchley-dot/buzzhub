@@ -70,6 +70,7 @@ import WatchReports from './WatchReports';
 import { WatchAlerts } from './WatchAlerts';
 import { PriceDesk } from './PriceDesk';
 import { SentEmails } from './SentEmails';
+import { ACCOUNTANT_PAGES, AccountantHome, AccountantInvoices } from './Accountant';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -270,7 +271,9 @@ const NAV_GROUPS = [
   { key: 'upkeep', label: 'Upkeep and back office' },
   { key: 'admin', label: 'Admin' },
 ];
-const RANK = { staff: 1, manager: 2, owner: 3 };
+const RANK = { accountant: 0, staff: 1, manager: 2, owner: 3 };
+/** An accountant (round 60, read-only) sees only these pages. */
+const ACCOUNTANT_NAV = [{ g: 'today', to: '/', icon: 'home', label: 'Overview', end: true }, ...ACCOUNTANT_PAGES.map((p) => ({ g: 'money', to: p.to, icon: p.icon, label: p.label }))];
 
 /** The left rail: pages grouped by what part of the business they run, each group folds away, plus a quick find. */
 function SideNav({ nav, waitCount, unread }: { nav: any[]; waitCount: number; unread: number }) {
@@ -455,7 +458,8 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
   useLenis(scrollRef, contentRef);
 
   const loadSettings = useCallback(() => api('/staff/settings').then((s) => { setSettings(s); applyAccent(s.accent); }).catch(() => {}), []);
-  const loadCount = useCallback(() => api('/staff/guests').then((d) => setWaitCount(d.active.filter((g) => g.kind === 'table').length)).catch(() => {}), []);
+  const accountant = user.role === 'accountant';
+  const loadCount = useCallback(() => (accountant ? Promise.resolve() : api('/staff/guests')).then((d) => setWaitCount(d.active.filter((g) => g.kind === 'table').length)).catch(() => {}), []);
   useEffect(() => { loadSettings(); loadCount(); }, [loadSettings, loadCount]);
 
   // realtime connection
@@ -491,9 +495,9 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
     return () => { evts.forEach((e) => window.removeEventListener(e, bump)); clearInterval(t); };
   }, [idleMin, onLock]);
 
-  const unread = useUnreadChats(socket);
+  const unread = useUnreadChats(socket, accountant);
   const shellLoc = useLocation();
-  const nav = NAV.filter((n) => (!n.min || RANK[user.role] >= RANK[n.min]) && (!n.when || n.when(settings)));
+  const nav = accountant ? ACCOUNTANT_NAV : NAV.filter((n) => (!n.min || RANK[user.role] >= RANK[n.min]) && (!n.when || n.when(settings)));
   const can = (min) => RANK[user.role] >= RANK[min];
   const here = pageFor(nav, shellLoc.pathname);
 
@@ -518,20 +522,38 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
             <div className="top-title"><Puck state={waitCount ? 'buzzed' : 'waiting'} size={30} /><div><small>{settings?.business_name || business?.name}</small><b>{here?.label || 'Command center'}</b></div></div>
             <div className="grow" />
             {(!netOk || queued > 0) && <span className="chip amber" role="status">{!netOk ? 'Offline. Sales are saved on this device' : `${queued} offline sale${queued === 1 ? '' : 's'} waiting to send`}</span>}
-            {socket && <OnClockChip />}
+            {socket && !accountant && <OnClockChip />}
             <span className={`live ${online ? '' : 'off'}`}><i />{online ? 'Live' : 'Reconnecting'}</span>
             <span className="clock">{clock.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
             <button className="btn sm tab-lock" onClick={onLock} aria-label="Lock terminal"><Icon name="lock" size={16} /></button>
           </header>
           <div className="scroller" ref={scrollRef}>
             <div className="content" ref={contentRef}>
-              {settings && socket && <PaymentClaims />}
-              {settings && socket && <TableCalls />}
-              {settings && <LicenseBanner />}
-              {settings && socket && <LogBanner />}
+              {settings && socket && !accountant && <PaymentClaims />}
+              {settings && socket && !accountant && <TableCalls />}
+              {settings && !accountant && <LicenseBanner />}
+              {settings && socket && !accountant && <LogBanner />}
               {vip && <div className="vip-banner" role="status"><span className="chip violet">VIP</span><span className="grow">{vip.detail}</span><button className="btn sm primary" onClick={() => { setVipOpen(vip.customerId); setVip(null); }}>Open profile</button><button className="btn sm ghost" onClick={() => setVip(null)}>Dismiss</button></div>}
               {vipOpen && <VipCard id={vipOpen} onClose={() => setVipOpen(null)} />}
-              {settings && socket && (
+              {settings && socket && accountant && (
+                <Routes>
+                  <Route index element={<AccountantHome />} />
+                  <Route path="reports" element={<Reports />} />
+                  <Route path="sales-tax" element={<SalesTax />} />
+                  <Route path="payroll" element={<Payroll />} />
+                  <Route path="voids-comps" element={<VoidsComps />} />
+                  <Route path="invoices" element={<AccountantInvoices />} />
+                  <Route path="supplier-bills" element={<SupplierBills />} />
+                  <Route path="recurring-bills" element={<RecurringBills />} />
+                  <Route path="paid-outs" element={<PaidOuts />} />
+                  <Route path="deposits" element={<Deposits />} />
+                  <Route path="cash-flow" element={<CashFlow />} />
+                  <Route path="report" element={<WeeklyReport />} />
+                  <Route path="sent-emails" element={<SentEmails />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              )}
+              {settings && socket && !accountant && (
                 <Routes>
                   <Route index element={<Dashboard />} />
                   <Route path="waitlist" element={<Waitlist />} />

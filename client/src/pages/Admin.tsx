@@ -124,7 +124,9 @@ function StaffModal({ person, onClose, myRole }: { person?: any; onClose?: any; 
             <option value="staff">Staff: waitlist, floor, register, orders</option>
             <option value="manager">Manager: also menu, staff, settings, voids, big discounts</option>
             {myRole === 'owner' && <option value="owner">Owner: everything, including roles</option>}
+            {(myRole === 'owner' || f.role === 'accountant') && <option value="accountant">Accountant: can only look at reports (sales, sales tax, payroll, bills)</option>}
           </select>
+          {f.role === 'accountant' && <span className="dim" style={{ fontSize: 12.5 }}>Your accountant signs in with this PIN and sees only the money reports. They can't change anything, see PINs or pay rate screens, or use the phone Command Center. Up to 3 accountants.</span>}
         </label>
         <label className="field"><span>{person ? 'New PIN (leave blank to keep the current one)' : 'PIN (4–8 digits, unique to this person)'}</span>
           <input className="input" type="password" inputMode="numeric" pattern="\d{4,8}" value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, '') })} required={!person} autoComplete="new-password" />
@@ -150,7 +152,7 @@ export function StaffAdmin() {
           <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
             <td>{p.name}{p.id === user.id && <span className="chip" style={{ marginLeft: 8 }}>You</span>}</td>
             <td style={{ textTransform: 'capitalize' }}>{p.role}{p.totp_enabled ? <span className="chip teal" style={{ marginLeft: 8, textTransform: 'none' }}>Two-step</span> : null}
-              <button className={`chip ${p.is_driver ? 'blue' : ''}`} style={{ marginLeft: 8, textTransform: 'none', cursor: 'pointer', border: 0 }} onClick={() => api(`/staff/users/${p.id}/driver`, { method: 'PUT', body: { driver: !p.is_driver } }).then(reload)} title="Drivers see their deliveries and share their location while delivering">{p.is_driver ? 'Driver' : 'Not a driver'}</button></td>
+              {p.role !== 'accountant' && <button className={`chip ${p.is_driver ? 'blue' : ''}`} style={{ marginLeft: 8, textTransform: 'none', cursor: 'pointer', border: 0 }} onClick={() => api(`/staff/users/${p.id}/driver`, { method: 'PUT', body: { driver: !p.is_driver } }).then(reload)} title="Drivers see their deliveries and share their location while delivering">{p.is_driver ? 'Driver' : 'Not a driver'}</button>}</td>
             <td className="muted">{p.last_login_at ? `${new Date(p.last_login_at.replace(' ', 'T') + 'Z').toLocaleDateString()} ${timeOf(p.last_login_at)}` : 'Never'}</td>
             <td style={{ textAlign: 'right' }}>
               <button className="btn sm ghost" onClick={() => setEdit(p)}>Edit</button>

@@ -3,7 +3,7 @@
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, currentSlug, getJwtSecret, forEachLocation } from './db.js';
-import { userFromToken, SESSION_COOKIE } from './security.js';
+import { staffFromToken, SESSION_COOKIE } from './security.js';
 import { dayBounds } from './ops.js';
 import { whosOn } from './timeclock.js';
 import { stationFor, stationList } from './kds.js';
@@ -57,7 +57,7 @@ export function registerPass({ app, staff, h }) {
   const who = (req) => {
     const t = req.get('X-Kds');
     if (t) { try { const p = jwt.verify(t, secret()); if (p.loc === currentSlug() && String(p.v) === String(getSettings().kds_version || '1')) return { area: p.area, user: null }; } catch { /* bad */ } throw err('This kitchen screen is signed out.', 401); }
-    let user = null; try { user = req.cookies?.[SESSION_COOKIE] ? userFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { user = null; }
+    let user = null; try { user = req.cookies?.[SESSION_COOKIE] ? staffFromToken(req.cookies[SESSION_COOKIE]) : null; } catch { user = null; }
     if (!user) throw err('Sign in first', 401);
     return { area: String(req.query.area || req.body?.area || 'All areas'), user };
   };

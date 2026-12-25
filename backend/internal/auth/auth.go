@@ -27,8 +27,9 @@ const (
 	maxFails       = 5
 )
 
-// RoleRank orders staff < manager < owner.
-var RoleRank = map[string]int{"staff": 1, "manager": 2, "owner": 3}
+// RoleRank orders staff < manager < owner. "accountant" (round 60) is read-only, below staff, and limited to the
+// requests in server/accountant_routes.json.
+var RoleRank = map[string]int{"accountant": 0, "staff": 1, "manager": 2, "owner": 3}
 
 /* ---------- PINs ---------- */
 
@@ -280,4 +281,14 @@ func (s *Sessions) UserFromToken(ctx context.Context, tx *store.Tx, token string
 		return nil, ErrNoSession
 	}
 	return &u, nil
+}
+
+// StaffFromToken is UserFromToken for the device screens (kitchen, line, pass, print, ...): an accountant counts as
+// signed out there (staffFromToken in security.js).
+func (s *Sessions) StaffFromToken(ctx context.Context, tx *store.Tx, token string) (*User, error) {
+	u, err := s.UserFromToken(ctx, tx, token)
+	if err == nil && u.Role == "accountant" {
+		return nil, ErrNoSession
+	}
+	return u, err
 }
