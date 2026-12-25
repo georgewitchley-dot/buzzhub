@@ -144,7 +144,7 @@ func (c *C) catquotePublic(x store.Row) (M, error) {
 			expiredText = catquoteExpiredMsg(u)
 		}
 	}
-	return M{"kind": v["kind"], "number": v["number"], "issuedOn": v["issuedOn"],
+	out := M{"kind": v["kind"], "number": v["number"], "issuedOn": v["issuedOn"],
 		"business": M{"name": biz["name"], "address": biz["address"], "phone": biz["phone"], "accent": c.S()["accent"]},
 		"event":    M{"name": ev["name"], "eventDate": ev["eventDate"], "day": ev["day"], "booked": open},
 		"client":   M{"name": cl["name"], "note": cl["note"]}, "hasPrice": v["hasPrice"], "lines": v["lines"], "subtotalCents": v["subtotalCents"],
@@ -152,7 +152,13 @@ func (c *C) catquotePublic(x store.Row) (M, error) {
 		"tipText": v["tipText"], "paidCents": v["paidCents"], "balanceCents": v["balanceCents"],
 		"deposit": M{"pct": dep["pct"], "dueCents": dep["dueCents"], "dueOn": dep["dueOn"]}, "payLink": v["payLink"], "payPart": v["payPart"], "payCents": v["payCents"],
 		"accepted": acc, "canAccept": canAccept, "requireAccept": v["requireAccept"], "currency": c.S()["currency"],
-		"validUntil": v["quoteValidUntil"], "validDay": validDay, "expired": expired, "expiredText": expiredText}, nil
+		"validUntil": v["quoteValidUntil"], "validDay": validDay, "expired": expired, "expiredText": expiredText,
+		"guests": v["guests"], "perGuestCents": v["perGuestCents"], "guestsText": v["guestsText"]}
+	// round 60: the client's requests for a change and the answers (caterreq.go)
+	if err := c.caterreqPublic(x, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (a *App) registerCatQuote(rt *router) {

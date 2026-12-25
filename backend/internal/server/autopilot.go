@@ -428,6 +428,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add(fmt.Sprintf("catering-owed-%d", i64(x["id"])), "soon", "Balance owed for "+str(x["name"]),
 			fmt.Sprintf("%s still to collect. The event was on %s. Record payments on the Scale for catering page.", watchMoney(i64(x["owedCents"])), str(x["eventDate"])), now, "store")
 	}
+	catReqs, err := c.caterreqOpen()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range catReqs {
+		add(fmt.Sprintf("cat-request-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store")
+	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {
 		return nil, nil, err

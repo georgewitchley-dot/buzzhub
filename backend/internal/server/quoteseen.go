@@ -5,10 +5,13 @@ package server
 // look after a change answers changes [{what, was, now}] and changesText, shown for 7 days after the client first saw
 // them (or until something else changes, or they accept). Accepting counts as seeing the quote as it is. The event
 // shows quoteViewedOn and quoteViews.
+// Round 60: the guest count is compared too ("Guests: was 60, now 75"); it is only in the snapshot when the event has one,
+// so older snapshots show no false change.
 
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,11 +33,16 @@ type quoteseenSnap struct {
 	ServiceCents  int64           `json:"serviceCents"`
 	TaxCents      int64           `json:"taxCents"`
 	TotalCents    int64           `json:"totalCents"`
+	// round 60: only kept when the event has a guest count, so older snapshots stay the same
+	Guests int64 `json:"guests,omitempty"`
 }
 
 func quoteseenSnapOf(v M) quoteseenSnap {
 	s := quoteseenSnap{Lines: []quoteseenLine{}, SubtotalCents: i64(v["subtotalCents"]), ServicePct: f64(v["servicePct"]), ServiceCents: i64(v["serviceCents"]),
 		TaxCents: i64(v["taxCents"]), TotalCents: i64(v["totalCents"])}
+	if v["guests"] != nil {
+		s.Guests = i64(v["guests"])
+	}
 	if ev, ok := v["event"].(M); ok {
 		s.EventDate = str(ev["eventDate"])
 	}
@@ -81,6 +89,9 @@ func quoteseenDiff(a, b quoteseenSnap) []M {
 	if a.EventDate != b.EventDate {
 		out = append(out, M{"what": "Date", "was": quoteseenDay(a.EventDate), "now": quoteseenDay(b.EventDate)})
 	}
+	if a.Guests != b.Guests {
+		out = append(out, M{"what": "Guests", "was": quoteseenGuests(a.Guests), "now": quoteseenGuests(b.Guests)})
+	}
 	if a.SubtotalCents != b.SubtotalCents {
 		out = append(out, M{"what": "Price", "was": quoteseenMoney(a.SubtotalCents), "now": quoteseenMoney(b.SubtotalCents)})
 	}
@@ -94,6 +105,13 @@ func quoteseenDiff(a, b quoteseenSnap) []M {
 		out = append(out, M{"what": "Total", "was": quoteseenMoney(a.TotalCents), "now": quoteseenMoney(b.TotalCents)})
 	}
 	return out
+}
+
+func quoteseenGuests(g int64) string {
+	if g == 0 {
+		return "None"
+	}
+	return strconv.FormatInt(g, 10)
 }
 
 func quoteseenText(list []M) any {

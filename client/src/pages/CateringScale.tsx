@@ -395,6 +395,53 @@ function Repeats({ d, cur, onBook, reload }: { d: any; cur: string; onBook: (x: 
   );
 }
 
+/** Round 60: what the client asked to change from the quote page, with a Reply box for each one not answered yet. */
+function ChangeRequests({ h, onClose, onSaved }: { h: any; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [d, setD] = useState<any>(null);
+  const [text, setText] = useState<Record<number, string>>({});
+  const [mail, setMail] = useState<Record<number, boolean>>({});
+  const [busy, setBusy] = useState<number | null>(null);
+  const load = () => api(`/staff/catering-holds/${h.id}/requests`).then(setD).catch((e: any) => toast(e.message, 'err'));
+  useEffect(() => { load(); }, [h.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canMail = !!d?.emailEnabled && !!d?.clientEmail;
+  const reply = async (x: any) => {
+    setBusy(x.id);
+    const emailClient = canMail && mail[x.id] !== false;
+    try {
+      const r = await api(`/staff/catering-holds/requests/${x.id}/reply`, { method: 'POST', body: { message: text[x.id] || '', emailClient } });
+      toast(r.emailed ? `Answer saved and emailed to ${d.clientEmail}.` : 'Answer saved. Let the client know yourself.', 'ok');
+      setText({ ...text, [x.id]: '' }); load(); onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(null);
+  };
+  const when = (ts: string) => new Date(`${String(ts).replace(' ', 'T')}Z`).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return (
+    <Modal title={`Client requests for ${h.name}`} onClose={onClose} width={520}>
+      {!d ? <p className="muted">Loading…</p> : d.requests.length === 0 ? <p className="muted" style={{ marginTop: 0 }}>The client hasn't asked for any changes from the quote page.</p> : (
+        <div style={{ display: 'grid', gap: 12 }}>
+          {d.requests.map((x: any) => (
+            <div key={x.id} className="card" style={{ display: 'grid', gap: 6 }}>
+              <div className="dim" style={{ fontSize: 12.5 }}>{x.who} asked {when(x.at)}</div>
+              <div style={{ whiteSpace: 'pre-wrap' }}>{x.message}</div>
+              {x.answered ? <div style={{ paddingLeft: 10, borderLeft: '3px solid var(--accent)' }}>
+                <div className="dim" style={{ fontSize: 12.5 }}>{x.repliedBy || 'You'} answered {when(x.repliedAt)}{x.replyEmailed ? ', emailed to the client' : ''}</div>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{x.reply}</div></div> : <>
+                <textarea className="input" rows={3} maxLength={2000} value={text[x.id] || ''} onChange={(e) => setText({ ...text, [x.id]: e.target.value })} placeholder="Your answer" aria-label="Your answer" />
+                <div className="row" style={{ gap: 8 }}>
+                  {canMail ? <label className="row dim" style={{ gap: 4, fontSize: 13 }}><input type="checkbox" checked={mail[x.id] !== false} onChange={(e) => setMail({ ...mail, [x.id]: e.target.checked })} />Email the client ({d.clientEmail})</label>
+                    : <span className="dim" style={{ fontSize: 12.5 }}>{d.emailEnabled ? 'No client email on this event, so' : "Email isn't set up, so"} tell the client yourself. They also see your answer on the quote page.</span>}
+                  <span className="grow" />
+                  <button className="btn primary sm" disabled={busy === x.id || !(text[x.id] || '').trim()} onClick={() => reply(x)}>{busy === x.id ? 'Saving…' : 'Reply'}</button>
+                </div></>}
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function Holds({ d, reload }: { d: any; reload: () => void }) {
   const toast = useToast();
   const { settings } = useCC();
@@ -404,11 +451,14 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const [again, setAgain] = useState<any>(null);
   const [invoiceFor, setInvoiceFor] = useState<number | null>(null);
   const [clientFor, setClientFor] = useState<number | null>(null);
+  const [requestsFor, setRequestsFor] = useState<number | null>(null);
   const taxRate = Number(settings.tax_rate) || 0;
   const all = [...d.holds, ...d.done];
   const bookAgain = async () => {
     try {
-      const r = await api(`/staff/catering-holds/${again.h.id}/copy`, { method: 'POST', body: { eventDate: again.date, name: again.name.trim() } });
+      const g = again.guests.trim() ? Number(again.guests.trim()) : null;
+      if (g !== null && !(Number.isInteger(g) && g >= 1 && g <= 10000)) { toast('Enter the number of guests as a whole number, like 60.', 'err'); return; }
+      const r = await api(`/staff/catering-holds/${again.h.id}/copy`, { method: 'POST', body: { eventDate: again.date, name: again.name.trim(), guests: again.guests.trim() === (again.h.guests ? String(again.h.guests) : '') ? undefined : g } });
       toast(`${r.name} is booked for ${dayName(r.eventDate)} with the same ingredients${r.priceCents !== null ? ' and price' : ''}.${r.leftOut.length ? ` Left out (no longer on your ingredient list): ${r.leftOut.join(', ')}.` : ''}`, 'ok');
       setAgain(null); reload();
     } catch (e: any) { toast(e.message, 'err'); }
@@ -454,6 +504,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const Row = ({ h, done }: { h: any; done?: boolean }) => (
     <tr><td style={{ width: 170 }}><b>{h.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(h.eventDate)}</div>
       {h.clientName && <div className="dim" style={{ fontSize: 12 }}>For {h.clientName}</div>}
+      {h.guests > 0 && <div className="dim" style={{ fontSize: 12 }}>{h.guests} guest{h.guests === 1 ? '' : 's'}{h.perGuestCents !== null ? ` · about ${money(h.perGuestCents, cur)} a guest` : ''}</div>}
+      {h.requestsOpen > 0 && <button className="chip amber" style={{ fontSize: 11.5, cursor: 'pointer', border: 0 }} onClick={() => setRequestsFor(h.id)}>Client asked for a change{h.requestsOpen > 1 ? ` (${h.requestsOpen})` : ''}</button>}
       {h.accepted && <div style={{ fontSize: 12 }} title={h.accepted.times > 1 ? `Accepted ${h.accepted.times} times. This is the latest.` : undefined}>{acceptedText(h.accepted, cur)}
         {h.accepted.changed && <span className="chip amber" style={{ fontSize: 11.5, marginLeft: 4 }} title={`The total is now ${h.totalCents === null ? 'not set' : money(h.totalCents, cur)}. The client can accept the new total from the quote link.`}>Changed since accepted</span>}</div>}
       {!h.accepted && h.priceCents !== null && h.quoteValidUntil && !['released', 'expired'].includes(h.status) && <div style={{ fontSize: 12 }}>
@@ -476,7 +528,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
         {h.canUse && <button className="btn sm" onClick={() => act(h, 'used')}>Used</button>}
         <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button></>}
         <button className="btn sm ghost" title="A printable quote or invoice for the client" onClick={() => setInvoiceFor(h.id)}>Quote / invoice</button>
-        <button className="btn sm ghost" title="A new event on another day with the same ingredients and price" onClick={() => setAgain({ h, date: '', name: h.name.endsWith(' (again)') ? h.name : `${h.name} (again)` })}>Book again</button></td></tr>
+        {h.quoteSentOn && <button className="btn sm ghost" title="What the client asked to change from the quote page, and your answers" onClick={() => setRequestsFor(h.id)}>Requests</button>}
+        <button className="btn sm ghost" title="A new event on another day with the same ingredients and price" onClick={() => setAgain({ h, date: '', guests: h.guests ? String(h.guests) : '', name: h.name.endsWith(' (again)') ? h.name : `${h.name} (again)` })}>Book again</button></td></tr>
   );
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
@@ -492,7 +545,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
-      <Repeats d={d} cur={cur} reload={reload} onBook={(x) => setAgain({ h: x, date: '', name: x.name.endsWith(' (again)') ? x.name : `${x.name} (again)` })} />
+      <Repeats d={d} cur={cur} reload={reload} onBook={(x) => setAgain({ h: x, date: '', guests: '', name: x.name.endsWith(' (again)') ? x.name : `${x.name} (again)` })} />
       {invoiceFor !== null && <CateringInvoice key={`${invoiceFor}-${clientFor === null}`} id={invoiceFor} cur={cur} onClose={() => setInvoiceFor(null)} onEditClient={() => setClientFor(invoiceFor)} />}
       {clientFor !== null && all.some((h: any) => h.id === clientFor) && (
         <ClientForm h={all.find((h: any) => h.id === clientFor)} taxRate={taxRate} serviceTaxed={settings.catering_service_taxed === '1'} onClose={() => setClientFor(null)} onSaved={() => reload()} />)}
@@ -501,9 +554,12 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
           <p className="muted" style={{ marginTop: 0 }}>A new event with the same ingredients set aside{again.h.priceCents !== null ? `, the same price (${money(again.h.priceCents, cur)}, no payments yet)` : ''}{again.h.servicePct > 0 ? `, the same ${again.h.servicePct}% service charge` : ''} and the same prep day.</p>
           <label className="field"><span>Event name</span><input className="input" value={again.name} maxLength={80} onChange={(e) => setAgain({ ...again, name: e.target.value })} /></label>
           <label className="field"><span>Event date</span><input className="input" type="date" min={d.today} value={again.date} onChange={(e) => setAgain({ ...again, date: e.target.value })} /></label>
+          <label className="field"><span>Guests (optional)</span><input className="input" type="number" min={1} max={10000} step={1} style={{ width: 120 }} value={again.guests} onChange={(e) => setAgain({ ...again, guests: e.target.value })} /></label>
           <button className="btn primary lg block" disabled={!again.date} onClick={bookAgain}>Book it</button>
         </Modal>
       )}
+      {requestsFor !== null && all.some((h: any) => h.id === requestsFor) && (
+        <ChangeRequests h={all.find((h: any) => h.id === requestsFor)} onClose={() => setRequestsFor(null)} onSaved={() => reload()} />)}
       {moneyFor !== null && [...d.holds, ...d.done].some((h: any) => h.id === moneyFor) && (
         <EventMoney h={[...d.holds, ...d.done].find((h: any) => h.id === moneyFor)} cur={cur} onClose={() => setMoneyFor(null)} onSaved={() => reload()} />)}
     </section>
@@ -535,6 +591,7 @@ export function CateringScale() {
   const [client, setClient] = useState({ clientName: '', clientEmail: '', clientPhone: '' });
   const [svc, setSvc] = useState<string | null>(null);
   const [tip, setTip] = useState('');
+  const [holdGuests, setHoldGuests] = useState<string | null>(null);
   useEffect(() => {
     if (!printing) return;
     document.body.classList.add('printing-prep');
@@ -588,10 +645,12 @@ export function CateringScale() {
     if (hl.some((l: any) => Number.isNaN(l.qty))) { toast('Enter amounts as numbers.', 'err'); return; }
     const pct = (v: string) => Number(v.trim() || 0);
     if ((svc !== null && Number.isNaN(pct(svc))) || Number.isNaN(pct(tip))) { toast('Enter the service charge and gratuity as numbers, like 18.', 'err'); return; }
+    const gs = (holdGuests ?? guests).trim(); const g = gs ? Number(gs) : null;
+    if (g !== null && !(Number.isInteger(g) && g >= 1 && g <= 10000)) { toast('Enter the number of guests as a whole number, like 60.', 'err'); return; }
     setHolding(true);
     try {
       const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl, prepDayBefore, ...client,
-        ...(svc !== null ? { servicePct: pct(svc) } : {}), ...(tip.trim() ? { tipPct: pct(tip) } : {}) } });
+        ...(svc !== null ? { servicePct: pct(svc) } : {}), ...(tip.trim() ? { tipPct: pct(tip) } : {}), ...(g !== null ? { guests: g } : {}) } });
       setHoldId(h.id); reloadHolds();
       toast(`Set aside for ${h.name}. These amounts won't be counted as available until the event.`, 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
@@ -675,6 +734,7 @@ export function CateringScale() {
                 <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
                   <label className="field"><span>Event date</span><input className="input" type="date" value={holdDate} onChange={(e) => setHoldDate(e.target.value)} disabled={!!holdId} /></label>
                   <label className="row" style={{ fontSize: 14, gap: 6, paddingBottom: 8 }} title="It shows on the kitchen's prep list the day before the event instead of on the day."><input type="checkbox" checked={prepDayBefore} onChange={(e) => setPrepDayBefore(e.target.checked)} disabled={!!holdId} />Prep the day before</label>
+                  <label className="field" title="How many people the event is for. It shows on the quote with what it comes to a guest."><span>Guests</span><input className="input" type="number" min={1} max={10000} step={1} style={{ width: 80 }} value={holdGuests ?? guests} onChange={(e) => setHoldGuests(e.target.value)} placeholder="60" disabled={!!holdId} /></label>
                   <label className="field"><span>Client (optional)</span><input className="input" style={{ width: 150 }} maxLength={80} value={client.clientName} onChange={(e) => setClient({ ...client, clientName: e.target.value })} placeholder="Name" disabled={!!holdId} /></label>
                   <label className="field"><span>Client email</span><input className="input" type="email" style={{ width: 180 }} maxLength={120} value={client.clientEmail} onChange={(e) => setClient({ ...client, clientEmail: e.target.value })} disabled={!!holdId} /></label>
                   <label className="field"><span>Client phone</span><input className="input" type="tel" style={{ width: 130 }} maxLength={30} value={client.clientPhone} onChange={(e) => setClient({ ...client, clientPhone: e.target.value })} disabled={!!holdId} /></label>

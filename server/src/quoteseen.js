@@ -9,7 +9,8 @@
 //   - Accepting counts as seeing the quote as it is, so the next change is measured from what they accepted.
 //   - Signed-in staff opening the link see the same list but are not recorded.
 //   - Staff see quoteViewedOn (the day the client last looked, or null) and quoteViews on the event.
-// The event has no guest count, so guests are not compared.
+// Round 60: the guest count is compared too ("Guests: was 60, now 75"). It is only kept in the snapshot when the event has
+// one, so snapshots taken before (or of events without guests) stay the same and show no false change.
 import { db, registerSchema, localToday } from './db.js';
 
 registerSchema((d) => {
@@ -29,7 +30,7 @@ const dayLabel = (d) => `${DOW[new Date(`${d}T12:00:00Z`).getUTCDay()]}, ${MON[N
 /** What the client sees that is compared, from the quote page answer. */
 export function quoteSnap(v) {
   return { eventDate: v.event.eventDate, lines: (v.lines || []).map((l) => ({ label: l.label, amountCents: l.amountCents })), subtotalCents: v.subtotalCents || 0,
-    servicePct: v.servicePct || 0, serviceCents: v.serviceCents || 0, taxCents: v.taxCents || 0, totalCents: v.totalCents || 0 };
+    servicePct: v.servicePct || 0, serviceCents: v.serviceCents || 0, taxCents: v.taxCents || 0, totalCents: v.totalCents || 0, ...(v.guests ? { guests: v.guests } : {}) };
 }
 
 const money = (c) => (c ? usdc(c) : 'None');
@@ -38,6 +39,7 @@ const service = (s) => (s.serviceCents ? `${usdc(s.serviceCents)} (${s.servicePc
 export function quoteDiff(a, b) {
   const out = [];
   if (a.eventDate !== b.eventDate) out.push({ what: 'Date', was: dayLabel(a.eventDate), now: dayLabel(b.eventDate) });
+  if ((a.guests || null) !== (b.guests || null)) out.push({ what: 'Guests', was: a.guests ? String(a.guests) : 'None', now: b.guests ? String(b.guests) : 'None' });
   if (a.subtotalCents !== b.subtotalCents) out.push({ what: 'Price', was: money(a.subtotalCents), now: money(b.subtotalCents) });
   if (a.serviceCents !== b.serviceCents || a.servicePct !== b.servicePct) out.push({ what: 'Service charge', was: service(a), now: service(b) });
   if (a.taxCents !== b.taxCents) out.push({ what: 'Sales tax', was: money(a.taxCents), now: money(b.taxCents) });
