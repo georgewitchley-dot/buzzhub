@@ -268,3 +268,56 @@ export function VoidReasonPanel({ f, setF }: { f?: any; setF?: any }) {
     </div></section>
   );
 }
+
+/* ================= Close a month (round 62) ================= */
+// Owners close a finished month so nobody changes money already counted in it; managers and accountants see the list.
+export function CloseMonths() {
+  const { user } = useCC() as any;
+  const owner = user?.role === 'owner';
+  const toast = useToast();
+  const [d, reload] = useLive(['books'], () => api('/staff/books/closed'), []);
+  const [pick, setPick] = useState('');
+  const [reopen, setReopen] = useState<any>(null);
+  if (!d) return null;
+  const close = (month: string, label: string) => {
+    if (!confirm(`Close ${label}? Nobody can change its sales, bills, deposits, shifts or tips until you reopen it.`)) return;
+    run(toast, api('/staff/books/close', { method: 'POST', body: { month } }), `${label} is closed`).then((r) => { if (r) { setPick(''); reload(); } });
+  };
+  const doReopen = () => run(toast, api('/staff/books/reopen', { method: 'POST', body: { month: reopen.month, reason: reopen.reason } }), `${reopen.label} is open again`)
+    .then((r) => { if (r) { setReopen(null); reload(); } });
+  const label = (m: string) => (m ? new Date(`${m}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' }) : '');
+  return (
+    <>
+      <PageHead title="Close a month" sub="When a month's books are done, close it. Nobody can then change its sales, voids, comps, tips, bills, deposits, paid-outs, shifts or time off. Refunds still work: they count on the day you give them." />
+      {owner && (
+        <section className="panel" style={{ marginBottom: 16 }}>
+          {!d.lastMonthClosed
+            ? <div className="row"><span className="grow"><b>{d.lastMonthLabel}</b> is over. Close it once your accountant has what they need.</span><button className="btn primary" onClick={() => close(d.lastMonth, d.lastMonthLabel)}><Icon name="lock" size={14} />Close {d.lastMonthLabel}</button></div>
+            : <div className="row"><span className="grow"><span className="chip green">Closed</span> {d.lastMonthLabel} is closed.</span></div>}
+          <div className="row" style={{ marginTop: 12 }}><F label="Close an earlier month"><input className="input" type="month" max={d.lastMonth} value={pick} onChange={(e) => setPick(e.target.value)} /></F>
+            <button className="btn" disabled={!pick} onClick={() => close(pick, label(pick))}>Close it</button></div>
+        </section>
+      )}
+      {d.months.length === 0 ? <Empty title="No closed months">{owner ? 'Close a month above when its books are done.' : 'The owner has not closed any month yet.'}</Empty> : (
+        <section className="panel"><div className="panel-h"><h3>Closed months</h3></div>
+          <table className="list"><thead><tr><th>Month</th><th>Closed by</th><th>When</th><th /></tr></thead><tbody>{d.months.map((m: any) => (
+            <tr key={m.month}><td><span className="chip">Closed</span> <b>{m.label}</b></td><td>{m.closedBy || ''}</td><td className="dim">{when(m.closedAt)}</td>
+              <td className="num">{owner && <button className="btn sm ghost" onClick={() => setReopen({ month: m.month, label: m.label, reason: '' })}>Reopen</button>}</td></tr>))}</tbody></table>
+        </section>
+      )}
+      {d.reopened.length > 0 && (
+        <section className="panel" style={{ marginTop: 16 }}><div className="panel-h"><h3>Reopened</h3></div>
+          <table className="list"><tbody>{d.reopened.map((m: any, i: number) => (
+            <tr key={i}><td><b>{m.label}</b></td><td className="dim">{m.reopenedBy || ''}, {when(m.reopenedAt)}</td><td>{m.reason}</td></tr>))}</tbody></table>
+        </section>
+      )}
+      {reopen && (
+        <Modal title={`Reopen ${reopen.label}`} onClose={() => setReopen(null)} width={440}>
+          <div className="muted">Changes to {reopen.label} will be allowed again until you close it. Your accountant may need to know.</div>
+          <F label="Why are you reopening it?"><input className="input" maxLength={200} placeholder="A supplier bill was entered twice" value={reopen.reason} onChange={(e) => setReopen({ ...reopen, reason: e.target.value })} /></F>
+          <div className="row"><span className="grow" /><button className="btn" onClick={() => setReopen(null)}>Cancel</button><button className="btn primary" disabled={!reopen.reason.trim()} onClick={doReopen}>Reopen</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}

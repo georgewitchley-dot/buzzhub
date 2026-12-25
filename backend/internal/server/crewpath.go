@@ -872,6 +872,9 @@ func (a *App) registerCrewPath(rt *router) {
 		if to < from {
 			return bad("The end date is before the start date")
 		}
+		if err := c.assertOpenRange(from, to); err != nil { // round 62: closed months
+			return err
+		}
 		ps, err := c.crewpathAdjustments(to)
 		if err != nil {
 			return err

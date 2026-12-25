@@ -4,6 +4,7 @@
 // (The surcharge and tax-exempt rules are applied in the pay route in index.js.)
 import { z } from 'zod';
 import { db, getSettings, setSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import { every } from './autopilot.js';
 
 export const INSPECTION_DEFAULTS = [
@@ -108,6 +109,7 @@ export function registerCounter({ app, staff, io, h }) {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     if (!o) throw err('Not found', 404);
     if (['paid', 'void'].includes(o.status) || o.prepaid) throw err('Order already closed', 409);
+    assertOpenOrder(o); // round 62
     let cert = b.cert || '';
     if (b.exempt && !cert && o.customer_id) cert = db.prepare('SELECT tax_exempt_cert FROM customers WHERE id = ?').get(o.customer_id)?.tax_exempt_cert || '';
     if (b.exempt && !cert) throw err('Enter the tax-exempt certificate number');

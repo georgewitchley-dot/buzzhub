@@ -12,6 +12,7 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import { db, getSettings, setSettings, audit, seedDemoData, runIn, currentSlug, forEachLocation, locationExists, allSlugs, listLocations, createLocationDb, SLUG_RE, getJwtSecret } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import {
   SESSION_COOKIE, ROLE_RANK, hashPin, findUserByPin, pinInUse, pinProblem, loginBlocked, recordLoginFail,
   clearLoginFails, issueSession, clearSession, userFromToken, requireAuth, csrfGuard, newGuestToken, clientIp,
@@ -80,6 +81,8 @@ import { registerWarranty } from './warranty.js';
 import { registerEquipCare } from './equipcare.js';
 import { registerInvCredit } from './invcredit.js';
 import { registerInvPlan } from './invplan.js';
+import { registerMonthClose } from './monthclose.js';
+import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
 import { registerPoExpect } from './poexpect.js';
@@ -1116,6 +1119,7 @@ staff.post('/orders/:id/pay', (req, res) => {
   const b = parse(z.object({ method: z.enum(['cash', 'card', 'other']), tipCents: z.number().int().min(0).max(1_000_000).optional(), tenderedCents: z.number().int().min(0).optional() }), req.body);
   let o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
   if (!o || ['paid', 'void'].includes(o.status)) return res.status(409).json({ error: 'Order already closed' });
+  assertOpenOrder(o); // round 62: not on an order from a closed month
   if (o.guest_id) setTimeout(() => pushGuest(o.guest_id), 0);
   const tip = b.tipCents || 0;
   if (o.prepaid) return res.status(409).json({ error: 'This order was already paid online' });
@@ -1156,6 +1160,7 @@ staff.post('/orders/:id/pay', (req, res) => {
 staff.post('/orders/:id/void', (req, res, next) => G.managerOr('void')(req, res, next), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(idParam(req));
   if (!o || o.status === 'void') return res.status(409).json({ error: 'Cannot void' });
+  assertOpenOrder(o); // round 62
   const why = G.voidReason ? G.voidReason(req.body) : null;
   db.prepare("UPDATE orders SET status='void' WHERE id=?").run(o.id);
   if (why) G.voidLogged(o, why, req.user, req.approvedBy);
@@ -1488,6 +1493,8 @@ registerPayments({ app, staff, io, h: G });
 registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
 registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
+registerMonthClose({ staff, h: G }); // round 62: close a finished month
+registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });
 registerExtras({ app, staff, io, h: G });

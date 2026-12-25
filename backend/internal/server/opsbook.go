@@ -412,6 +412,9 @@ func (a *App) registerOpsBook(rt *router) {
 		if err != nil {
 			return err
 		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
+		}
 		blocked, err := c.opsbookTipState(o, true)
 		if err != nil {
 			return err

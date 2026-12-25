@@ -555,6 +555,11 @@ func (a *App) registerSafety(rt *router) {
 		}
 		rows, _ := b["rows"].([]any)
 		var added int64
+		for _, it := range rows {
+			if err := c.assertOpen(str(it.(valid.M)["day"])); err != nil { // round 62: closed months
+				return err
+			}
+		}
 		now := store.Now()
 		for _, it := range rows {
 			r := it.(valid.M)
@@ -617,6 +622,15 @@ func (a *App) registerSafety(rt *router) {
 		oid, ok := huddleJSNumber(c.Param("orderId"))
 		if !ok || !backbarIsInt(oid) || math.Abs(oid) > math.MaxInt64/2 {
 			return notFound("Not found")
+		}
+		was, err := c.One(`SELECT day FROM app_orders WHERE id = ? AND app_id = ?`, int64(oid), x["id"])
+		if err != nil {
+			return err
+		}
+		if was != nil {
+			if err := c.assertOpen(str(was["day"])); err != nil { // round 62: closed months
+				return err
+			}
 		}
 		r, err := c.Run(`DELETE FROM app_orders WHERE id = ? AND app_id = ?`, int64(oid), x["id"])
 		if err != nil {

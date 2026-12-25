@@ -265,11 +265,17 @@ func (a *App) staff(minRole string, fn handler) http.Handler {
 		if err != nil {
 			return fail(http.StatusUnauthorized, "Locked")
 		}
+		logged := false
 		if u.Role == "accountant" {
 			// read-only: only the reports in accountant_routes.json, whatever role the route asks for
 			if !accountantMay(r.Method, r.URL.Path) {
 				return fail(http.StatusForbidden, accountantList.Message)
 			}
+			// round 62: the access log (acctaccess.go)
+			if err := acctaccessLog(r.Context(), tx, u, r.Method, r.URL.Path, r.URL.RawQuery, a.clientIP(r)); err != nil {
+				return err
+			}
+			logged = true
 		} else if no, err := accountantTargetRefused(r.Context(), tx, u, r.Method, r.URL.Path); err != nil {
 			return err
 		} else if no {
@@ -279,7 +285,14 @@ func (a *App) staff(minRole string, fn handler) http.Handler {
 			return fail(http.StatusForbidden, "Not allowed for your role")
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		return fn(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)), tx)
+		e := fn(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)), tx)
+		// an accountant's request is recorded even when the route answers an error (Node keeps it too)
+		var he *HTTPError
+		var ce *committedError
+		if logged && e != nil && errors.As(e, &he) && !errors.As(e, &ce) {
+			return &committedError{*he}
+		}
+		return e
 	})
 }
 

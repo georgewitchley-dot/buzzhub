@@ -771,6 +771,9 @@ func (a *App) registerRun(rt *router) {
 		if truthy(o["paid_at"]) {
 			return "", conflict("This order is already paid; take care of it at the table")
 		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return "", err
+		}
 		var what string
 		if kind == "item" {
 			mid, _ := jsNumber(s["makegood_item_id"])

@@ -646,6 +646,9 @@ func (a *App) registerPace(rt *router) {
 		if sh == nil {
 			return notFound("Not found")
 		}
+		if err := c.assertOpenAt(sh["clock_in"]); err != nil { // round 62: closed months
+			return err
+		}
 		if _, err := c.Run(`UPDATE shifts SET declared_tips_cents = ? WHERE id = ?`, b["cents"], sh["id"]); err != nil {
 			return err
 		}
