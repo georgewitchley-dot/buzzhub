@@ -98,6 +98,7 @@ function moneyLine(h: any, cur: string) {
   if (!h.payments.length) parts.push(`${of}, nothing paid yet`);
   else if (h.payments.length === 1) parts.push(`Deposit ${money(h.depositCents, cur)} of ${of}`);
   else parts.push(`Deposit ${money(h.depositCents, cur)} + ${money(h.paidCents - h.depositCents, cur)} more of ${of}`);
+  if (h.refundedCents > 0) parts.push(`${money(h.refundedCents, cur)} refunded`);
   parts.push(h.owedCents > 0 ? `${money(h.owedCents, cur)} owed` : 'Paid in full');
   return parts.join(' · ');
 }
@@ -105,6 +106,19 @@ function moneyLine(h: any, cur: string) {
 /** Price, deposit and payments for one event. Only a record: no card is charged here. */
 function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose: () => void; onSaved: (v: any) => void }) {
   const toast = useToast();
+  const { user } = useCC() as any;
+  const owner = user?.role === 'owner';
+  const [refund, setRefund] = useState<any>(null);
+  const sendRefund = async () => {
+    const left = refund.p.amountCents - (refund.p.refundedCents || 0);
+    const amount = refund.amount.trim() ? cents(refund.amount) : left;
+    if (!window.confirm(`Give back ${money(amount, cur)} to ${h.clientName || 'the client'}?${refund.p.online ? ' If it was paid by card online, the card is refunded now.' : ''}`)) return;
+    setRefund({ ...refund, busy: true });
+    try {
+      const v = await api(`/staff/catering-holds/${h.id}/payments/${refund.p.id}/refund`, { method: 'POST', body: { amountCents: amount, reason: refund.reason } });
+      onSaved(v); toast(v.refund.message, 'ok'); setRefund(null);
+    } catch (e: any) { toast(e.message, 'err'); setRefund({ ...refund, busy: false }); }
+  };
   const [price, setPrice] = useState(h.priceCents === null ? '' : (h.priceCents / 100).toFixed(2));
   const [pay, setPay] = useState({ amount: '', paidOn: todayLocal(), method: '' });
   const run = async (p: Promise<any>, ok: string) => { try { const v = await p; onSaved(v); toast(ok, 'ok'); return true; } catch (e: any) { toast(e.message, 'err'); return false; } };
@@ -122,8 +136,23 @@ function EventMoney({ h, cur, onClose, onSaved }: { h: any; cur: string; onClose
       </div>
       <div style={{ margin: '12px 0', fontWeight: 600 }}>{moneyLine(h, cur)}</div>
       {h.payments.length > 0 && <table className="list"><tbody>{h.payments.map((p: any) => (
-        <tr key={p.id}><td>{p.deposit ? 'Deposit' : 'Payment'}</td><td>{dayName(p.paidOn)}</td><td className="muted">{p.method || ''}</td><td className="num"><b>{money(p.amountCents, cur)}</b></td>
-          <td className="num"><button className="btn sm ghost" onClick={() => del(p)} aria-label="Remove payment">Remove</button></td></tr>))}</tbody></table>}
+        <tr key={p.id}><td>{p.deposit ? 'Deposit' : 'Payment'}</td><td>{dayName(p.paidOn)}</td><td className="muted">{p.method || ''}{p.online ? ' (online)' : ''}</td>
+          <td className="num"><b>{money(p.amountCents, cur)}</b>{p.refundedCents > 0 && <div className="dim" style={{ fontSize: 12 }}>{money(p.refundedCents, cur)} refunded</div>}</td>
+          <td className="num" style={{ whiteSpace: 'nowrap' }}>
+            {owner && p.amountCents - (p.refundedCents || 0) > 0 && <button className="btn sm ghost" onClick={() => setRefund({ p, amount: '', reason: '' })}>Refund</button>}
+            {!(p.refundedCents > 0) && <button className="btn sm ghost" onClick={() => del(p)} aria-label="Remove payment" title="Remove a payment entered by mistake">Remove</button>}</td></tr>))}</tbody></table>}
+      {(h.refunds || []).length > 0 && <div className="dim" style={{ fontSize: 12.5, marginTop: 6 }}>Refunds: {h.refunds.map((r: any) => `${money(r.amountCents, cur)} on ${dayName(r.refundedOn)} (${r.how === 'manual' ? 'by hand' : r.how === 'paypal' ? 'PayPal' : 'to the card'}): ${r.reason}`).join('; ')}</div>}
+      {refund && (
+        <div className="card" style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+          <b>Refund the {refund.p.deposit ? 'deposit' : 'payment'} of {money(refund.p.amountCents, cur)} from {dayName(refund.p.paidOn)}</b>
+          <span className="dim" style={{ fontSize: 13 }}>{refund.p.online ? 'This was paid online. If it was paid by card, the money goes back to that card.' : 'This was not paid online, so give the money back by hand. This only records it.'}</span>
+          <div className="row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <label className="field" style={{ width: 120 }}><span>Amount</span><input className="input" inputMode="decimal" placeholder={((refund.p.amountCents - (refund.p.refundedCents || 0)) / 100).toFixed(2)} value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value })} /></label>
+            <label className="field grow"><span>Why</span><input className="input" maxLength={200} placeholder="Event cancelled" value={refund.reason} onChange={(e) => setRefund({ ...refund, reason: e.target.value })} /></label>
+          </div>
+          <div className="row" style={{ gap: 8 }}><button className="btn primary" disabled={refund.busy || !refund.reason.trim()} onClick={sendRefund}>{refund.busy ? 'Refunding…' : 'Refund'}</button>
+            <button className="btn ghost" onClick={() => setRefund(null)}>Cancel</button></div>
+        </div>)}
       {h.priceCents !== null && h.owedCents > 0 && <>
         <h4 style={{ margin: '14px 0 6px' }}>{h.payments.length ? 'Record a payment' : 'Record the deposit'}</h4>
         <div className="row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -174,6 +203,71 @@ function ServiceDefault() {
   return <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Service charge for new events, % (0 = none):
     <input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 70, height: 26 }} value={v} onChange={(e) => setV(e.target.value)} />
     <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
+/* Whether sales tax also goes on the service charge (for every catering event with sales tax added). */
+function ServiceTaxed() {
+  const toast = useToast();
+  const { settings, reloadSettings } = useCC() as any;
+  const on = settings.catering_service_taxed === '1';
+  const flip = async (v: boolean) => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_service_taxed: v ? '1' : '0' } });
+      toast(v ? 'Sales tax now goes on the service charge too.' : 'Sales tax now goes on the food only, not the service charge.', 'ok');
+      reloadSettings?.();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <label className="row" style={{ display: 'inline-flex', gap: 4 }} title="Some states tax a mandatory service charge. When on, the sales tax on events with tax added is worked out on the food and the service charge.">
+    <input type="checkbox" checked={on} onChange={(e) => flip(e.target.checked)} />Charge sales tax on the service charge too</label>;
+}
+
+/* How many days after an event to email the client a "How did we do?" link (0 = off). */
+function FeedbackDays({ days, onSaved }: { days: number; onSaved: () => void }) {
+  const toast = useToast();
+  const { reloadSettings } = useCC() as any;
+  const [v, setV] = useState<string | null>(null);
+  if (v === null) return <button className="btn sm ghost" style={{ padding: '0 6px', height: 22 }} onClick={() => setV(String(days))}>Change</button>;
+  const save = async () => {
+    try {
+      await api('/staff/settings', { method: 'PUT', body: { catering_feedback_days: v } });
+      toast(Number(v) > 0 ? `Clients get a "How did we do?" link ${v} day${v === '1' ? '' : 's'} after their event.` : 'Rating requests after catering events turned off.', 'ok');
+      setV(null); reloadSettings?.(); onSaved();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return <span className="row" style={{ display: 'inline-flex', gap: 6 }}>Days after the event (0 = off):
+    <input className="input" type="number" min={0} max={30} style={{ width: 70, height: 26 }} value={v} onChange={(e) => setV(e.target.value)} />
+    <button className="btn sm primary" onClick={save}>Save</button><button className="btn sm ghost" onClick={() => setV(null)}>Cancel</button></span>;
+}
+
+/** How clients rated their catering events, and the "How did we do?" links waiting to go out. */
+function EventRatings() {
+  const toast = useToast();
+  const [d, reload] = useLive(['menu'], () => api('/staff/catering-holds/feedback'), []);
+  if (!d) return null;
+  const check = async () => {
+    try { const r = await api('/staff/catering-holds/feedback-check', { method: 'POST', body: {} }); reload();
+      toast(r.made || r.sent ? `${r.made} new link${r.made === 1 ? '' : 's'}, ${r.sent} emailed.` : 'Nothing new to send.', 'ok'); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const copy = (x: any) => navigator.clipboard?.writeText(x.link).then(() => toast(`Link copied. Send it to ${x.clientName || 'the client'}.`, 'ok')).catch(() => toast(x.link, 'ok'));
+  const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n);
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h"><h3 className="grow">How clients rated their events</h3>
+        {d.average !== null && <span className="chip teal">{d.average} average from {d.ratedCount}</span>}
+        <button className="btn sm ghost" onClick={check}>Check now</button></div>
+      {d.items.length === 0 ? <div className="panel-b muted" style={{ fontSize: 13.5 }}>{d.days > 0 ? `No ratings yet. Clients with an email get a short "How did we do?" link ${d.days} day${d.days === 1 ? '' : 's'} after their event.` : 'Rating requests after catering events are off.'}</div> : (
+        <table className="list"><tbody>{d.items.map((x: any) => (
+          <tr key={x.holdId}><td style={{ width: 190 }}><b>{x.name}</b><div className="dim" style={{ fontSize: 12 }}>{dayName(x.eventDate)}{x.clientName ? ` · ${x.clientName}` : ''}</div></td>
+            <td>{x.status === 'rated' ? <><span className={`chip ${x.low ? 'rose' : 'teal'}`} title={`${x.rating} out of 5`}>{stars(x.rating)}</span>{x.comment && <div className="muted" style={{ fontSize: 13.5, marginTop: 4 }}>"{x.comment}"</div>}</>
+              : x.status === 'sent' ? <span className="chip blue">Asked, no answer yet</span>
+              : <span className="chip amber" title={d.emailEnabled ? 'It goes out with the next check.' : "Email isn't set up, so it waits. Copy the link and send it yourself."}>Waiting to be sent</span>}</td>
+            <td className="num">{x.status !== 'rated' && <button className="btn sm ghost" onClick={() => copy(x)}>Copy link</button>}</td></tr>
+        ))}</tbody></table>
+      )}
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>{d.days > 0 ? `Clients with an email get a "How did we do?" link ${d.days} day${d.days === 1 ? '' : 's'} after their event, once. Owners get an alert for 2 stars or less.${d.emailEnabled ? '' : " Email isn't set up, so links wait here for you to copy."}` : 'Rating requests are off.'}
+        {' '}<FeedbackDays days={d.days} onSaved={reload} /></div>
+    </section>
+  );
 }
 
 /* How many days before a past event's one-year mark to suggest booking again (0 = off). */
@@ -282,14 +376,14 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.
         {' '}{d.depositDays > 0 ? `Owners and managers get an alert when an event in the next ${d.depositDays} day${d.depositDays === 1 ? '' : 's'} has a price but no deposit yet.` : 'The no-deposit alert is off.'}
         {' '}<DepositDays days={d.depositDays} onSaved={reload} /></div>}
-      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote.</div>
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /></div>
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}
       <Repeats d={d} cur={cur} reload={reload} onBook={(x) => setAgain({ h: x, date: '', name: x.name.endsWith(' (again)') ? x.name : `${x.name} (again)` })} />
       {invoiceFor !== null && <CateringInvoice key={`${invoiceFor}-${clientFor === null}`} id={invoiceFor} cur={cur} onClose={() => setInvoiceFor(null)} onEditClient={() => setClientFor(invoiceFor)} />}
       {clientFor !== null && all.some((h: any) => h.id === clientFor) && (
-        <ClientForm h={all.find((h: any) => h.id === clientFor)} taxRate={taxRate} onClose={() => setClientFor(null)} onSaved={() => reload()} />)}
+        <ClientForm h={all.find((h: any) => h.id === clientFor)} taxRate={taxRate} serviceTaxed={settings.catering_service_taxed === '1'} onClose={() => setClientFor(null)} onSaved={() => reload()} />)}
       {again && (
         <Modal title={`Book ${again.h.name} again`} onClose={() => setAgain(null)} width={440}>
           <p className="muted" style={{ marginTop: 0 }}>A new event with the same ingredients set aside{again.h.priceCents !== null ? `, the same price (${money(again.h.priceCents, cur)}, no payments yet)` : ''}{again.h.servicePct > 0 ? `, the same ${again.h.servicePct}% service charge` : ''} and the same prep day.</p>
@@ -432,6 +526,7 @@ export function CateringScale() {
       </section>
       {holds && (holds.holds.length > 0 || holds.done.length > 0 || holds.repeats?.length > 0) && <Holds d={holds} reload={reloadHolds} />}
       {holds && holds.holds.length > 0 && <CateringPrepSection today={holds.today} />}
+      {holds && (holds.holds.length > 0 || holds.done.length > 0) && <EventRatings />}
       {holds && <CateringFeed />}
       {sheet && (
         <>
@@ -471,7 +566,7 @@ export function CateringScale() {
                   <label className="field"><span>Client (optional)</span><input className="input" style={{ width: 150 }} maxLength={80} value={client.clientName} onChange={(e) => setClient({ ...client, clientName: e.target.value })} placeholder="Name" disabled={!!holdId} /></label>
                   <label className="field"><span>Client email</span><input className="input" type="email" style={{ width: 180 }} maxLength={120} value={client.clientEmail} onChange={(e) => setClient({ ...client, clientEmail: e.target.value })} disabled={!!holdId} /></label>
                   <label className="field"><span>Client phone</span><input className="input" type="tel" style={{ width: 130 }} maxLength={30} value={client.clientPhone} onChange={(e) => setClient({ ...client, clientPhone: e.target.value })} disabled={!!holdId} /></label>
-                  <label className="field" title="Added to what the client owes, on top of the price. No sales tax is added on it."><span>Service charge %</span><input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 90 }} value={svc ?? String(Number(settings.catering_service_pct) || 0)} onChange={(e) => setSvc(e.target.value)} disabled={!!holdId} /></label>
+                  <label className="field" title={`Added to what the client owes, on top of the price. ${settings.catering_service_taxed === '1' ? 'Sales tax goes on it too when sales tax is added.' : 'No sales tax is added on it.'}`}><span>Service charge %</span><input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 90 }} value={svc ?? String(Number(settings.catering_service_pct) || 0)} onChange={(e) => setSvc(e.target.value)} disabled={!!holdId} /></label>
                   <label className="field" title="Shown on the quote as a suggestion only. It is not added to what the client owes."><span>Suggested tip %</span><input className="input" type="number" min={0} max={30} step={0.5} style={{ width: 90 }} value={tip} onChange={(e) => setTip(e.target.value)} placeholder="None" disabled={!!holdId} /></label>
                   <span className="grow" />
                   {holdId ? <span className="dim" style={{ fontSize: 13 }}>Set aside. Supplier orders above still count it as on hand for this event.</span>

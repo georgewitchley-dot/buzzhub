@@ -53,6 +53,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/timeclock" element={<TimeClockScreen />} />
           <Route path="/allergens" element={<PublicAllergens />} />
           <Route path="/rate/:token" element={<RateCatering />} />
+          <Route path="/rate-event/:token" element={<RateCatering event />} />
           <Route path="/kds" element={<KdsScreen />} />
           <Route path="/print-agent" element={<PrintAgentPage />} />
           <Route path="/menuboard" element={<MenuBoard />} />

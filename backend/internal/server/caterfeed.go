@@ -175,6 +175,9 @@ func (c *C) caterholdFeedNotes(h store.Row, m M) (string, error) {
 		svc := ""
 		if i64(m["serviceCents"]) != 0 {
 			svc = fmt.Sprintf(" with a %s%% service charge", fmtJSNum(m["servicePct"].(float64)))
+			if m["taxOnService"] == true {
+				svc += ", taxed"
+			}
 		}
 		out = append(out, fmt.Sprintf("Total %s%s, paid %s, %s.", watchMoney(i64(m["totalCents"])), svc, watchMoney(i64(m["paidCents"])), left))
 	}

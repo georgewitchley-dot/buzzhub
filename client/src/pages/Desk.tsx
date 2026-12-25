@@ -281,18 +281,21 @@ export function useDeliveryQuote(address, enabled) {
 }
 
 /* ================= Catering follow-up (public /rate/:token + list) ================= */
-export function RateCatering() {
+/** The public rating page. Catering orders use /api/i/<token>/feedback; catering events (Scale for catering) use
+ * /api/catering-rate/<token> (route /rate-event/:token). */
+export function RateCatering({ event = false }: { event?: boolean } = {}) {
   const { token } = useParams();
+  const path = event ? `/catering-rate/${token}` : `/i/${token}/feedback`;
   const [d, setD] = useState(null); const [rating, setRating] = useState(0); const [comment, setComment] = useState(''); const [sent, setSent] = useState(null); const [err, setErr] = useState('');
-  useEffect(() => { api(`/i/${token}/feedback`).then((x) => { setD(x); applyAccent(x.business.accent); }).catch((e) => setErr(e.message)); }, [token]);
+  useEffect(() => { api(path).then((x) => { setD(x); applyAccent(x.business.accent); }).catch((e) => setErr(e.message)); }, [path]);
   if (!d) return <div className="guest">{err && <main className="guest-in"><h1>{err}</h1></main>}</div>;
-  const send = () => api(`/i/${token}/feedback`, { method: 'POST', body: { rating, comment: comment || undefined } }).then(setSent).catch((e) => setErr(e.message));
+  const send = () => api(path, { method: 'POST', body: { rating, comment: comment || undefined } }).then(setSent).catch((e) => setErr(e.message));
   return (
     <div className="guest">
       <div className="guest-bg"><Aurora colorStops={[d.business.accent, '#2a1f55', d.business.accent]} amplitude={0.5} speed={0.3} mouseInteraction={false} /></div>
       <main className="guest-in">
         <Puck state="buzzed" size={44} />
-        <h1>{sent || d.rated ? 'Thank you!' : `How was your catering, ${d.name.split(' ')[0]}?`}</h1>
+        <h1>{sent || d.rated ? 'Thank you!' : d.name ? `How was your catering, ${d.name.split(' ')[0]}?` : 'How was your catering?'}</h1>
         {sent || d.rated ? (
           <div className="stack" style={{ width: '100%' }}>
             <p>We read every note.</p>
