@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, currentSlug, forEachLocation, runIn, locationExists } from './db.js';
 import { stripe, stripeEnabled } from './commerce.js';
 import { pushToUsers } from './notify.js';
+import { providerBase } from './fakeproviders.js';
 
 registerSchema((db) => {
   const cols = db.prepare('PRAGMA table_info(payments)').all().map((c) => c.name);
@@ -22,7 +23,7 @@ const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 /* ---------------- Square ---------------- */
 const SQ = { token: process.env.SQUARE_ACCESS_TOKEN || '', loc: process.env.SQUARE_LOCATION_ID || '', env: (process.env.SQUARE_ENVIRONMENT || 'production').toLowerCase(), hook: process.env.SQUARE_WEBHOOK_SIGNATURE_KEY || '' };
 export const squareEnabled = () => Boolean(SQ.token && SQ.loc);
-const sqBase = () => (SQ.env === 'sandbox' ? 'https://connect.squareupsandbox.com' : 'https://connect.squareup.com');
+const sqBase = () => providerBase('SQUARE_API_BASE', SQ.env === 'sandbox' ? 'https://connect.squareupsandbox.com' : 'https://connect.squareup.com', SQ.env === 'sandbox');
 export async function square(method, path, body) {
   let r;
   try { r = await fetch(`${sqBase()}${path}`, { method, headers: { Authorization: `Bearer ${SQ.token}`, 'Content-Type': 'application/json', 'Square-Version': '2025-01-23' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) }); } catch { throw err("Couldn't reach Square. Please try again.", 502); }
@@ -33,7 +34,7 @@ export async function square(method, path, body) {
 /* ---------------- PayPal ---------------- */
 const PP = { id: process.env.PAYPAL_CLIENT_ID || '', secret: process.env.PAYPAL_CLIENT_SECRET || '', env: (process.env.PAYPAL_ENVIRONMENT || 'production').toLowerCase() };
 export const paypalEnabled = () => Boolean(PP.id && PP.secret);
-const ppBase = () => (PP.env === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com');
+const ppBase = () => providerBase('PAYPAL_API_BASE', PP.env === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com', PP.env === 'sandbox');
 let ppTok = { t: '', until: 0 };
 async function paypal(method, path, body) {
   if (Date.now() > ppTok.until) {

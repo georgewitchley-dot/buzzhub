@@ -45,9 +45,9 @@ func paymentsSquareEnabled() bool { q := paymentsSQ(); return q.token != "" && q
 
 func paymentsSqBase() string {
 	if paymentsSQ().env == "sandbox" {
-		return "https://connect.squareupsandbox.com"
+		return providerBase("SQUARE_API_BASE", "https://connect.squareupsandbox.com", true)
 	}
-	return "https://connect.squareup.com"
+	return providerBase("SQUARE_API_BASE", "https://connect.squareup.com", false)
 }
 
 var paymentsHTTP = &http.Client{Timeout: 15 * time.Second}
@@ -120,9 +120,9 @@ func paymentsPayPalEnabled() bool { p := paymentsPP(); return p.id != "" && p.se
 
 func paymentsPPBase() string {
 	if paymentsPP().env == "sandbox" {
-		return "https://api-m.sandbox.paypal.com"
+		return providerBase("PAYPAL_API_BASE", "https://api-m.sandbox.paypal.com", true)
 	}
-	return "https://api-m.paypal.com"
+	return providerBase("PAYPAL_API_BASE", "https://api-m.paypal.com", false)
 }
 
 var paymentsPPTok struct {

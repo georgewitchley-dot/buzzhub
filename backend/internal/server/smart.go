@@ -45,7 +45,7 @@ func smartStripe(method, path string, form [][2]string) (map[string]any, error) 
 		}
 		body = strings.NewReader(b.String())
 	}
-	req, err := http.NewRequest(method, "https://api.stripe.com/v1"+path, body)
+	req, err := http.NewRequest(method, stripeAPIBase()+"/v1"+path, body)
 	if err != nil {
 		return nil, err
 	}

@@ -430,6 +430,8 @@ var settingsFields = []field{
 	{"catering_service_pct", valid.Coerce().Min(0).Max(30)},
 	{"catering_service_taxed", valid.Enum("0", "1")},
 	{"catering_feedback_days", valid.Coerce().Int().Min(0).Max(30)},
+	{"catering_review_ask_days", valid.Coerce().Int().Min(0).Max(30)},
+	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
 	{"google_place_id", valid.String().Trim().Max(300).Refine(func(v string) bool { return settingsPlaceIDRE.MatchString(v) }, "That place ID has unexpected characters")},
