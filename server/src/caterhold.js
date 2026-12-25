@@ -60,7 +60,18 @@
 // the owner is told to give the money back by hand. Refunds are their own rows (catering_hold_refunds) rather than
 // negative payments, so the first payment stays the deposit and a payment's refunds can be checked against it: a refund
 // can't be more than what is left of that payment (409). Paid = payments less refunds; the invoice lists the refunds.
-// A payment with a refund can't be removed.
+// A payment with a refund can't be removed. Only one refund of a payment runs at a time: a second one while the first is
+// waiting for the processor gets 409 "A refund for this payment is already in progress." (refundClaim in payments.js,
+// which also gives the processor a stable idempotency key per attempt).
+// Accepting the quote online: the quote carries a link /quote/<quote_token> (made the first time, for a booked event with
+// a price) to the client's quote page (GET /api/catering-quote/:token). The client types their full name and ticks "I
+// agree to the quote and its terms" (POST /api/catering-quote/:token/accept): accepted_at, accepted_name,
+// accepted_total_cents and the client's IP are kept on the event (the latest), and every acceptance in
+// catering_quote_accepts (history, so an earlier acceptance of a different total is never lost); audited
+// (catering.accept), owners told (push tag cat-accept-<id>). It can be accepted once; if the total changes afterwards the
+// event shows "Changed since accepted" (accepted.changed) and the client can accept the new total. With the
+// catering_require_accept setting on (default off), the /cpay pay link sends the client to the quote page to accept the
+// current total first.
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
@@ -89,9 +100,15 @@ registerSchema((d) => {
   const cols = new Set(d.prepare('PRAGMA table_info(catering_holds)').all().map((c) => c.name));
   for (const [c, def] of [['client_name', "TEXT NOT NULL DEFAULT ''"], ['client_email', "TEXT NOT NULL DEFAULT ''"], ['client_phone', "TEXT NOT NULL DEFAULT ''"],
     ['client_note', "TEXT NOT NULL DEFAULT ''"], ['add_tax', 'INTEGER NOT NULL DEFAULT 0'], ['repeat_warned_at', 'TEXT'], ['pay_token', 'TEXT'],
-    ['service_pct', 'REAL NOT NULL DEFAULT 0'], ['tip_pct', 'REAL NOT NULL DEFAULT 0']]) {
+    ['service_pct', 'REAL NOT NULL DEFAULT 0'], ['tip_pct', 'REAL NOT NULL DEFAULT 0'],
+    // the client's quote page and the latest time the client accepted the quote online (all of them in catering_quote_accepts)
+    ['quote_token', 'TEXT'], ['accepted_at', 'TEXT'], ['accepted_name', 'TEXT'], ['accepted_total_cents', 'INTEGER'], ['accepted_ip', 'TEXT']]) {
     if (!cols.has(c)) d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
   }
+  d.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_catering_holds_quote_token ON catering_holds (quote_token);
+  CREATE TABLE IF NOT EXISTS catering_quote_accepts (id INTEGER PRIMARY KEY AUTOINCREMENT, hold_id INTEGER NOT NULL, name TEXT NOT NULL, total_cents INTEGER NOT NULL,
+    ip TEXT, accepted_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE INDEX IF NOT EXISTS idx_catering_quote_accepts ON catering_quote_accepts (hold_id, id);`);
   // The online payment (payments.id) a catering payment came from, so one online payment is recorded once.
   if (!d.prepare('PRAGMA table_info(catering_hold_payments)').all().some((c) => c.name === 'payment_id')) d.exec('ALTER TABLE catering_hold_payments ADD COLUMN payment_id INTEGER');
   // The secret calendar feed link (one row).
@@ -234,8 +251,17 @@ function holdView(h, today = localToday()) {
       stock: l.stock === null || l.stock === undefined ? null : r2(l.stock) })), ...money,
     noDeposit: held && n > 0 && h.event_date >= today && h.event_date <= addDays(today, n) && money.priceCents !== null && money.priceCents > 0 && money.payments.length === 0,
     depositWarnedAt: h.deposit_warned_at || null,
-    clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null };
+    clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null,
+    accepted: acceptedOf(h, money.totalCents) };
 }
+/** The latest time the client accepted the quote online, and whether the total changed since (null if never). */
+function acceptedOf(h, total) {
+  if (!h.accepted_at) return null;
+  return { name: h.accepted_name || '', at: h.accepted_at, totalCents: h.accepted_total_cents, changed: total !== h.accepted_total_cents,
+    times: db.prepare('SELECT COUNT(*) n FROM catering_quote_accepts WHERE hold_id = ?').get(h.id).n };
+}
+/** Whether the catering pay link asks the client to accept the quote first (setting, default off). */
+const requireAccept = () => getSettings().catering_require_accept === '1';
 
 /** The client fields sent with a create, a copy or PUT /client, checked and trimmed. Missing fields are left out. */
 const clientShape = { clientName: z.string().max(500).optional(), clientEmail: z.string().max(500).optional(), clientPhone: z.string().max(500).optional(), clientNote: z.string().max(2000).optional() };
@@ -347,7 +373,21 @@ function invoiceView(h, hh = null, base = '') {
     balanceCents: balance, emailEnabled: emailEnabled(), ...(() => {
       const link = hh ? payLink(h, hh, base) : null; const due = payDue(h);
       return { payLink: link, payPart: link ? due.part : null, payCents: link ? due.cents : 0 };
-    })() };
+    })(),
+    quoteLink: base ? quoteLink(h, base) : null, accepted: acceptedOf(h, m.totalCents), requireAccept: requireAccept() };
+}
+/** Whether the client can accept the quote online: a booked event with a price. */
+const canQuote = (h) => ['held', 'used'].includes(h.status) && h.price_cents !== null && h.price_cents !== undefined;
+/** The client's quote page link /quote/<quote_token> (made the first time), or null when the event can't be accepted. */
+function quoteLink(h, base) {
+  if (!base || !canQuote(h)) return null;
+  let t = h.quote_token;
+  if (!t) {
+    t = crypto.randomBytes(18).toString('base64url');
+    db.prepare('UPDATE catering_holds SET quote_token = ? WHERE id = ?').run(t, h.id);
+    h.quote_token = t;
+  }
+  return `${base}/quote/${t}${locQ()}`;
 }
 
 /* ---------------- calendar feed ---------------- */
@@ -599,11 +639,13 @@ export function registerCaterHold({ app, staff, h }) {
     if (v.paidCents) lines.push(`Paid so far: ${usd(v.paidCents)}`);
     if (v.deposit.dueCents) lines.push(`Deposit to confirm, by ${dayLabel(v.deposit.dueOn)}: ${usd(v.deposit.dueCents)}`);
     lines.push(v.balanceCents > 0 ? `Balance due: ${usd(v.balanceCents)}` : 'Paid in full. Thank you!');
-    if (v.payLink) lines.push('', `Pay the ${v.payPart} of ${usd(v.payCents)} online with the button below.`);
+    const onQuote = v.kind === 'quote' && v.quoteLink;
+    if (onQuote) lines.push('', `See your quote and accept it online with the button below.${v.payLink ? ` You can pay the ${v.payPart} of ${usd(v.payCents)} there too.` : ''}`);
+    else if (v.payLink) lines.push('', `Pay the ${v.payPart} of ${usd(v.payCents)} online with the button below.`);
     const message = `Hi ${v.client.name || 'there'},\n\nHere is your ${word} ${v.number} for ${x.name} on ${dayLabel(x.event_date)}.\n\n${lines.join('\n')}\n\n`
       + `Questions? Just reply${v.business.phone ? ` or call us at ${v.business.phone}` : ''}.`;
     const r = await emailGuest(v.client.email, { businessName: s.business_name, subject: `${word[0].toUpperCase()}${word.slice(1)} ${v.number}: ${x.name}`, message,
-      link: v.payLink || h.publicBase(req), accent: s.accent, button: v.payLink ? `Pay the ${v.payPart}` : 'Visit us' }).catch(() => ({ ok: false }));
+      link: onQuote ? v.quoteLink : v.payLink || h.publicBase(req), accent: s.accent, button: onQuote ? 'See and accept the quote' : v.payLink ? `Pay the ${v.payPart}` : 'Visit us' }).catch(() => ({ ok: false }));
     if (!r?.ok) throw err("The email couldn't be sent. Try again in a minute.", 502);
     audit(req.user, 'catering.invoice_email', `${x.name} (${x.event_date}): ${word} ${v.number} emailed to the client`, clientIp(req));
     res.json({ ok: true, emailed: true, kind: v.kind, number: v.number });
@@ -755,9 +797,15 @@ export function registerCaterHold({ app, staff, h }) {
     const due = payDue(x);
     if (!['held', 'used'].includes(x.status)) return plain(400, 'This event is no longer booked. Contact us.');
     if (!due.cents) return plain(400, 'Nothing is owed for this event. Thank you!');
+    const base0 = h.publicBase(req);
+    // With catering_require_accept on, the client accepts the quote (as it stands now) before paying.
+    if (requireAccept()) {
+      const acc = acceptedOf(x, holdMoney(x).totalCents);
+      if (!acc || acc.changed) return res.redirect(302, quoteLink(x, base0));
+    }
     const meta = JSON.stringify({ holdId: x.id, part: due.part });
     const prev = db.prepare("SELECT pay_token FROM payments WHERE kind = 'catering' AND status <> 'paid' AND amount_cents = ? AND meta = ? AND pay_token IS NOT NULL ORDER BY id DESC LIMIT 1").get(due.cents, meta);
-    const base = h.publicBase(req);
+    const base = base0;
     if (prev) return res.redirect(302, `${base}/pay/${prev.pay_token}${locQ()}`);
     const pid = db.prepare("INSERT INTO payments (kind, amount_cents, method, label, meta) VALUES ('catering', ?, 'card', ?, ?)").run(due.cents, `${x.name} ${due.part}`, meta).lastInsertRowid;
     const back = `${base}/go${locQ()}`;
@@ -765,6 +813,48 @@ export function registerCaterHold({ app, staff, h }) {
       email: x.client_email || null, descr: `${x.name} ${due.part}` });
     audit(null, 'catering.pay_link', `${x.name} (${x.event_date}): ${due.part} ${usd(due.cents)} opened`, clientIp(req));
     res.redirect(302, url);
+  });
+  /* ----- the client's quote page: see the quote and accept it online ----- */
+  const byQuote = (t) => (/^[A-Za-z0-9_-]{20,40}$/.test(String(t || '')) ? db.prepare('SELECT * FROM catering_holds WHERE quote_token = ?').get(String(t)) : null);
+  const quotePublic = (x, base) => {
+    const v = invoiceView(x, h, base);
+    const s = getSettings();
+    const open = canQuote(x);
+    return { kind: v.kind, number: v.number, issuedOn: v.issuedOn, business: { ...v.business, accent: s.accent || '' }, event: { name: v.event.name, eventDate: v.event.eventDate, day: v.event.day, booked: open },
+      client: { name: v.client.name, note: v.client.note }, hasPrice: v.hasPrice, lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxLabel: v.taxLabel,
+      servicePct: v.servicePct, serviceCents: v.serviceCents, totalCents: v.totalCents, tipText: v.tipText, paidCents: v.paidCents, balanceCents: v.balanceCents,
+      deposit: { pct: v.deposit.pct, dueCents: v.deposit.dueCents, dueOn: v.deposit.dueOn }, payLink: v.payLink, payPart: v.payPart, payCents: v.payCents,
+      accepted: v.accepted ? { name: v.accepted.name, at: v.accepted.at, totalCents: v.accepted.totalCents, changed: v.accepted.changed } : null,
+      canAccept: open && (!v.accepted || v.accepted.changed), requireAccept: v.requireAccept, currency: s.currency };
+  };
+  app.get('/api/catering-quote/:token', publicLimiter, (req, res) => {
+    const x = byQuote(req.params.token);
+    if (!x) throw err('This quote link is not valid. Ask us for a new one.', 404);
+    res.set('Cache-Control', 'no-store');
+    res.json(quotePublic(x, h.publicBase(req)));
+  });
+  app.post('/api/catering-quote/:token/accept', publicLimiter, (req, res) => {
+    const x = byQuote(req.params.token);
+    if (!x) throw err('This quote link is not valid. Ask us for a new one.', 404);
+    const b = parse(z.object({ name: z.string().max(500).default(''), agree: z.boolean().default(false) }), req.body);
+    if (!['held', 'used'].includes(x.status)) throw err('This event is no longer booked. Contact us.', 409);
+    if (x.price_cents === null || x.price_cents === undefined) throw err('This quote has no price yet. Contact us.', 409);
+    const name = b.name.trim().replace(/\s+/g, ' ');
+    if (name.length < 2) throw err('Type your full name to accept the quote.');
+    if (name.length > 80) throw err('Keep your name under 80 characters');
+    if (!b.agree) throw err('Tick the box to agree to the quote and its terms.');
+    const total = holdMoney(x).totalCents;
+    const again = Boolean(x.accepted_at);
+    if (again && x.accepted_total_cents === total) throw err('This quote is already accepted. Thank you!', 409);
+    const ip = clientIp(req) || null;
+    db.transaction(() => {
+      db.prepare('INSERT INTO catering_quote_accepts (hold_id, name, total_cents, ip) VALUES (?,?,?,?)').run(x.id, name, total, ip);
+      db.prepare("UPDATE catering_holds SET accepted_at = datetime('now'), accepted_name = ?, accepted_total_cents = ?, accepted_ip = ? WHERE id = ?").run(name, total, ip, x.id);
+    })();
+    audit(null, 'catering.accept', `${x.name} (${x.event_date}): quote ${again ? 'accepted again' : 'accepted'} by ${name} for ${usd(total)}${again ? ` (it was ${usd(x.accepted_total_cents)} when last accepted)` : ''}`, ip);
+    notifyStaff('menu');
+    h.alertOwners?.(`${getSettings().business_name}: quote accepted`, `${name} accepted the quote for ${x.name} on ${dayLabel(x.event_date)} for ${usd(total)}${again ? ` (the total changed from ${usd(x.accepted_total_cents)} since they last accepted)` : ''}.`, `cat-accept-${x.id}`);
+    res.json(quotePublic(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id), h.publicBase(req)));
   });
   const PAID_BY = { card: 'card', paypal: 'PayPal', venmo: 'Venmo', cashapp: 'Cash App', paypalme: 'PayPal', zelle: 'Zelle' };
   h.payHooks = h.payHooks || {};

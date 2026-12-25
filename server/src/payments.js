@@ -15,6 +15,12 @@ registerSchema((db) => {
   const cols = db.prepare('PRAGMA table_info(payments)').all().map((c) => c.name);
   for (const [c, t] of [['pay_token', 'TEXT'], ['success_url', 'TEXT'], ['cancel_url', 'TEXT'], ['descr', 'TEXT'], ['lines_json', 'TEXT'], ['email', 'TEXT'], ['provider', 'TEXT'], ['provider_ref', 'TEXT'], ['refund_ref', 'TEXT'], ['claim_app', 'TEXT'], ['claim_name', 'TEXT'], ['claimed_at', 'TEXT']]) if (!cols.includes(c)) db.exec(`ALTER TABLE payments ADD COLUMN ${c} ${t}`);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_token ON payments(pay_token)');
+  // One row per refund sent to a card processor (see refundRef below).
+  db.exec(`CREATE TABLE IF NOT EXISTS refund_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT NOT NULL, amount_cents INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending', unsure INTEGER NOT NULL DEFAULT 0, idem_key TEXT NOT NULL DEFAULT '', error TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE INDEX IF NOT EXISTS idx_refund_attempts_ref ON refund_attempts (ref, id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_refund_attempts_pending ON refund_attempts (ref) WHERE status = 'pending';`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -24,11 +30,14 @@ const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const SQ = { token: process.env.SQUARE_ACCESS_TOKEN || '', loc: process.env.SQUARE_LOCATION_ID || '', env: (process.env.SQUARE_ENVIRONMENT || 'production').toLowerCase(), hook: process.env.SQUARE_WEBHOOK_SIGNATURE_KEY || '' };
 export const squareEnabled = () => Boolean(SQ.token && SQ.loc);
 const sqBase = () => providerBase('SQUARE_API_BASE', SQ.env === 'sandbox' ? 'https://connect.squareupsandbox.com' : 'https://connect.squareup.com', SQ.env === 'sandbox');
+// Errors carry `unsure` when no clear answer came back (no reply, or a server error at the processor): the call may
+// still have gone through, so a refund is retried with the same idempotency key (refundRef below).
+const unsure = (e, yes) => Object.assign(e, { unsure: Boolean(yes) });
 export async function square(method, path, body) {
   let r;
-  try { r = await fetch(`${sqBase()}${path}`, { method, headers: { Authorization: `Bearer ${SQ.token}`, 'Content-Type': 'application/json', 'Square-Version': '2025-01-23' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) }); } catch { throw err("Couldn't reach Square. Please try again.", 502); }
+  try { r = await fetch(`${sqBase()}${path}`, { method, headers: { Authorization: `Bearer ${SQ.token}`, 'Content-Type': 'application/json', 'Square-Version': '2025-01-23' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) }); } catch { throw unsure(err("Couldn't reach Square. Please try again.", 502), true); }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw err(data.errors?.[0]?.detail || 'Square payments are not available right now', 502);
+  if (!r.ok) throw unsure(err(data.errors?.[0]?.detail || 'Square payments are not available right now', 502), r.status >= 500);
   return data;
 }
 /* ---------------- PayPal ---------------- */
@@ -36,7 +45,7 @@ const PP = { id: process.env.PAYPAL_CLIENT_ID || '', secret: process.env.PAYPAL_
 export const paypalEnabled = () => Boolean(PP.id && PP.secret);
 const ppBase = () => providerBase('PAYPAL_API_BASE', PP.env === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com', PP.env === 'sandbox');
 let ppTok = { t: '', until: 0 };
-async function paypal(method, path, body) {
+async function paypal(method, path, body, headers = {}) {
   if (Date.now() > ppTok.until) {
     const r = await fetch(`${ppBase()}/v1/oauth2/token`, { method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${PP.id}:${PP.secret}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(15000) }).catch(() => null);
     const j = await r?.json().catch(() => null);
@@ -44,9 +53,9 @@ async function paypal(method, path, body) {
     ppTok = { t: j.access_token, until: Date.now() + (j.expires_in - 120) * 1000 };
   }
   let r;
-  try { r = await fetch(`${ppBase()}${path}`, { method, headers: { Authorization: `Bearer ${ppTok.t}`, 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) }); } catch { throw err("Couldn't reach PayPal. Please try again.", 502); }
+  try { r = await fetch(`${ppBase()}${path}`, { method, headers: { Authorization: `Bearer ${ppTok.t}`, 'Content-Type': 'application/json', Prefer: 'return=representation', ...headers }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) }); } catch { throw unsure(err("Couldn't reach PayPal. Please try again.", 502), true); }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw err(data.details?.[0]?.description || data.message || 'PayPal is not available right now', 502);
+  if (!r.ok) throw unsure(err(data.details?.[0]?.description || data.message || 'PayPal is not available right now', 502), r.status >= 500);
   return data;
 }
 
@@ -71,6 +80,51 @@ export function onlinePayEnabled(s = getSettings()) {
   return Boolean(cardProvider(s) || paypalEnabled() || (s.pay_handles_enabled === '1' && Object.values(hd).some(Boolean)));
 }
 export const providersStatus = () => ({ stripe: stripeEnabled(), square: squareEnabled(), squareEnv: squareEnabled() ? SQ.env : null, squareWebhook: Boolean(SQ.hook), paypal: paypalEnabled(), paypalEnv: paypalEnabled() ? PP.env : null, cardProvider: cardProvider() });
+
+/* ---------------- refunds: one at a time per payment, with a stable idempotency key ----------------
+ * Every refund sent to Stripe, Square or PayPal (catering refunds, cancelled tickets, booking deposits: all through
+ * h.refundRef) first gets a row in refund_attempts, 'pending', keyed by the payment's processor reference (ref, e.g.
+ * "stripe:pi_123"). Only one row per ref can be pending, so a second refund of the same payment while one is running
+ * (a double click, two phones) is turned away with 409 "A refund for this payment is already in progress." and never
+ * reaches the processor. The row's id and the ref make the idempotency key the processor gets (refundKey: Stripe's
+ * Idempotency-Key header, Square's idempotency_key, PayPal's PayPal-Request-Id header); a processor answers a repeated
+ * key with the first result instead of refunding again.
+ * When the processor says yes the row is 'done'. When it fails the row is 'failed', so the payment can be refunded
+ * again, and what the next try sends depends on why it failed:
+ *   - a clear "no" (the processor answered with a 4xx such as "already refunded"): nothing was refunded. The next try
+ *     gets a new row and a new key, because the processors replay the old answer for an old key, so the same key could
+ *     never succeed;
+ *   - no clear answer (no reply, a timeout, or a 5xx): the refund may have gone through. The next try of the same
+ *     amount reuses that row and its key, so if it did go through the processor answers with that refund instead of
+ *     making a second one. A try of a different amount is turned away (409) until that one is settled.
+ * A row left pending for over REFUND_STALE_MINUTES (the server stopped mid-call) counts as "no clear answer". */
+export const REFUND_STALE_MINUTES = 2;
+export const REFUND_BUSY = 'A refund for this payment is already in progress.';
+/** "bh-rf-<attempt id>-<first 20 hex of sha256(ref)>": at most 45 characters, Square's limit. */
+export const refundKey = (id, ref) => `bh-rf-${id}-${crypto.createHash('sha256').update(String(ref)).digest('hex').slice(0, 20)}`;
+const usd2 = (c) => `$${(c / 100).toFixed(2)}`;
+/** Claims the payment for one refund attempt. Returns { id, key }; throws 409 when another refund of it is running. */
+export function refundClaim(ref, cents) {
+  return db.transaction(() => {
+    const busy = db.prepare("SELECT * FROM refund_attempts WHERE ref = ? AND status = 'pending'").get(ref);
+    if (busy) {
+      if (db.prepare(`SELECT 1 FROM refund_attempts WHERE id = ? AND updated_at > datetime('now', '-${REFUND_STALE_MINUTES} minutes')`).get(busy.id)) throw err(REFUND_BUSY, 409);
+      db.prepare("UPDATE refund_attempts SET status = 'failed', unsure = 1, error = 'Stopped before the card processor answered', updated_at = datetime('now') WHERE id = ?").run(busy.id);
+    }
+    const last = db.prepare('SELECT * FROM refund_attempts WHERE ref = ? ORDER BY id DESC LIMIT 1').get(ref);
+    if (last && last.status === 'failed' && last.unsure === 1) {
+      if (last.amount_cents !== cents) {
+        throw err(`The last refund of ${usd2(last.amount_cents)} for this payment got no clear answer from the card processor. Try that same ${usd2(last.amount_cents)} again first, so the client isn't paid back twice.`, 409);
+      }
+      db.prepare("UPDATE refund_attempts SET status = 'pending', updated_at = datetime('now') WHERE id = ?").run(last.id);
+      return { id: last.id, key: last.idem_key };
+    }
+    const id = Number(db.prepare('INSERT INTO refund_attempts (ref, amount_cents) VALUES (?, ?)').run(ref, cents).lastInsertRowid);
+    const key = refundKey(id, ref);
+    db.prepare('UPDATE refund_attempts SET idem_key = ? WHERE id = ?').run(key, id);
+    return { id, key };
+  })();
+}
 
 /** Point any pending payment row at the BuzzHub pay page. Returns its absolute URL. */
 export function startPay(pid, { base, lines, successUrl, cancelUrl, email, descr }) {
@@ -216,10 +270,18 @@ export function registerPayments({ app, staff, io, h }) {
   /* refunds for any provider; manual handles must be refunded by hand */
   h.refundRef = async (ref, cents) => {
     const [prov, id] = String(ref || '').split(/:(.+)/);
-    if (prov === 'stripe' && id) { await stripe('POST', '/refunds', { payment_intent: id, ...(cents ? { amount: String(cents) } : {}) }); return 'card'; }
-    if (prov === 'square' && id) { await square('POST', '/v2/refunds', { idempotency_key: crypto.randomUUID(), payment_id: id, amount_money: { amount: cents, currency: getSettings().currency } }); return 'card'; }
-    if (prov === 'paypal' && id) { await paypal('POST', `/v2/payments/captures/${id}/refund`, cents ? { amount: { value: (cents / 100).toFixed(2), currency_code: getSettings().currency } } : {}); return 'paypal'; }
-    return 'manual';
+    if (!['stripe', 'square', 'paypal'].includes(prov) || !id) return 'manual';
+    const a = refundClaim(String(ref), cents || 0);
+    try {
+      if (prov === 'stripe') await stripe('POST', '/refunds', { payment_intent: id, ...(cents ? { amount: String(cents) } : {}) }, { 'Idempotency-Key': a.key });
+      else if (prov === 'square') await square('POST', '/v2/refunds', { idempotency_key: a.key, payment_id: id, amount_money: { amount: cents, currency: getSettings().currency } });
+      else await paypal('POST', `/v2/payments/captures/${id}/refund`, cents ? { amount: { value: (cents / 100).toFixed(2), currency_code: getSettings().currency } } : {}, { 'PayPal-Request-Id': a.key });
+    } catch (e) {
+      db.prepare("UPDATE refund_attempts SET status = 'failed', unsure = ?, error = ?, updated_at = datetime('now') WHERE id = ?").run(e.unsure ? 1 : 0, String(e.message || '').slice(0, 300), a.id);
+      throw e;
+    }
+    db.prepare("UPDATE refund_attempts SET status = 'done', error = NULL, updated_at = datetime('now') WHERE id = ?").run(a.id);
+    return prov === 'paypal' ? 'paypal' : 'card';
   };
 
   // Square tells us when a payment completes, even if the customer closes the page

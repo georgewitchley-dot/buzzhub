@@ -123,6 +123,7 @@ def strip(v):
     if isinstance(v, str):
         v = re.sub(r'https?://(localhost|127\.0\.0\.1):\d+', 'BASE', v)
         v = re.sub(r'/(cpay|pay|rate-event)/[A-Za-z0-9_-]{16,}', r'/\1/TOKEN', v)
+        v = re.sub(r'^bh-rf-\d+-[0-9a-f]{20}$', 'KEY', v)  # refund idempotency key (contract_lane_b14.py checks it)
         v = re.sub(r'(cs_test_fake|pi_fake|ORDSQ|PAYORDSQ|PPORDER|PPCAP|re_fake|RF|PPRF)\d+', r'\1N', v)
         v = re.sub(r'BuzzHub main:\d+', 'BuzzHub main:PID', v)
         return v
@@ -322,8 +323,8 @@ check('square: payment link at the fake, confirmed from the order', qp[0] == 302
       and calls('square_pay_calls') == [('POST', '/v2/online-checkout/payment-links'), ('GET', '/v2/orders/ORDSQN')] and qc[0]['auth'] == 'Bearer sq_fake'
       and qc[0]['body']['quick_pay']['price_money'] == {'amount': 15000, 'currency': 'USD'} and qc[0]['body']['quick_pay']['location_id'] == 'LFAKE'
       and qc[0]['body']['idempotency_key'] == 'UUID' and qc[0]['body']['payment_note'] == 'BuzzHub main:PID', (qp, qc))
-check('square: refunds with the amount and a fresh idempotency key each time', e['square_part'][1]['refund']['how'] == 'card' and calls('square_part_calls') == [('POST', '/v2/refunds')]
-      and e['square_part_calls'][0]['body'] == {'idempotency_key': 'UUID', 'payment_id': 'PAYORDSQN', 'amount_money': {'amount': 2000, 'currency': 'USD'}}
+check('square: refunds with the amount and an idempotency key per refund attempt', e['square_part'][1]['refund']['how'] == 'card' and calls('square_part_calls') == [('POST', '/v2/refunds')]
+      and e['square_part_calls'][0]['body'] == {'idempotency_key': 'KEY', 'payment_id': 'PAYORDSQN', 'amount_money': {'amount': 2000, 'currency': 'USD'}}
       and e['square_rest_calls'][0]['body']['amount_money'] == {'amount': 13000, 'currency': 'USD'}, (e['square_part_calls'], e['square_rest_calls']))
 check('square: an error says why and records nothing', e['square_fail'] == (502, {'error': 'The refund amount is more than what is left on the payment.'}) and e['square_fail_rows'] == 1, e['square_fail'])
 check('square: rows', e['square_rows'] == '2000 card Smaller party | 13000 card Event cancelled' and e['square_again_calls'] == [], e['square_rows'])

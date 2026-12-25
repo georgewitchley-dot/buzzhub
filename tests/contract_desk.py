@@ -55,8 +55,8 @@ for p in ['/api/staff/sales-tax?period=year&year=2026', '/api/staff/sales-tax?pe
 a, b = both('GET', '/api/staff/cash-flow')
 check('cash flow same dates', [d['date'] for d in a[1]['days']] == [d['date'] for d in b[1]['days']], '')
 check('cash flow same bills/fixed', (a[1]['billsCents'], a[1]['fixed'], a[1]['startCents']) == (b[1]['billsCents'], b[1]['fixed'], b[1]['startCents']), (a[1]['billsCents'], b[1]['billsCents']))
-code_n = subprocess.run(['curl', '-s', '-b', JN, N + '/api/staff/sales-tax?period=year&year=2026&format=csv'], capture_output=True, text=True).stdout
-code_g = subprocess.run(['curl', '-s', '-b', JG, G + '/api/staff/sales-tax?period=year&year=2026&format=csv'], capture_output=True, text=True).stdout
+code_n = subprocess.run(['curl', '-s', '-b', jarpath(JN), N + '/api/staff/sales-tax?period=year&year=2026&format=csv'], capture_output=True, text=True).stdout
+code_g = subprocess.run(['curl', '-s', '-b', jarpath(JG), G + '/api/staff/sales-tax?period=year&year=2026&format=csv'], capture_output=True, text=True).stdout
 check('sales tax csv identical', code_n == code_g, (code_n[:300], code_g[:300]))
 
 # delivery credits
@@ -98,8 +98,8 @@ same('cert verify', call(N, 'POST', f'/api/staff/certificates/{cn}/verify', {}, 
 png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 same('cert photo bad', call(N, 'PUT', f'/api/staff/certificates/{cn}/photo', {'dataUrl': 'data:text/plain;base64,AA=='}, jar=JN), call(G, 'PUT', f'/api/staff/certificates/{cg}/photo', {'dataUrl': 'data:text/plain;base64,AA=='}, jar=JG))
 same('cert photo', call(N, 'PUT', f'/api/staff/certificates/{cn}/photo', {'dataUrl': png}, jar=JN), call(G, 'PUT', f'/api/staff/certificates/{cg}/photo', {'dataUrl': png}, jar=JG), exact=True)
-pn = subprocess.run(['curl', '-s', '-b', JN, f'{N}/api/staff/certificates/{cn}/photo'], capture_output=True).stdout
-pg = subprocess.run(['curl', '-s', '-b', JG, f'{G}/api/staff/certificates/{cg}/photo'], capture_output=True).stdout
+pn = subprocess.run(['curl', '-s', '-b', jarpath(JN), f'{N}/api/staff/certificates/{cn}/photo'], capture_output=True).stdout
+pg = subprocess.run(['curl', '-s', '-b', jarpath(JG), f'{G}/api/staff/certificates/{cg}/photo'], capture_output=True).stdout
 check('cert photo bytes identical', pn == pg and len(pn) > 20, (len(pn), len(pg)))
 same('cert photo 404', call(N, 'GET', '/api/staff/certificates/99999/photo', jar=JN), call(G, 'GET', '/api/staff/certificates/99999/photo', jar=JG))
 a, b = both('GET', '/api/staff/certificates'); same('certificates after', a, b)

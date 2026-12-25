@@ -35,6 +35,7 @@ def strip(v):
     if isinstance(v, dict): return {k: strip(x) for k, x in v.items() if k not in IDS}
     if isinstance(v, (list, tuple)): return [strip(x) for x in v]
     if isinstance(v, str) and TS.match(v): return 'TS'
+    if isinstance(v, str) and re.fullmatch(r'https?://[^/]+/quote/[A-Za-z0-9_-]+', v): return 'QUOTE-LINK'  # random token, own port (round 56)
     if isinstance(v, str) and re.fullmatch(r'C-\d+', v): return 'C-n'
     if isinstance(v, str): return re.sub(r'C-\d+', 'C-n', v)
     return v

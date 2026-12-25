@@ -2,7 +2,7 @@ import subprocess, uuid
 from contractlib import *
 JN, JG, CJ = '/tmp/j6_n', '/tmp/j6_g', '/tmp/j6_c'
 # a customer account made on Node, then both databases synced so ids match
-subprocess.run(['rm', '-f', CJ])
+subprocess.run(['rm', '-f', jarpath(CJ)])
 email = f'ct-{uuid.uuid4().hex[:8]}@example.com'
 c, d = call(N, 'POST', '/api/c/register', {'name': 'Crm Tester', 'email': email, 'password': 'Correct-Horse-42', 'marketingOptIn': True}, jar=CJ)
 check('register customer on node', c == 200, (c, d)); cid = d['customer']['id']

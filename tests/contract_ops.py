@@ -13,7 +13,7 @@ check('staff sees no laborTodayCents', a[1].get('laborTodayCents') is None and b
 os.makedirs('/tmp/t7', exist_ok=True)
 for base, jar in [(N, JN), (G, JG)]:
     out = f'/tmp/t7/{uuid.uuid4().hex}'
-    subprocess.run(['curl', '-s', '-o', out, '-D', out + '.h', '-b', jar, base + '/api/staff/reports/day.csv'])
+    subprocess.run(['curl', '-s', '-o', out, '-D', out + '.h', '-b', jarpath(jar), base + '/api/staff/reports/day.csv'])
     body, hdr = open(out).read(), open(out + '.h').read().lower()
     globals()['csv_' + ('n' if base == N else 'g')] = (body.split('\n')[0], body.count('\n'), 'text/csv' in hdr, 'attachment; filename="buzzhub-' in hdr)
 check('day.csv header/lines/headers match', csv_n == csv_g, (csv_n, csv_g))

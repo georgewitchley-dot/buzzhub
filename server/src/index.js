@@ -766,6 +766,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_repeat_days: z.coerce.number().int().min(0).max(90),
     catering_service_pct: z.coerce.number().min(0).max(30),
     catering_service_taxed: z.enum(['0', '1']),
+    catering_require_accept: z.enum(['0', '1']),
     catering_feedback_days: z.coerce.number().int().min(0).max(30),
     catering_review_ask_days: z.coerce.number().int().min(0).max(30),
     price_creep_pct: z.coerce.number().min(0).max(100),

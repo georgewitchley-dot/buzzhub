@@ -4,7 +4,12 @@ package server
 // the start of the period, from what was paid on received supplier orders (purchase_orders status 'received',
 // po_lines.cost_cents per unit and received_qty), the supplier's average change weighted by spend, what it costs a
 // month at the volume bought in the period, flagged above the price_creep_pct setting (default 5, 0 = off).
-// GET /suppliers/price-creep?days=90 (managers; 7-365, default 90). No tables of its own.
+// GET /suppliers/price-creep?days=90 (managers; 7-365, default 90). alertedAt per supplier: when owners and managers
+// were last told (price_creep_alerts).
+// Alert (autopilot job "price creep", checked every hour, acts on Mondays from 9:00 in the business time zone): every
+// supplier flagged over the last 90 days that nobody was told about in the last 30 days gets one phone alert to owners
+// and managers with the plain text (push tag price-creep-<supplier id>), audited (supplier.price_creep), remembered in
+// price_creep_alerts. POST /suppliers/price-creep/check runs it now, any day. Flagged suppliers show in Needs you.
 
 import (
 	"fmt"
@@ -208,8 +213,12 @@ func (c *C) priceCreep(days int) (M, error) {
 			}
 			text = t
 		}
+		alerted, err := c.Val(`SELECT alerted_at FROM price_creep_alerts WHERE supplier_id = ?`, s.id)
+		if err != nil {
+			return nil, err
+		}
 		outs = append(outs, supOut{M{"supplierId": s.id, "name": s.name, "items": len(ls), "compared": compared, "upCount": upCount, "avgPct": avg,
-			"extraCentsPerMonth": extraCents, "flagged": flagged, "text": text, "lines": ls}, flagged, avg, s.name, s.id})
+			"extraCentsPerMonth": extraCents, "flagged": flagged, "text": text, "lines": ls, "alertedAt": alerted}, flagged, avg, s.name, s.id})
 	}
 	sort.SliceStable(outs, func(i, j int) bool {
 		a, b := outs[i], outs[j]
@@ -235,7 +244,90 @@ func (c *C) priceCreep(days int) (M, error) {
 	return M{"days": days, "thresholdPct": limit, "flagged": flaggedText, "suppliers": list}, nil
 }
 
+const (
+	priceCreepAlertDays  = 90
+	priceCreepRepeatDays = 30
+)
+
+// priceCreepFlagged lists the suppliers flagged over the last 90 days (for the alert and Needs you).
+func (c *C) priceCreepFlagged() ([]M, error) {
+	v, err := c.priceCreep(priceCreepAlertDays)
+	if err != nil {
+		return nil, err
+	}
+	out := []M{}
+	for _, s := range v["suppliers"].([]M) {
+		if s["flagged"] == true {
+			out = append(out, M{"supplierId": s["supplierId"], "name": s["name"], "avgPct": s["avgPct"], "extraCentsPerMonth": s["extraCentsPerMonth"], "text": s["text"], "alertedAt": s["alertedAt"]})
+		}
+	}
+	return out, nil
+}
+
+// priceCreepSweep sends one phone alert per newly flagged supplier (not told about in the last 30 days).
+func (c *C) priceCreepSweep() ([]any, error) {
+	now := time.Now().UTC()
+	since := now.Add(-priceCreepRepeatDays * 24 * time.Hour).Format("2006-01-02 15:04:05")
+	list, err := c.priceCreepFlagged()
+	if err != nil {
+		return nil, err
+	}
+	biz := c.S()["business_name"]
+	sent := []any{}
+	for _, s := range list {
+		if at := str(s["alertedAt"]); at != "" && at > since {
+			continue
+		}
+		if _, err := c.Run(`INSERT INTO price_creep_alerts (supplier_id, pct, extra_cents, text, alerted_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(supplier_id) DO UPDATE SET pct = excluded.pct, extra_cents = excluded.extra_cents, text = excluded.text, alerted_at = excluded.alerted_at`,
+			s["supplierId"], s["avgPct"], s["extraCentsPerMonth"], s["text"], now.Format("2006-01-02 15:04:05")); err != nil {
+			return nil, err
+		}
+		if err := c.AuditAs(nil, "supplier.price_creep", str(s["text"]), ""); err != nil {
+			return nil, err
+		}
+		c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": biz + ": " + str(s["name"]) + " prices are creeping up", "body": str(s["text"]) + " See Purchasing, Price watch.",
+			"tag": fmt.Sprintf("price-creep-%d", i64(s["supplierId"])), "url": "/purchasing?tab=watch"}, 0)
+		sent = append(sent, s["text"])
+	}
+	return sent, nil
+}
+
+// priceCreepDue: Monday from 9:00 in the business time zone, when the weekly check runs.
+func (c *C) priceCreepDue() bool {
+	t := time.Now().In(loadTZ(opsTZ(c)))
+	return t.Weekday() == time.Monday && t.Hour() >= 9
+}
+
 func (a *App) registerPriceCreep(rt *router) {
+	rt.staff("POST /suppliers/price-creep/check", "manager", func(c *C) error {
+		sent, err := c.priceCreepSweep()
+		if err != nil {
+			return err
+		}
+		if len(sent) > 0 {
+			c.Notify("purchasing")
+		}
+		list, err := c.priceCreepFlagged()
+		if err != nil {
+			return err
+		}
+		flagged := []any{}
+		for _, s := range list {
+			flagged = append(flagged, s["text"])
+		}
+		return c.JSON(M{"sent": len(sent), "alerts": sent, "flagged": flagged})
+	})
+	a.every("price creep", time.Hour, func(c *C) error {
+		if !c.priceCreepDue() {
+			return nil
+		}
+		sent, err := c.priceCreepSweep()
+		if err == nil && len(sent) > 0 {
+			c.Notify("purchasing")
+		}
+		return err
+	})
 	rt.staff("GET /suppliers/price-creep", "manager", func(c *C) error {
 		d := math.Floor(plusNumber(c.Q("days")))
 		if math.IsNaN(d) || math.IsInf(d, 0) || d <= 0 {

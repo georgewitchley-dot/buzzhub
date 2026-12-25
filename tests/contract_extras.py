@@ -57,7 +57,7 @@ cj = {'node': ('/tmp/j4e_cn', '/tmp/j4e_cn2'), 'go': ('/tmp/j4e_cg', '/tmp/j4e_c
 refs = {}
 for base, j, s, lab in BOTH:
     j1, j2 = cj[lab]
-    subprocess.run(['rm', '-f', j1, j2])
+    subprocess.run(['rm', '-f', jarpath(j1), jarpath(j2)])
     c, d = call(base, 'POST', '/api/c/register', {'name': "Ref O'Giver", 'email': f'ref-{lab}-{tag}@example.com', 'password': 'correct horse 42'}, jar=j1)
     check(f'{lab}: register A', c == 200, (c, d))
     c, d = call(base, 'GET', '/api/c/referral', jar=j1)

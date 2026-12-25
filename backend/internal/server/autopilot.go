@@ -458,6 +458,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add("waste", "soon", fmt.Sprintf("Waste is at %s%% of sales", wasteNumText(f64(waste["pct"]))),
 			fmt.Sprintf("%s Your line is %s%%. See the Waste log.", str(waste["text"]), wasteNumText(f64(waste["alertPct"]))), now, "store")
 	}
+	creep, err := c.priceCreepFlagged()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range creep {
+		add(fmt.Sprintf("price-creep-%d", i64(x["supplierId"])), "info", str(x["name"])+" prices are creeping up", str(x["text"])+" See Purchasing, Price watch.", now, "store")
+	}
 	expired, err := c.deskExpiredCerts()
 	if err != nil {
 		return nil, nil, err
