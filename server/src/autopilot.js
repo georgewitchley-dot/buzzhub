@@ -213,7 +213,7 @@ export function registerAutopilot({ app, staff, h }) {
       add(`price-creep-${x.supplierId}`, 'info', `${x.name} prices are creeping up`, `${x.text} See Purchasing, Price watch.`, now, 'store');
     }
     const rs = h.refundsStuck ? h.refundsStuck() : null;
-    if (rs?.count) add('refunds-stuck', 'soon', rs.count === 1 ? 'A refund has no clear answer yet' : `${rs.count} refunds have no clear answer yet`, `${rs.text} Then mark each one refunded or not refunded.`, now, 'sales');
+    if (rs?.count) add('refunds-stuck', 'soon', rs.count === 1 ? 'A refund has no clear answer yet' : `${rs.count} refunds have no clear answer yet`, `${rs.text} Then mark each one refunded or not refunded.`, now, 'store/stuckref');
     for (const x of h.expiredCertificates ? h.expiredCertificates() : []) {
       add(`cert-expired-${x.id}`, 'soon', `${x.name}'s ${x.kind} has expired`, `It expired on ${x.expires}. Once it is renewed, add the new one on the Certificates page.`, now, 'store');
     }

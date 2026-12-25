@@ -474,7 +474,7 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		if n == 1 {
 			title = "A refund has no clear answer yet"
 		}
-		add("refunds-stuck", "soon", title, str(rs["text"])+" Then mark each one refunded or not refunded.", now, "sales")
+		add("refunds-stuck", "soon", title, str(rs["text"])+" Then mark each one refunded or not refunded.", now, "store/stuckref")
 	}
 	expired, err := c.deskExpiredCerts()
 	if err != nil {
