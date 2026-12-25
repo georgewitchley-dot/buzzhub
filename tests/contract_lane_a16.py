@@ -168,7 +168,7 @@ if n['set_early'] is not None:
     check('early reminder: once, 5 days before', n['early_staff'] == 403 and len(e) == 1 and e[0]['reminder'] == 'early' and e[0]['period'] == PM1
           and re.fullmatch(r'Sales tax for \w{3} \d{4} is due \w{3} \d+: \$[\d,]+\.\d\d collected\.', e[0]['text']) and n['early_again'][1]['reminded'] == [], (n['early'], n['early_again']))
     check('early: Needs you from 5 days before', len(n['early_needs0']) == 1 and n['early_needs0'][0]['id'] == f'main:salestax-{PM1}' and n['early_needs0'][0]['severity'] == 'soon'
-          and n['early_needs0'][0]['path'] == '/command/#sales', n['early_needs0'])
+          and n['early_needs0'][0]['path'] == '/command/#sales/tax', n['early_needs0'])
     check('early: period list says due', n['early_periods'][1]['periods'][1]['status'] == 'due' and n['early_periods'][1]['periods'][1]['remindedEarly'] is True, n['early_periods'])
 d = n['due'][1]['reminded']
 check('due reminder: once', len(d) == 1 and d[0]['reminder'] == 'due' and d[0]['period'] == PM1 and d[0]['taxCents'] == pm1_tax and n['due_again'][1]['reminded'] == [] and n['due_db'] == 1, (n['due'], n['due_again']))

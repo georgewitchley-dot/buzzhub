@@ -60,7 +60,7 @@ const ICON: Record<string, string> = {
 type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
-  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
   { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
@@ -1091,6 +1091,35 @@ function PriceCreep() {
     </section>
   );
 }
+function SalesTaxFiling() {
+  const [n, setN] = useState(0); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
+  const { d, msg } = useLoad(`/staff/reports/sales-tax/periods?r=${n}`, 'sales tax filing');
+  const filed = async (x: any) => {
+    if (!window.confirm(`Mark sales tax for ${x.label} (${money(x.taxCents)}) as filed?`)) return;
+    setBusy(true); setNote('');
+    try { await api('/staff/reports/sales-tax/filed', { method: 'POST', body: { period: x.period } }); setNote(`Marked ${x.label} as filed.`); setN(n + 1); }
+    catch (e: any) { setNote(e?.message || 'Could not save that.'); }
+    finally { setBusy(false); }
+  };
+  const label: Record<string, string> = { open: 'In progress', ready: 'Ready to file', due: 'Due soon', late: 'Late', filed: 'Filed' };
+  return (
+    <section className="card"><h2>Sales tax filing <small>{d && d.filing !== 'off' ? `${d.filing}, due day ${d.dueDay} of the month after` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {note && <p className="row-m" role="status">{note}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && <p className={d.next && (d.next.status === 'due' || d.next.status === 'late') ? 'warn-t' : 'row-m'}>{d.text}</p>}
+      {d && d.periods.length > 0 && <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Period</th><th>Tax collected</th><th>Due</th><th>Status</th><th></th></tr></thead>
+        <tbody>{d.periods.map((x: any) => (
+          <tr key={x.period}><td>{x.label}</td><td>{money(x.taxCents)}</td><td>{x.dueLabel}</td>
+            <td className={x.status === 'late' || x.status === 'due' ? 'warn-t' : ''}>{label[x.status] || x.status}{x.filedBy ? ` by ${x.filedBy}` : ''}</td>
+            <td>{x.ended && !x.filed && <button className="btn sm" disabled={busy} onClick={() => filed(x)}>Mark as filed</button>}</td></tr>
+        ))}</tbody>
+      </table></div>}
+      <p className="row-m">Choose how often you file in the staff app: Sales tax page, Filing. Reminders go to owners 5 days before and on the due date. Only the owner can mark a period as filed.</p>
+    </section>
+  );
+}
 function StuckRefunds() {
   const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
   const { d, msg } = useLoad(`/staff/refunds/stuck?r=${n}`, 'stuck refunds');
@@ -1468,6 +1497,7 @@ function Store({ d, section }: any) {
   if (section === 'breaks') return <MissedBreaks />;
   if (section === 'certs') return <Certificates />;
   if (section === 'stuckref') return <StuckRefunds />;
+  if (section === 'tax') return <SalesTaxFiling />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {

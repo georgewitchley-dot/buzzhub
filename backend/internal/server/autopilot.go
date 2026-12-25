@@ -501,7 +501,7 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		if x["late"] == true {
 			sev = "urgent"
 		}
-		add("salestax-"+str(x["period"]), sev, str(x["title"]), str(x["text"]), now, "sales")
+		add("salestax-"+str(x["period"]), sev, str(x["title"]), str(x["text"]), now, "sales/tax")
 	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
