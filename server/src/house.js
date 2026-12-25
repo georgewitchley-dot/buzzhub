@@ -10,6 +10,7 @@ import { dayBounds } from './ops.js';
 import { dailyBooks } from './reach.js';
 import { every } from './autopilot.js';
 import { cateringPrep, cateringNeeds } from './caterhold.js';
+import { dietTotals } from './caterallergy.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -305,7 +306,8 @@ export function registerHouse({ app, staff, io, h }) {
   staff.get('/menu-engineering', mgr, (req, res) => res.json(menuEngineering(Math.min(180, Math.max(7, Number(req.query.days) || 30)))));
   staff.get('/prep', (req, res) => {
     const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : addDays(localToday(), 1);
-    res.json({ ...prepList(d), catering: cateringPrep(d), cateringNeeds: cateringNeeds(d) });
+    const catering = cateringPrep(d);
+    res.json({ ...prepList(d), catering, cateringNeeds: cateringNeeds(d), dietaryTotals: dietTotals(catering) });
   });
 
   /* ===== jobs: overdue checklists, expired pending tickets ===== */

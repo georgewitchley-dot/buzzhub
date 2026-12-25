@@ -202,6 +202,7 @@ export function registerAutopilot({ app, staff, h }) {
       add(`catering-owed-${x.id}`, 'soon', `Balance owed for ${x.name}`, `${money(x.owedCents)} still to collect. The event was on ${x.eventDate}. Record payments on the Scale for catering page.`, now, 'store');
     }
     for (const x of h.cateringRequestsOpen ? h.cateringRequestsOpen() : []) add(`cat-request-${x.id}`, 'soon', x.title, x.detail, now, 'store/catering');
+    for (const x of h.cateringAllergyDue ? h.cateringAllergyDue() : []) add(`cat-allergy-${x.id}`, 'soon', x.title, x.detail, now, 'store/catering');
     for (const x of h.cateringNoDeposit ? h.cateringNoDeposit() : []) {
       add(`catering-deposit-${x.id}`, 'soon', `No deposit yet for ${x.name}`, `${money(x.priceCents)} quoted and nothing paid yet. The event is on ${x.eventDate}. Record the deposit on the Scale for catering page.`, now, 'store');
     }

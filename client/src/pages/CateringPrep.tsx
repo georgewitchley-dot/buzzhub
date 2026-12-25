@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { api } from '../lib';
 import { Icon, useToast } from '../ui';
 import { useCC, useLive } from './CommandCenter';
-import { DietLine } from './cateringDiet';
+import { AllergyWarnings, DietLine, DietTotals } from './cateringDiet';
 
 const num = (v: number) => (v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -47,10 +47,12 @@ export function CateringPrepSection({ today }: { today: string }) {
   const body = (forPrint?: boolean) => (
     <>
       {forPrint && <h1 style={{ margin: '0 0 8px' }}>Catering prep for {n.day}</h1>}
+      <DietTotals t={d.dietaryTotals} />
       <CateringNeeds n={n} />
       {(d.catering || []).filter((g: any) => n.events.some((x: any) => x.holdId === g.holdId)).map((g: any) => (
         <section key={g.holdId} className="panel" style={{ marginTop: 12 }}><div className="panel-h"><h3 className="grow">{g.title}</h3><span className="chip blue">{g.dayBefore ? 'Event is the next day' : 'Event day'}</span></div>
           <DietLine x={g} red style={{ margin: '6px 12px' }} />
+          <AllergyWarnings x={g} style={{ margin: '6px 12px' }} />
           <table className="list"><tbody>{g.lines.map((l: any) => <tr key={l.id}><td>{l.name}</td><td className="num">{num(l.qty)} {l.unit}</td><td>{l.doneBy ? <span className="chip teal">Done · {l.doneBy}</span> : forPrint ? '☐' : null}</td></tr>)}</tbody></table></section>
       ))}
     </>
