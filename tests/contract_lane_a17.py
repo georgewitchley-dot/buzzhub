@@ -252,7 +252,7 @@ check('list: newest first, retries linked', n['list_after']['count'] == 4 and [e
 check('filters', n['flt'][:5] == [(200, 2), (200, 4), (200, 0), (200, 4), (200, 4)] and [x[0] for x in n['flt'][5:]] == [400] * 5, n['flt'])
 check('emails: managers, not staff; 404', n['emails_staff'] == 403 and n['emails_mgr'] == 200 and n['emails_404'][0] == 404 and n['retry_404'][0] == 404)
 check('needs you: from 3 failed emails', n['needs0'] == [] and n['fail3'] == [502] * 3 and n['failed24h'] == 3 and n['needs3'] == [{'id': 'main:emails-failed', 'severity': 'soon',
-      'title': '3 emails could not be sent', 'detail': 'In the last 24 hours. Open Settings, Sent emails, to see why and send them again.', 'path': '/command/#store'}], (n['needs3'], n['failed24h']))
+      'title': '3 emails could not be sent', 'detail': 'In the last 24 hours. Open Settings, Sent emails, to see why and send them again.', 'path': '/command/#store/emails'}], (n['needs3'], n['failed24h']))
 # 2. job
 check('job: not on the 25th, not a sent month', n['check_today'][1]['sent'] == [] if int(TODAY[8:10]) > 7 else True, n['check_today'])
 check('job: month already sent', n['check_sent_month'][1]['sent'] == [], n['check_sent_month'])

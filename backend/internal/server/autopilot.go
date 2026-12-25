@@ -522,14 +522,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		return nil, nil, err
 	}
 	for _, x := range overContract {
-		add(fmt.Sprintf("over-contract-%d", i64(x["poId"])), "soon", str(x["supplier"])+" charged more than agreed", str(x["text"])+" See Purchasing, Supplier contracts.", now, "store")
+		add(fmt.Sprintf("over-contract-%d", i64(x["poId"])), "soon", str(x["supplier"])+" charged more than agreed", str(x["text"])+" See Purchasing, Supplier contracts.", now, "store/suppliers")
 	}
 	mailFail, err := c.emaillogFailing()
 	if err != nil {
 		return nil, nil, err
 	}
 	if mailFail != nil {
-		add("emails-failed", "soon", str(mailFail["title"]), str(mailFail["text"]), now, "store")
+		add("emails-failed", "soon", str(mailFail["title"]), str(mailFail["text"]), now, "store/emails")
 	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {

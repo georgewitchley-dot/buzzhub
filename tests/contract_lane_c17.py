@@ -211,6 +211,6 @@ for lab in ('node', 'go'):
           and rc[1]['overContractText'] == f'1 item costs more than the agreed price, $3.00 extra on this delivery. C17 Tomatoes: charged $2.40 / lb, agreed $2.10 / lb until {until}.', rc)
     check(f'{lab} receive: under or other supplier plain', e['rc_ok'] == (200, {'ok': True}) and e['rc_other'] == (200, {'ok': True}), (e['rc_ok'], e['rc_other']))
     check(f'{lab} receive: Needs you for 7 days', e['rc_needs'] == [{'severity': 'soon', 'title': 'C17 Fresh Farms charged more than agreed',
-          'detail': rc[1].get('overContractText', '') + ' See Purchasing, Supplier contracts.', 'path': '/command/#store'}] and e['rc_needs_id'] == ['main:over-contract-PO'] and e['rc_needs_old'] == [], (e['rc_needs'], e['rc_needs_old']))
+          'detail': rc[1].get('overContractText', '') + ' See Purchasing, Supplier contracts.', 'path': '/command/#store/suppliers'}] and e['rc_needs_id'] == ['main:over-contract-PO'] and e['rc_needs_old'] == [], (e['rc_needs'], e['rc_needs_old']))
     check(f'{lab} the contract lists the overcharge', [x[3] for x in e['rc_contract']] == [[('C17 Tomatoes', 240, 210, 300)], []], e['rc_contract'])
 done()

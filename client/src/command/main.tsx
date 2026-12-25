@@ -62,7 +62,7 @@ const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['emails', 'Emails'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -1120,6 +1120,80 @@ function SalesTaxFiling() {
     </section>
   );
 }
+function SuppliersCard() {
+  const { d, msg } = useLoad('/staff/suppliers/scorecard?days=90', 'supplier scorecard');
+  const { d: qs } = useLoad('/staff/suppliers/price-questions', 'price questions');
+  const { d: cs } = useLoad('/staff/supplier-contracts', 'supplier contracts');
+  const open = qs ? qs.questions.filter((q: any) => !q.answered) : [];
+  const over = cs ? cs.contracts.flatMap((c: any) => c.overcharges.map((o: any) => ({ ...o, supplier: c.supplier }))) : [];
+  const overCents = over.reduce((a: number, o: any) => a + o.overCents, 0);
+  return (
+    <section className="card"><h2>Suppliers <small>last 90 days</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (d.suppliers.length === 0
+        ? <p className="empty">No received supplier orders in the last 90 days.</p>
+        : <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>Supplier</th><th>Score</th><th>Orders</th><th>Why</th></tr></thead>
+          <tbody>{d.suppliers.map((x: any) => (
+            <tr key={x.supplierId}><td>{x.name}</td><td className={x.score < 60 ? 'warn-t' : ''}>{x.score}</td><td>{x.orders}</td><td className="row-m">{x.reasons.join(', ')}</td></tr>
+          ))}</tbody>
+        </table></div>)}
+      {d && !d.lateCounted && <p className="row-m">{d.note}</p>}
+      <h3>Charged more than agreed</h3>
+      {cs && (over.length === 0
+        ? <p className="empty">No deliveries over the agreed price.</p>
+        : <><p className="warn-t">{over.length} line{over.length === 1 ? '' : 's'}, {money(overCents)} over in all.</p>
+          <ul className="list">{over.slice(0, 5).map((o: any, i: number) => (
+            <li key={i}>{o.supplier}: {o.ingredient} on order #{o.poId} ({o.day}), paid {money(o.paidCents)} vs {money(o.agreedCents)} agreed, {money(o.overCents)} over</li>
+          ))}</ul></>)}
+      <h3>Price questions waiting</h3>
+      {qs && (open.length === 0
+        ? <p className="empty">No price questions waiting for an answer.</p>
+        : <ul className="list">{open.slice(0, 5).map((q: any) => <li key={q.id}>{q.supplier}: asked {q.askedOn}</li>)}</ul>)}
+      <p className="row-m">Record supplier answers and contracts in the staff app: Purchasing.</p>
+    </section>
+  );
+}
+function EmailsCard() {
+  const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
+  const { d, msg } = useLoad(`/staff/emails?status=failed&days=7&r=${n}`, 'sent emails');
+  const [pack, setPack] = useState<any>(undefined);
+  useEffect(() => { api('/staff/accountant-pack').then(setPack).catch(() => setPack(null)); }, []);
+  const retry = async (x: any) => {
+    setBusy(x.id); setNote('');
+    try { const r: any = await api(`/staff/emails/${x.id}/retry`, { method: 'POST' }); setNote(r?.text || 'Done.'); setN(n + 1); }
+    catch (e: any) { setNote(e?.message || 'Could not retry that.'); }
+    finally { setBusy(0); }
+  };
+  const list = d ? d.emails.filter((x: any) => x.canRetry) : [];
+  return (
+    <section className="card"><h2>Emails <small>{d ? `${d.failed24h} failed in 24 hours` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {note && <p className="row-m" role="status">{note}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && !d.emailEnabled && <p className="warn-t">Email is not set up, so nothing can be sent.</p>}
+      {d && (list.length === 0
+        ? <p className="empty">No failed emails waiting in the last 7 days.</p>
+        : <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>When</th><th>To</th><th>What</th><th></th></tr></thead>
+          <tbody>{list.slice(0, 10).map((x: any) => (
+            <tr key={x.id}><td>{new Date(x.at).toLocaleString()}</td><td>{x.to}</td><td className="row-m">{x.subject}</td>
+              <td><button className="btn sm" disabled={!!busy} onClick={() => retry(x)}>Retry</button></td></tr>
+          ))}</tbody>
+        </table></div>)}
+      <h3>Accountant summary</h3>
+      {pack === undefined && <p className="row-m">Loading…</p>}
+      {pack === null && <p className="row-m">Only the owner can see the accountant summary.</p>}
+      {pack && (!pack.on
+        ? <p className="row-m">Off. Turn it on in the staff app: Sales tax page.</p>
+        : pack.sent && pack.sent.status === 'sent'
+          ? <p className="row-m">{pack.label || pack.month}: sent to {pack.sent.to} on {new Date(pack.sent.at).toLocaleDateString()}.</p>
+          : <p className="warn-t">{pack.label || pack.month}: not sent yet{pack.sent?.error ? ` (last try failed: ${pack.sent.error})` : ''}.</p>)}
+      <p className="row-m">Every email BuzzHub sends is on the Sent emails page in the staff app.</p>
+    </section>
+  );
+}
 function StuckRefunds() {
   const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
   const { d, msg } = useLoad(`/staff/refunds/stuck?r=${n}`, 'stuck refunds');
@@ -1497,6 +1571,8 @@ function Store({ d, section }: any) {
   if (section === 'breaks') return <MissedBreaks />;
   if (section === 'certs') return <Certificates />;
   if (section === 'stuckref') return <StuckRefunds />;
+  if (section === 'suppliers') return <SuppliersCard />;
+  if (section === 'emails') return <EmailsCard />;
   if (section === 'tax') return <SalesTaxFiling />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
