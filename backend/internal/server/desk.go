@@ -659,6 +659,34 @@ func (c *C) deskInvByToken(t string) (store.Row, error) {
 	return c.One(`SELECT * FROM invoices WHERE token = ?`, t)
 }
 
+// deskCertNote is one certificate reminder (desk.js certReminder).
+type deskCertNote struct{ stage, head, when, mine string }
+
+// deskCertReminder is certReminder(dl): 30 days before ("month"), 7 days before ("week"), on the day ("today") and
+// once expired ("expired"). Each stage is sent once.
+func deskCertReminder(dl int) deskCertNote {
+	days := func(n int) string {
+		if n == 1 {
+			return "1 day"
+		}
+		return fmt.Sprintf("%d days", n)
+	}
+	switch {
+	case dl < 0:
+		return deskCertNote{"expired", "expired", "expired " + days(-dl) + " ago", "has expired"}
+	case dl == 0:
+		return deskCertNote{"today", "expires today", "expires today", "expires today"}
+	case dl <= 7:
+		return deskCertNote{"week", "expiring", "expires in " + days(dl), "expires in " + days(dl)}
+	}
+	return deskCertNote{"month", "expiring", "expires in " + days(dl), "expires in " + days(dl)}
+}
+
+// deskExpiredCerts is expiredCertificates(): expired certificates of people still on the team, oldest first.
+func (c *C) deskExpiredCerts() ([]store.Row, error) {
+	return c.All(`SELECT c.id, c.kind, c.expires, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires < ? ORDER BY c.expires, c.id`, c.deskToday())
+}
+
 func (c *C) deskOnce(table, key string) (bool, error) {
 	r, err := c.Run(`INSERT OR IGNORE INTO `+table+` (key) VALUES (?)`, key)
 	return r.Changes > 0, err
@@ -1415,36 +1443,22 @@ func (a *App) registerDesk(rt *router) {
 		if hm < "09:00" {
 			return nil
 		}
-		certs, err := c.All(`SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ?`, addDays(today, 30))
+		// certificates: 30 days before, 7 days before, on the day and once expired, once each (the staff member too)
+		certs, err := c.All(`SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ? ORDER BY c.expires, c.id`, addDays(today, 30))
 		if err != nil {
 			return err
 		}
 		for _, ct := range certs {
-			dl := deskDaysBetween(today, str(ct["expires"]))
-			stage := "month"
-			if dl < 0 {
-				stage = "expired"
-			} else if dl <= 7 {
-				stage = "week"
-			}
-			first, err := c.deskOnce("desk_alerts", fmt.Sprintf("cert:%v:%s", ct["id"], stage))
+			t := deskCertReminder(deskDaysBetween(today, str(ct["expires"])))
+			first, err := c.deskOnce("desk_alerts", fmt.Sprintf("cert:%v:%s", ct["id"], t.stage))
 			if err != nil {
 				return err
 			}
 			if !first {
 				continue
 			}
-			var when, mine, head string
-			switch {
-			case dl < 0:
-				when, mine, head = fmt.Sprintf("expired %d days ago", -dl), "has expired", "expired"
-			case dl == 0:
-				when, mine, head = "expires today", "expires today", "expiring"
-			default:
-				when, mine, head = fmt.Sprintf("expires in %d days", dl), fmt.Sprintf("expires in %d days", dl), "expiring"
-			}
-			c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": s["business_name"] + ": certificate " + head, "body": fmt.Sprintf("%s's %s %s", str(ct["name"]), str(ct["kind"]), when), "tag": fmt.Sprintf("cert-%v", ct["id"]), "url": "/certificates"}, 0)
-			c.a.pushToUsers(c.Ctx, c.Tx, []string{"staff", "manager", "owner"}, M{"title": "Your certificate", "body": fmt.Sprintf("Your %s %s. Renew it and add the new one in BuzzHub.", str(ct["kind"]), mine), "tag": fmt.Sprintf("mycert-%v", ct["id"]), "url": "/certificates"}, i64(ct["user_id"]))
+			c.a.pushToUsers(c.Ctx, c.Tx, []string{"manager", "owner"}, M{"title": s["business_name"] + ": certificate " + t.head, "body": fmt.Sprintf("%s's %s %s", str(ct["name"]), str(ct["kind"]), t.when), "tag": fmt.Sprintf("cert-%v", ct["id"]), "url": "/certificates"}, 0)
+			c.a.pushToUsers(c.Ctx, c.Tx, []string{"staff", "manager", "owner"}, M{"title": "Your certificate", "body": fmt.Sprintf("Your %s %s. Renew it and add the new one in BuzzHub.", str(ct["kind"]), t.mine), "tag": fmt.Sprintf("mycert-%v", ct["id"]), "url": "/certificates"}, i64(ct["user_id"]))
 		}
 		if s["catering_followup"] == "1" && hm >= "10:00" && emailEnabled() {
 			invs, err := c.All(`SELECT * FROM invoices WHERE event_date IS NOT NULL AND event_date < ? AND event_date >= ? AND status IN ('accepted','deposit_paid','paid') AND email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM catering_feedback f WHERE f.invoice_id = invoices.id AND f.sent_at IS NOT NULL)`, today, addDays(today, -7))

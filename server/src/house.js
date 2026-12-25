@@ -169,8 +169,8 @@ export function registerHouse({ app, staff, io, h }) {
     const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
     const to = ok(req.query.to) ? req.query.to : localToday(); const from = ok(req.query.from) ? req.query.from : addDays(to, -29);
     const a = dayBounds(from).start; const z2 = dayBounds(to).end;
-    const temps = db.prepare('SELECT l.at, l.value, l.ok, l.note, l.corrective, t.name unit, t.scale, t.min_temp, t.max_temp, u.name by_name FROM temp_logs l JOIN temp_units t ON t.id = l.unit_id LEFT JOIN users u ON u.id = l.user_id WHERE l.at >= ? AND l.at < ? ORDER BY l.at').all(a, z2);
-    const runs = db.prepare('SELECT r.day, r.done, r.completed_at, t.name, t.items, u.name by_name FROM checklist_runs r JOIN checklist_templates t ON t.id = r.template_id LEFT JOIN users u ON u.id = r.completed_by WHERE r.day BETWEEN ? AND ? ORDER BY r.day, t.sort').all(from, to)
+    const temps = db.prepare('SELECT l.at, l.value, l.ok, l.note, l.corrective, t.name unit, t.scale, t.min_temp, t.max_temp, u.name by_name FROM temp_logs l JOIN temp_units t ON t.id = l.unit_id LEFT JOIN users u ON u.id = l.user_id WHERE l.at >= ? AND l.at < ? ORDER BY l.at, l.id').all(a, z2);
+    const runs = db.prepare('SELECT r.day, r.done, r.completed_at, t.name, t.items, u.name by_name FROM checklist_runs r JOIN checklist_templates t ON t.id = r.template_id LEFT JOIN users u ON u.id = r.completed_by WHERE r.day BETWEEN ? AND ? ORDER BY r.day, t.sort, t.id').all(from, to)
       .map((r) => { const items = parseJ(r.items, []); const done = parseJ(r.done, {}); return { day: r.day, name: r.name, completedAt: r.completed_at, by: r.by_name, done: items.filter((_, i) => done[i]).length, total: items.length }; });
     res.json({ from, to, business: getSettings().business_name, temps, runs });
   });
@@ -181,7 +181,7 @@ export function registerHouse({ app, staff, io, h }) {
   app.get('/api/public/events', publicLimiter, (req, res) => {
     const s = getSettings(); const now = `${localToday()} 00:00`;
     res.json({ business: { name: s.business_name, accent: s.accent, logo: s.logo_version !== '0' ? `/api/public/logo?l=${currentSlug()}&v=${s.logo_version}` : null }, currency: s.currency, payOnline: h.onlinePayEnabled?.() || false,
-      events: db.prepare('SELECT * FROM events WHERE active = 1 AND starts_local >= ? ORDER BY starts_local LIMIT 50').all(now).map(eventView) });
+      events: db.prepare('SELECT * FROM events WHERE active = 1 AND starts_local >= ? ORDER BY starts_local, id LIMIT 50').all(now).map(eventView) });
   });
   app.post('/api/public/events/:id/tickets', h.orderLimiter || publicLimiter, wrap(async (req, res) => {
     const b = parse(z.object({ name: z.string().trim().min(1).max(60), email: z.string().trim().email().max(120), phone: z.string().trim().max(30).optional(), qty: z.number().int().min(1).max(20) }), req.body);
@@ -222,7 +222,7 @@ export function registerHouse({ app, staff, io, h }) {
       svg: ['paid', 'checked_in'].includes(t.status) ? await QRCode.toString(`BH-T-${t.code}`, { type: 'svg', margin: 1 }) : null });
   }));
   const evSchema = z.object({ title: z.string().trim().min(1).max(80), description: z.string().trim().max(600).optional(), startsLocal: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/), endsLocal: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/).optional().or(z.literal('')), capacity: z.number().int().min(1).max(10000), priceCents: z.number().int().min(0).max(1000000), maxPerOrder: z.number().int().min(1).max(50).default(6), active: z.boolean().optional() });
-  staff.get('/events', mgr, (req, res) => res.json({ events: db.prepare('SELECT * FROM events ORDER BY starts_local DESC LIMIT 100').all().map((e) => ({ ...eventView(e), sold: db.prepare("SELECT COALESCE(SUM(qty),0) n FROM tickets WHERE event_id = ? AND status IN ('paid','checked_in')").get(e.id).n, checkedIn: db.prepare('SELECT COALESCE(SUM(checked_in),0) n FROM tickets WHERE event_id = ?').get(e.id).n })), link: `${publicBase(req)}/events${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` }));
+  staff.get('/events', mgr, (req, res) => res.json({ events: db.prepare('SELECT * FROM events ORDER BY starts_local DESC, id DESC LIMIT 100').all().map((e) => ({ ...eventView(e), sold: db.prepare("SELECT COALESCE(SUM(qty),0) n FROM tickets WHERE event_id = ? AND status IN ('paid','checked_in')").get(e.id).n, checkedIn: db.prepare('SELECT COALESCE(SUM(checked_in),0) n FROM tickets WHERE event_id = ?').get(e.id).n })), link: `${publicBase(req)}/events${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` }));
   staff.post('/events', mgr, (req, res) => { const b = parse(evSchema, req.body); const id = db.prepare('INSERT INTO events (title, description, starts_local, ends_local, capacity, price_cents, max_per_order) VALUES (?,?,?,?,?,?,?)').run(b.title, b.description || null, b.startsLocal, b.endsLocal || null, b.capacity, b.priceCents, b.maxPerOrder).lastInsertRowid; audit(req.user, 'event.create', b.title, clientIp(req)); notifyStaff('events'); res.json({ id }); });
   staff.put('/events/:id', mgr, (req, res) => { const b = parse(evSchema, req.body); db.prepare('UPDATE events SET title=?, description=?, starts_local=?, ends_local=?, capacity=?, price_cents=?, max_per_order=?, active=COALESCE(?, active) WHERE id=?').run(b.title, b.description || null, b.startsLocal, b.endsLocal || null, b.capacity, b.priceCents, b.maxPerOrder, b.active === undefined ? null : b.active ? 1 : 0, idParam(req)); notifyStaff('events'); res.json({ ok: true }); });
   staff.get('/events/:id/attendees', (req, res) => res.json(db.prepare("SELECT id, name, email, phone, qty, status, checked_in, checked_in_at FROM tickets WHERE event_id = ? AND status <> 'cancelled' AND (status <> 'pending' OR created_at > datetime('now','-30 minutes')) ORDER BY name").all(idParam(req))));
@@ -259,7 +259,7 @@ export function registerHouse({ app, staff, io, h }) {
   staff.get('/deposits', requireAuth('owner'), (req, res) => {
     const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
     const to = ok(req.query.to) ? req.query.to : addDays(localToday(), -1); const from = ok(req.query.from) ? req.query.from : addDays(to, -13);
-    const deps = db.prepare('SELECT * FROM bank_deposits WHERE cover_to >= ? AND cover_from <= ? ORDER BY deposit_date DESC').all(from, to);
+    const deps = db.prepare('SELECT * FROM bank_deposits WHERE cover_to >= ? AND cover_from <= ? ORDER BY deposit_date DESC, id DESC').all(from, to);
     let rates = {}; try { rates = JSON.parse(getSettings().fee_rates || '{}'); } catch { /* none */ }
     const feePct = { cash: 0, card: (rates.card?.[0] ?? 2.6), app: (rates.venmo?.[0] ?? 1.9) };
     const list = deps.map((d) => { const ex = expected(d.cover_from, d.cover_to).totals[d.source]; const fees = Math.round(ex * feePct[d.source] / 100); const diff = d.amount_cents - ex; return { ...d, expectedCents: ex, estFeesCents: fees, diffCents: diff, unexplainedCents: diff + fees, matched: Math.abs(diff + fees) <= Math.max(500, Math.round(ex * 0.01)) }; });

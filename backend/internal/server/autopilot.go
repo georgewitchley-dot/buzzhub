@@ -458,6 +458,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		add("waste", "soon", fmt.Sprintf("Waste is at %s%% of sales", wasteNumText(f64(waste["pct"]))),
 			fmt.Sprintf("%s Your line is %s%%. See the Waste log.", str(waste["text"]), wasteNumText(f64(waste["alertPct"]))), now, "store")
 	}
+	expired, err := c.deskExpiredCerts()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range expired {
+		add(fmt.Sprintf("cert-expired-%d", i64(x["id"])), "soon", fmt.Sprintf("%s's %s has expired", str(x["name"]), str(x["kind"])),
+			fmt.Sprintf("It expired on %s. Once it is renewed, add the new one on the Certificates page.", str(x["expires"])), now, "store")
+	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {
 			word := "short"

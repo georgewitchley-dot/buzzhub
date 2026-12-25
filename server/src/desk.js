@@ -36,6 +36,18 @@ const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 const dowOf = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
 const fmt = (c) => `$${(c / 100).toFixed(2)}`;
+/** The reminder for a certificate with dl days left: 30 days before ("month"), 7 days before ("week"), on the day
+ *  ("today") and once it has expired ("expired"). Each stage is sent once. */
+export function certReminder(dl) {
+  const days = (n) => `${n} day${n === 1 ? '' : 's'}`;
+  if (dl < 0) return { stage: 'expired', head: 'expired', when: `expired ${days(-dl)} ago`, mine: 'has expired' };
+  if (dl === 0) return { stage: 'today', head: 'expires today', when: 'expires today', mine: 'expires today' };
+  return { stage: dl <= 7 ? 'week' : 'month', head: 'expiring', when: `expires in ${days(dl)}`, mine: `expires in ${days(dl)}` };
+}
+/** Expired certificates of people still on the team (for "Needs you"), oldest first. */
+export function expiredCertificates(today = localToday()) {
+  return db.prepare('SELECT c.id, c.kind, c.expires, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires < ? ORDER BY c.expires, c.id').all(today);
+}
 const once = (key) => db.prepare('INSERT OR IGNORE INTO desk_alerts (key) VALUES (?)').run(key).changes > 0;
 const localHM = () => new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 export const CERT_KINDS = ['Food handler', 'Food protection manager', 'Alcohol server', 'Allergen awareness', 'First aid / CPR', 'Other'];
@@ -138,6 +150,7 @@ export async function zoneFor(address) {
 export function registerDesk({ app, staff, io, h }) {
   const { wrap, parse, idParam, clientIp, requireAuth, publicLimiter, notifyStaff, publicBase } = h;
   const mgr = requireAuth('manager'); const owner = requireAuth('owner');
+  h.expiredCertificates = expiredCertificates; // "Needs you" in the Command Center (autopilot.js)
 
   /* ===== allergen chart ===== */
   const chart = () => {
@@ -297,13 +310,12 @@ export function registerDesk({ app, staff, io, h }) {
   every('desk-alerts', 10 * 60_000, () => forEachLocation(async () => {
     const s = getSettings(); const today = localToday(); const hm = localHM();
     if (hm < '09:00') return;
-    // certificates expiring in 30 days (and on the day), once each
-    for (const c of db.prepare('SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ?').all(addDays(today, 30))) {
-      const dl = daysBetween(today, c.expires); const stage = dl < 0 ? 'expired' : dl <= 7 ? 'week' : 'month';
-      if (!once(`cert:${c.id}:${stage}`)) continue;
-      const msg = `${c.name}'s ${c.kind} ${dl < 0 ? `expired ${-dl} days ago` : dl === 0 ? 'expires today' : `expires in ${dl} days`}`;
-      await pushToUsers(['manager', 'owner'], { title: `${s.business_name}: certificate ${dl < 0 ? 'expired' : 'expiring'}`, body: msg, tag: `cert-${c.id}`, url: '/certificates' }).catch(() => {});
-      await pushToUsers(['staff', 'manager', 'owner'], { title: 'Your certificate', body: `Your ${c.kind} ${dl < 0 ? 'has expired' : dl === 0 ? 'expires today' : `expires in ${dl} days`}. Renew it and add the new one in BuzzHub.`, tag: `mycert-${c.id}`, url: '/certificates' }, c.user_id).catch(() => {});
+    // certificates: 30 days before, 7 days before, on the day and once expired, once each (the staff member too)
+    for (const c of db.prepare('SELECT c.*, u.name FROM certificates c JOIN users u ON u.id = c.user_id WHERE u.active = 1 AND c.expires IS NOT NULL AND c.expires <= ? ORDER BY c.expires, c.id').all(addDays(today, 30))) {
+      const dl = daysBetween(today, c.expires); const t = certReminder(dl);
+      if (!once(`cert:${c.id}:${t.stage}`)) continue;
+      await pushToUsers(['manager', 'owner'], { title: `${s.business_name}: certificate ${t.head}`, body: `${c.name}'s ${c.kind} ${t.when}`, tag: `cert-${c.id}`, url: '/certificates' }).catch(() => {});
+      await pushToUsers(['staff', 'manager', 'owner'], { title: 'Your certificate', body: `Your ${c.kind} ${t.mine}. Renew it and add the new one in BuzzHub.`, tag: `mycert-${c.id}`, url: '/certificates' }, c.user_id).catch(() => {});
     }
     // catering follow-up the day after the event, after 10am
     if (s.catering_followup === '1' && hm >= '10:00' && emailEnabled()) {
