@@ -434,6 +434,7 @@ var settingsFields = []field{
 	{"catering_review_ask_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"catering_quote_valid_days", valid.Coerce().Int().Min(0).Max(365)},
 	{"catering_quote_followup_days", valid.Coerce().Int().Min(0).Max(60)},
+	{"catering_quote_expiry_reminder", valid.Enum("0", "1")},
 	{"sales_tax_filing", valid.Enum("off", "monthly", "quarterly", "yearly")},
 	{"sales_tax_due_day", valid.Coerce().Int().Min(1).Max(28)},
 	{"equipment_replace_pct", valid.Coerce().Int().Min(0).Max(500)},

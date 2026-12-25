@@ -153,7 +153,8 @@ func (c *C) catquotePublic(x store.Row) (M, error) {
 		"deposit": M{"pct": dep["pct"], "dueCents": dep["dueCents"], "dueOn": dep["dueOn"]}, "payLink": v["payLink"], "payPart": v["payPart"], "payCents": v["payCents"],
 		"accepted": acc, "canAccept": canAccept, "requireAccept": v["requireAccept"], "currency": c.S()["currency"],
 		"validUntil": v["quoteValidUntil"], "validDay": validDay, "expired": expired, "expiredText": expiredText,
-		"guests": v["guests"], "perGuestCents": v["perGuestCents"], "guestsText": v["guestsText"]}
+		"guests": v["guests"], "perGuestCents": v["perGuestCents"], "guestsText": v["guestsText"],
+		"dietary": v["dietary"], "dietaryText": v["dietaryText"], "dietaryAllergy": v["dietaryAllergy"]}
 	// round 60: the client's requests for a change and the answers (caterreq.go)
 	if err := c.caterreqPublic(x, out); err != nil {
 		return nil, err

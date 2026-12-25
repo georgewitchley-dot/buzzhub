@@ -103,6 +103,7 @@ import { registerCaterHold } from './caterhold.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
+import { registerCatExpiry } from './catexpiry.js';
 import { registerSalesTaxReport } from './salestax.js';
 import { registerTaxFiling } from './taxfiling.js';
 import { registerEmailLog } from './emaillog.js';
@@ -784,6 +785,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_review_ask_days: z.coerce.number().int().min(0).max(30),
     catering_quote_valid_days: z.coerce.number().int().min(0).max(365),
     catering_quote_followup_days: z.coerce.number().int().min(0).max(60),
+    catering_quote_expiry_reminder: z.enum(['0', '1']),
     sales_tax_filing: z.enum(['off', 'monthly', 'quarterly', 'yearly']),
     sales_tax_due_day: z.coerce.number().int().min(1).max(28),
     equipment_replace_pct: z.coerce.number().int().min(0).max(500),
@@ -1554,6 +1556,7 @@ registerCaterHold({ app, staff, h: G });
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });
+registerCatExpiry({ staff, h: G });
 registerSalesTaxReport({ staff, h: G });
 registerTaxFiling({ staff, h: G });
 registerEmailLog({ staff, h: G });

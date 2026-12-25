@@ -327,6 +327,7 @@ const DEFAULTS = {
   screen_message: '', screen_version: '1', upsell_enabled: '1', prep_buffer_pct: '10',
   referral_enabled: '0', referral_reward_cents: '500', referral_min_cents: '1500',
   catering_quote_valid_days: '14', catering_quote_followup_days: '3',
+  catering_quote_expiry_reminder: '1',
   sales_tax_filing: 'off', sales_tax_due_day: '20',
   equipment_replace_pct: '50', equipment_life_years: '0',
   accountant_email: '', accountant_pack: '0',

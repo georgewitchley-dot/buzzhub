@@ -42,6 +42,7 @@ package server
 // perGuestCents (total / guests, rounded; nil without guests or a price); the invoice and quote page add guestsText
 // ("For 60 guests · about $18.50 a guest"), which the quote email puts above the price; the calendar notes add
 // "Guests: 60"; quoteseen.go compares it. Client change requests: caterreq.go.
+// Round 61: dietary needs (caterdiet.go) and the "your quote ends soon" email (catexpiry.go, quoteExpiryRemindedOn).
 // Sales tax on the service charge: with the catering_service_taxed setting on (default off), sales tax is worked out on
 // price + service charge instead of on the price alone (caterholdTaxOn), so every place that uses the total follows. The
 // invoice then says "Sales tax (on food and service charge)" (taxLabel).
@@ -134,7 +135,9 @@ func (c *C) caterholdPrep(date string) ([]M, error) {
 		for _, l := range lines {
 			ls = append(ls, M{"id": l["id"], "ingredientId": l["ingredient_id"], "name": l["name"], "unit": l["unit"], "qty": backRound(f64(l["qty"]), 2), "doneBy": orNil(l["done_by"])})
 		}
-		out = append(out, M{"holdId": h["id"], "name": h["name"], "title": "For " + str(h["name"]), "eventDate": h["event_date"], "dayBefore": str(h["event_date"]) != date, "lines": ls})
+		g := M{"holdId": h["id"], "name": h["name"], "title": "For " + str(h["name"]), "eventDate": h["event_date"], "dayBefore": str(h["event_date"]) != date, "lines": ls}
+		caterdietView(g, h)
+		out = append(out, g)
 	}
 	return out, nil
 }
@@ -467,6 +470,8 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	}
 	c.catquoteTermsView(v, h, today)
 	v["guests"], v["perGuestCents"] = caterholdGuestsOf(h, m["totalCents"])
+	caterdietView(v, h)
+	c.catexpiryView(v, h, today)
 	if v["requestsOpen"], err = c.N(`SELECT COUNT(*) n FROM catering_quote_requests WHERE hold_id = ? AND replied_at IS NULL`, h["id"]); err != nil {
 		return nil, err
 	}
@@ -750,6 +755,7 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 	out["requireAccept"] = c.catquoteRequire()
 	out["guests"], out["perGuestCents"] = caterholdGuestsOf(h, m["totalCents"])
 	out["guestsText"] = caterholdGuestsText(out["guests"], out["perGuestCents"])
+	caterdietView(out, h)
 	until, expired, _ := c.catquoteTerms(h, today)
 	out["quoteValidUntil"], out["quoteExpired"] = orNil(until), expired
 	return out, nil
@@ -885,7 +891,7 @@ func (a *App) registerCaterHold(rt *router) {
 			"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6))).Max(100).Default([]any{}),
 			"prepDayBefore", valid.Bool().Default(false)}
 		shape = append(append(shape, caterholdClientShape()...), "addTax", valid.Bool().Default(false), "servicePct", valid.Number().Optional(), "tipPct", valid.Number().Optional(),
-			"guests", valid.Number().Nullable().Optional())
+			"guests", valid.Number().Nullable().Optional(), "dietary", valid.Any())
 		b, err := c.Body(valid.Ordered(shape...))
 		if err != nil {
 			return err
@@ -955,6 +961,13 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
+		diet, _, err := caterdietField(b)
+		if err != nil {
+			return err
+		}
+		if err := caterdietCheck(diet, guests); err != nil {
+			return err
+		}
 		for _, l := range lines {
 			g, err := c.One(`SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1`, l.id)
 			if err != nil {
@@ -973,8 +986,9 @@ func (a *App) registerCaterHold(rt *router) {
 		if b["addTax"] == true {
 			addTax = 1
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-			name, ev, c.U.ID, prepDay, caterholdField(cf, "client_name"), caterholdField(cf, "client_email"), caterholdField(cf, "client_phone"), caterholdField(cf, "client_note"), addTax, svc, tip, guests)
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests, dietary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			name, ev, c.U.ID, prepDay, caterholdField(cf, "client_name"), caterholdField(cf, "client_email"), caterholdField(cf, "client_phone"), caterholdField(cf, "client_note"), addTax, svc, tip, guests,
+			caterdietJSON(diet))
 		if err != nil {
 			return err
 		}
@@ -1004,7 +1018,8 @@ func (a *App) registerCaterHold(rt *router) {
 	})
 	// Book again: a new event on another date with the same ingredients, price (no payments) and prep day.
 	rt.staff("POST /catering-holds/{id}/copy", "manager", func(c *C) error {
-		b, err := c.Body(valid.Ordered("eventDate", valid.String().Max(20).Default(""), "name", valid.String().Max(200).Default(""), "guests", valid.Number().Nullable().Optional()))
+		b, err := c.Body(valid.Ordered("eventDate", valid.String().Max(20).Default(""), "name", valid.String().Max(200).Default(""), "guests", valid.Number().Nullable().Optional(),
+			"dietary", valid.Any()))
 		if err != nil {
 			return err
 		}
@@ -1066,6 +1081,17 @@ func (a *App) registerCaterHold(rt *router) {
 		if !hasGuests {
 			guests, _ = caterholdGuestsOf(x, nil)
 		}
+		// so do the dietary needs (round 61)
+		diet, hasDiet, err := caterdietField(b)
+		if err != nil {
+			return err
+		}
+		if !hasDiet {
+			diet = caterdietOf(x)
+		}
+		if err := caterdietCheck(diet, guests); err != nil {
+			return err
+		}
 		prepDay := 0
 		if i64(x["prep_day_before"]) == 1 {
 			prepDay = 1
@@ -1078,9 +1104,9 @@ func (a *App) registerCaterHold(rt *router) {
 		if i64(x["add_tax"]) == 1 {
 			addTax = 1
 		}
-		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price, str(x["client_name"]), str(x["client_email"]), str(x["client_phone"]), str(x["client_note"]), addTax,
-			caterholdPct(x["service_pct"]), caterholdPct(x["tip_pct"]), guests)
+		res, err := c.Run(`INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, price_cents, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests, dietary)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, name, ev, c.U.ID, prepDay, price, str(x["client_name"]), str(x["client_email"]), str(x["client_phone"]), str(x["client_note"]), addTax,
+			caterholdPct(x["service_pct"]), caterholdPct(x["tip_pct"]), guests, caterdietJSON(diet))
 		if err != nil {
 			return err
 		}
@@ -1128,7 +1154,7 @@ func (a *App) registerCaterHold(rt *router) {
 	// Only the fields sent change. The total can't go under what is already paid.
 	rt.staff("PUT /catering-holds/{id}/client", "manager", func(c *C) error {
 		b, err := c.Body(valid.Ordered(append(caterholdClientShape(), "addTax", valid.Bool().Optional(), "servicePct", valid.Number().Optional(), "tipPct", valid.Number().Optional(),
-			"guests", valid.Number().Nullable().Optional())...))
+			"guests", valid.Number().Nullable().Optional(), "dietary", valid.Any())...))
 		if err != nil {
 			return err
 		}
@@ -1143,6 +1169,22 @@ func (a *App) registerCaterHold(rt *router) {
 		guests, hasGuests, err := caterholdGuestsField(b)
 		if err != nil {
 			return err
+		}
+		diet, hasDiet, err := caterdietField(b)
+		if err != nil {
+			return err
+		}
+		if hasGuests || hasDiet {
+			d, g := diet, guests
+			if !hasDiet {
+				d = caterdietOf(x)
+			}
+			if !hasGuests {
+				g, _ = caterholdGuestsOf(x, nil)
+			}
+			if err := caterdietCheck(d, g); err != nil {
+				return err
+			}
 		}
 		sets, args := []string{}, []any{}
 		for _, f := range cf {
@@ -1223,6 +1265,14 @@ func (a *App) registerCaterHold(rt *router) {
 				what = append(what, fmt.Sprintf("%d guests", g))
 			}
 		}
+		if hasDiet {
+			sets, args = append(sets, "dietary = ?"), append(args, caterdietJSON(diet))
+			if diet == nil {
+				what = append(what, "no dietary needs")
+			} else {
+				what = append(what, "dietary needs: "+str(caterdietText(diet)))
+			}
+		}
 		if len(sets) == 0 {
 			return bad("Nothing to change")
 		}
@@ -1281,6 +1331,9 @@ func (a *App) registerCaterHold(rt *router) {
 		lines := []string{}
 		if v["guestsText"] != nil {
 			lines = append(lines, str(v["guestsText"]))
+		}
+		if v["dietaryText"] != nil {
+			lines = append(lines, "Dietary needs: "+str(v["dietaryText"]))
 		}
 		lines = append(lines, "Price: "+watchMoney(i64(v["subtotalCents"])))
 		if sc := i64(v["serviceCents"]); sc != 0 {
