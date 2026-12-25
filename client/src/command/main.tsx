@@ -61,8 +61,8 @@ type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
-  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['watch', 'Voids and refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
+  { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -1063,6 +1063,58 @@ function Waste() {
     </section>
   );
 }
+function PriceCreep() {
+  const [days, setDays] = useState(90);
+  const { d, msg } = useLoad(`/staff/suppliers/price-creep?days=${days}`, 'supplier prices');
+  const pct = (v: any) => (v === null || v === undefined ? '–' : `${v > 0 ? '+' : ''}${v}%`);
+  return (
+    <section className="card">
+      <div className="w-bar"><h2>Suppliers raising prices <small>{d ? (d.thresholdPct > 0 ? `flagged above ${d.thresholdPct}%` : 'flagging is off') : ''}</small></h2>
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period">{[30, 90, 180].map((n) => <option key={n} value={n}>Last {n} days</option>)}</select>
+      </div>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (!d.suppliers.length ? <p className="empty">No received supplier orders to compare in this period.</p> : (
+        <>
+          {d.flagged.length > 0 && <ul className="plain-list">{d.flagged.map((t: string, i: number) => <li key={i} className="warn-t">{t}</li>)}</ul>}
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>Supplier</th><th>Items up</th><th>Average change</th><th>Extra a month</th></tr></thead>
+            <tbody>{d.suppliers.map((x: any) => (
+              <tr key={x.supplierId}><td>{x.name}</td><td>{x.upCount} of {x.compared}</td>
+                <td>{x.flagged ? <b className="warn-t">{pct(x.avgPct)}</b> : pct(x.avgPct)}</td>
+                <td>{x.extraCentsPerMonth > 0 ? money(x.extraCentsPerMonth) : '–'}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </>
+      ))}
+      <p className="row-m">Compares what you paid on received supplier orders at the start and end of the period. Details are on Purchasing → Price watch in the staff app.</p>
+    </section>
+  );
+}
+function Certificates() {
+  const { d, msg } = useLoad('/staff/certificates', 'certificates');
+  const soon = d ? d.certificates.filter((c: any) => c.daysLeft !== null && c.daysLeft <= 30) : [];
+  const when = (n: number) => (n < 0 ? `expired ${-n} day${n === -1 ? '' : 's'} ago` : n === 0 ? 'expires today' : `expires in ${n} day${n === 1 ? '' : 's'}`);
+  return (
+    <section className="card"><h2>Certificates <small>{d ? `${d.certificates.length} on file` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && (
+        <>
+          {!soon.length && !d.missing.length && <p className="empty">Nothing expired, nothing expiring in the next 30 days, nothing missing.</p>}
+          {soon.length > 0 && <><h3>Expired or expiring soon</h3><ul className="plain-list">{soon.map((c: any) => (
+            <li key={c.id} className="row"><div><b>{c.name}</b> <span className="row-m">· {c.kind}{c.expires ? ` · ${longDay(c.expires)}` : ''}</span></div>
+              <b className={c.daysLeft < 0 ? 'warn-t' : c.daysLeft <= 7 ? 'warn-t' : ''}>{when(c.daysLeft)}</b></li>
+          ))}</ul></>}
+          {d.missing.length > 0 && <><h3>Missing <small>required: {d.required.join(', ')}</small></h3><ul className="plain-list">{d.missing.map((m: any, i: number) => (
+            <li key={i} className="row"><span>{m.name}</span><span className="warn-t">no {m.kind}</span></li>
+          ))}</ul></>}
+        </>
+      )}
+      <p className="row-m">Staff add their certificates in the staff app (Certificates). Reminders go out 30 and 7 days before, and on the day.</p>
+    </section>
+  );
+}
 function MissedBreaks() {
   const [weeks, setWeeks] = useState(2);
   const { d, msg } = useLoad(`/staff/breaks/compliance?weeks=${weeks}`, 'missed breaks');
@@ -1307,6 +1359,7 @@ function PriceChanges() {
 function Menu({ d, section, busy, act, isOwner }: any) {
   if (section === 'changes') return <PriceChanges />;
   if (section === 'costs') return <CostChanges />;
+  if (section === 'creep') return <PriceCreep />;
   if (section === 'reprice') return <Reprice isOwner={isOwner} />;
   if (section === 'waste') return <Waste />;
   if (section === 'mix') return <MenuMix />;
@@ -1380,6 +1433,7 @@ function Store({ d, section }: any) {
   if (section === 'otweeks') return <OvertimeWeeks />;
   if (section === 'vsworked') return <SchedWorked />;
   if (section === 'breaks') return <MissedBreaks />;
+  if (section === 'certs') return <Certificates />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {
