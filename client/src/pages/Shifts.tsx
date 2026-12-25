@@ -41,16 +41,19 @@ function CopyWeek({ to: start, onClose }: { to?: any; onClose?: any; }) {
   const [to, setTo] = useState(start);
   const [p, setP] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [notify, setNotify] = useState(true);
   useEffect(() => {
     if (!to) return;
     setP(null);
-    api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to, dryRun: true } }).then(setP).catch((e) => toast(e.message, 'err'));
-  }, [to]);
+    api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to, dryRun: true, notify } }).then(setP).catch((e) => toast(e.message, 'err'));
+  }, [to, notify]);
   const go = async () => {
     setBusy(true);
     try {
-      const r = await api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to } });
-      toast(`Copied ${r.copied} shift${r.copied === 1 ? '' : 's'}${r.skipped.length ? `, ${r.skipped.length} left out` : ''}`, 'ok'); onClose();
+      const r = await api('/staff/schedule/copy-week', { method: 'POST', body: { from: addDays(to, -7), to, notify } });
+      toast(`Copied ${r.copied} shift${r.copied === 1 ? '' : 's'}${r.skipped.length ? `, ${r.skipped.length} left out` : ''}`, 'ok');
+      if (r.copied && r.tellText) toast(r.tellText, 'ok');
+      onClose();
     } catch (e) { toast(e.message, 'err'); setBusy(false); }
   };
   return (
@@ -67,6 +70,19 @@ function CopyWeek({ to: start, onClose }: { to?: any; onClose?: any; }) {
             {p.skipped.length > 0 && (
               <div><b>Left out ({p.skipped.length})</b>
                 <div className="stack" style={{ gap: 2, marginTop: 6, maxHeight: 160, overflow: 'auto', fontSize: 13.5 }}>{p.skipped.map((x, i) => <div key={i}>{dayName(x.day)}: <b>{x.name}</b> {x.time} <span className="muted">· {x.reason}</span></div>)}</div></div>
+            )}
+            {p.cost && (
+              <div className="card" style={{ fontSize: 13.5, borderColor: p.cost.over ? 'var(--dirty)' : undefined }}>
+                <b>Wages for that week</b>
+                <div style={{ marginTop: 4 }}>{p.cost.text}</div>
+              </div>
+            )}
+            {p.copied > 0 && (
+              <div style={{ fontSize: 13.5 }}>
+                <label className="row" style={{ fontSize: 14 }}><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /> Send each person one alert with their new shifts</label>
+                {p.tellText && <div className="muted" style={{ marginTop: 4 }}>{p.tellText}</div>}
+                {p.tell?.length > 0 && <div className="stack" style={{ gap: 2, marginTop: 4, maxHeight: 120, overflow: 'auto' }}>{p.tell.map((x, i) => <div key={i} className="dim">{x.name}: “{x.text}”</div>)}</div>}
+              </div>
             )}
             <button className="btn primary block" disabled={busy || !p.copied} onClick={go}>{p.copied ? `Copy ${p.copied} shift${p.copied === 1 ? '' : 's'}` : 'Nothing to copy'}</button>
           </>

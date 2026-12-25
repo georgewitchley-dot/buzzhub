@@ -1,7 +1,7 @@
 """Helpers for the table/seat/serve/flow contract tests: run SQL on both databases, sign a KDS token,
 fetch raw bytes. Set SQLITE (Node data dir db file) and PGDB (Postgres database) to point at your copies."""
 import base64, hashlib, hmac, json, os, subprocess, time, uuid
-from contractlib import N, G
+from contractlib import N, G, jarpath
 
 DATA = os.environ.get('DATA', '/tmp/bhm')
 PGDB = os.environ.get('PGDB', 'merged')
@@ -50,7 +50,7 @@ def raw(base, path, jar=None):
     """GET returning (status, content-type, bytes)."""
     out = f'/tmp/craw-{uuid.uuid4().hex}'
     cmd = ['curl', '-s', '-o', out, '-w', '%{http_code} %{content_type}', base + path]
-    if jar: cmd += ['-b', jar, '-c', jar]
+    if jar: cmd += ['-b', jarpath(jar), '-c', jarpath(jar)]
     r = subprocess.run(cmd, capture_output=True, text=True).stdout.split(' ', 1)
     data = open(out, 'rb').read(); os.remove(out)
     return int(r[0]), (r[1] if len(r) > 1 else '').split(';')[0], data

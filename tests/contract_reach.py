@@ -7,7 +7,7 @@ for p in ['/api/staff/menu/details', '/api/staff/accounting', '/api/staff/accoun
           '/api/public/links', '/api/public/links?l=uptown', '/api/staff/links', '/api/staff/links?days=500']:
     same_get(p, JN, JG)
 def raw(base, path, jar=None):
-    cmd = ['curl', '-s', '-D', '-', base + path] + (['-b', jar] if jar else [])
+    cmd = ['curl', '-s', '-D', '-', base + path] + (['-b', jarpath(jar)] if jar else [])
     # bytes, not text=True: text mode turns \r\n into \n and the body would never be split off
     out = subprocess.run(cmd, capture_output=True).stdout.decode('utf-8', 'replace')
     head, _, body = out.partition('\r\n\r\n')

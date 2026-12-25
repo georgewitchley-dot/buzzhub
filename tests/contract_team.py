@@ -33,7 +33,7 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     call(base, 'POST', f'/api/staff/promos/{pid}/active', {'active': True}, jar=jar)
     # customers + offers
     cj = jar + '_c'
-    subprocess.run(['rm', '-f', cj])
+    subprocess.run(['rm', '-f', jarpath(cj)])
     c, d = call(base, 'POST', '/api/c/register', {'name': 'Offer Fan', 'email': email, 'password': 'longpassword1'}, jar=cj)
     check(f'{lab}: customer register', c == 200, (c, d))
     r['m0'] = call(base, 'GET', '/api/c/marketing', jar=cj)

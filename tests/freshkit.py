@@ -7,12 +7,12 @@ fresh_data.py, in the same order, so both get the same rows and ids. Tokens and 
 (QR links, ticket codes, the sign-in secret) differ between the servers in that case, so a test that needs
 one reads it from each server. With fresh.sh data in place, ensure() does nothing."""
 import subprocess
-from contractlib import N, G, call
+from contractlib import N, G, call, jarpath
 import fresh_data
 
 
 def _has_ana(base, jar):
-    subprocess.run(['rm', '-f', jar])
+    subprocess.run(['rm', '-f', jarpath(jar)])
     call(base, 'POST', '/api/auth/login', {'pin': '8642'}, jar=jar)
     c, users = call(base, 'GET', '/api/staff/users', jar=jar)
     return c == 200 and isinstance(users, list) and any(u.get('name') == 'Ana' for u in users)
