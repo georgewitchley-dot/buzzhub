@@ -465,6 +465,17 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range creep {
 		add(fmt.Sprintf("price-creep-%d", i64(x["supplierId"])), "info", str(x["name"])+" prices are creeping up", str(x["text"])+" See Purchasing, Price watch.", now, "store")
 	}
+	rs, err := c.refundsStuck()
+	if err != nil {
+		return nil, nil, err
+	}
+	if n := i64(rs["count"]); n > 0 {
+		title := fmt.Sprintf("%d refunds have no clear answer yet", n)
+		if n == 1 {
+			title = "A refund has no clear answer yet"
+		}
+		add("refunds-stuck", "soon", title, str(rs["text"])+" Then mark each one refunded or not refunded.", now, "store/stuckref")
+	}
 	expired, err := c.deskExpiredCerts()
 	if err != nil {
 		return nil, nil, err
@@ -472,6 +483,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range expired {
 		add(fmt.Sprintf("cert-expired-%d", i64(x["id"])), "soon", fmt.Sprintf("%s's %s has expired", str(x["name"]), str(x["kind"])),
 			fmt.Sprintf("It expired on %s. Once it is renewed, add the new one on the Certificates page.", str(x["expires"])), now, "store")
+	}
+	renewals, err := c.certrenewPending()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range renewals {
+		add(fmt.Sprintf("cert-renewal-%d", i64(x["id"])), "soon", fmt.Sprintf("%s sent a renewed %s", str(x["name"]), str(x["kind"])),
+			fmt.Sprintf("New expiry date %s. Check the photo, then approve it on the Certificates page.", str(x["expires"])), now, "store")
 	}
 	if d, ok := cl["drawer"].(M); ok {
 		if diff := i64(d["diffCents"]); diff <= -500 || diff >= 500 {

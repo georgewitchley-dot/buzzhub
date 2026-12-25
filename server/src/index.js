@@ -76,6 +76,7 @@ import { registerShiftRules } from './shiftrules.js';
 import { registerBackLine, noShowBlock } from './backline.js';
 import { registerCommand } from './command.js';
 import { registerPriceCreep } from './pricecreep.js';
+import { registerRefundStuck } from './refundstuck.js';
 import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
 import { registerSchedWorked } from './schedworked.js';
@@ -88,12 +89,15 @@ import { registerTipHours } from './tiphours.js';
 import { registerPushChoices } from './pushchoices.js';
 import { registerBinder } from './binder.js';
 import { registerCopyWeek } from './copyweek.js';
+import { registerCertRenew } from './certrenew.js';
 import { registerScheduleCheck } from './schedcheck.js';
 import { registerKeyCheck } from './keycheck.js';
 import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
 import { registerCaterRate } from './caterrate.js';
+import { registerCatFollow } from './catfollow.js';
+import { registerSalesTaxReport } from './salestax.js';
 import { registerPriceSchedule } from './priceschedule.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
@@ -769,6 +773,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_require_accept: z.enum(['0', '1']),
     catering_feedback_days: z.coerce.number().int().min(0).max(30),
     catering_review_ask_days: z.coerce.number().int().min(0).max(30),
+    catering_quote_valid_days: z.coerce.number().int().min(0).max(365),
+    catering_quote_followup_days: z.coerce.number().int().min(0).max(60),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1491,6 +1497,7 @@ registerShiftRules({ app, staff, io, h: G });
 registerBackLine({ app, staff, io, h: G });
 registerCommand({ app, staff, io, h: G });
 registerPriceCreep({ app, staff, h: G });
+registerRefundStuck({ staff, h: G });
 registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
 registerSchedWorked({ app, staff, io, h: G });
@@ -1503,12 +1510,15 @@ registerTipHours({ app, staff, h: G });
 registerPushChoices({ staff, h: G });
 registerBinder({ app, staff, io, h: G });
 registerCopyWeek({ app, staff, io, h: G });
+registerCertRenew({ app, staff, io, h: G });
 registerScheduleCheck({ app, staff, io, h: G });
 registerKeyCheck({ app, staff, io, h: G });
 registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
+registerCatFollow({ staff, h: G });
+registerSalesTaxReport({ staff, h: G });
 registerPriceSchedule({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });

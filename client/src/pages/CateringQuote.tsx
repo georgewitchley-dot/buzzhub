@@ -1,7 +1,8 @@
 // The catering client's quote page (/quote/:token, the "See and accept the quote" link): the quote, and "Accept this
 // quote" with their typed full name and a tick for "I agree to the quote and its terms". Once accepted it says so; if the
 // total changes later the client can accept the new total. When the business asks for acceptance before payment, the
-// pay button only shows once the quote is accepted.
+// pay button only shows once the quote is accepted. A quote not yet accepted shows "Valid until <day>"; after that day
+// it says the quote has expired and to contact the business, and it can't be accepted.
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, applyAccent, money } from '../lib';
@@ -46,7 +47,13 @@ export default function CateringQuote() {
           </tbody></table>
           {v.tipText && <div className="muted" style={{ fontSize: 13.5 }}>{v.tipText} (not included in the total, up to you)</div>}
           {v.deposit.dueCents > 0 && <div style={{ fontSize: 14 }}>Deposit to confirm the booking: <b>{m(v.deposit.dueCents)}</b> ({v.deposit.pct}%), due by {longDay(v.deposit.dueOn)}.</div>}
+          {v.validUntil && !v.expired && !acc && <div style={{ fontSize: 14 }}>This quote is valid until <b>{longDay(v.validUntil)}</b>.</div>}
         </div>
+
+        {v.expired && <div className="card" style={{ width: '100%', marginTop: 12, textAlign: 'left' }}>
+          <b>This quote has expired</b>
+          <div className="muted" style={{ fontSize: 14 }}>It was valid until {longDay(v.validUntil)}. Contact {v.business.name}{v.business.phone ? ` at ${v.business.phone}` : ''} and they will send you a new one.</div>
+        </div>}
 
         {acc && <div className="card" style={{ width: '100%', marginTop: 12, textAlign: 'left' }}>
           {current ? <><b>Accepted. Thank you!</b><div className="muted" style={{ fontSize: 14 }}>Accepted by {acc.name} on {whenDay(acc.at)} for {m(acc.totalCents)}.</div></>

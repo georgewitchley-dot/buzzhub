@@ -62,7 +62,7 @@ const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -1091,6 +1091,39 @@ function PriceCreep() {
     </section>
   );
 }
+function StuckRefunds() {
+  const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
+  const { d, msg } = useLoad(`/staff/refunds/stuck?r=${n}`, 'stuck refunds');
+  const resolve = async (x: any, outcome: 'refunded' | 'not_refunded') => {
+    const q = outcome === 'refunded'
+      ? `Mark the ${money(x.amountCents)} refund for ${x.what} as refunded? Only do this after you saw it in the card company's dashboard.`
+      : `Mark the ${money(x.amountCents)} refund for ${x.what} as not refunded? Then it can be tried again.`;
+    if (!window.confirm(q)) return;
+    setBusy(x.id); setNote('');
+    try { await api(`/staff/refunds/stuck/${x.id}/resolve`, { method: 'POST', body: { outcome } }); setNote(outcome === 'refunded' ? 'Marked as refunded.' : 'Marked as not refunded. It can be tried again.'); setN(n + 1); }
+    catch (e: any) { setNote(e?.message || 'Could not save that.'); }
+    finally { setBusy(0); }
+  };
+  const ago = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`);
+  return (
+    <section className="card"><h2>Stuck refunds <small>{d ? `${d.count}` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {note && <p className="row-m" role="status">{note}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && <p className={d.count ? 'warn-t' : 'empty'}>{d.text}</p>}
+      {d && d.count > 0 && <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Refund</th><th>Amount</th><th>Card company</th><th>Waiting</th><th>Problem</th><th></th></tr></thead>
+        <tbody>{d.stuck.map((x: any) => (
+          <tr key={x.id}><td>{x.what}</td><td>{money(x.amountCents)}</td><td>{x.provider ? x.provider[0].toUpperCase() + x.provider.slice(1) : '—'}</td>
+            <td>{ago(x.minutes)}</td><td className="row-m">{x.unsure ? 'No clear answer' : 'Still waiting'}{x.error ? ` · ${x.error}` : ''}</td>
+            <td><button className="btn sm" disabled={!!busy} onClick={() => resolve(x, 'refunded')}>It went through</button>{' '}
+              <button className="ghost sm" disabled={!!busy} onClick={() => resolve(x, 'not_refunded')}>It did not</button></td></tr>
+        ))}</tbody>
+      </table></div>}
+      <p className="row-m">A refund is stuck when the card company did not answer clearly. Look it up in their dashboard first, then mark what happened. Only the owner can mark it.</p>
+    </section>
+  );
+}
 function Certificates() {
   const { d, msg } = useLoad('/staff/certificates', 'certificates');
   const soon = d ? d.certificates.filter((c: any) => c.daysLeft !== null && c.daysLeft <= 30) : [];
@@ -1434,6 +1467,7 @@ function Store({ d, section }: any) {
   if (section === 'vsworked') return <SchedWorked />;
   if (section === 'breaks') return <MissedBreaks />;
   if (section === 'certs') return <Certificates />;
+  if (section === 'stuckref') return <StuckRefunds />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {

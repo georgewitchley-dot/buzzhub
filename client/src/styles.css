@@ -1187,3 +1187,9 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
   .inspect-page .binder-allergens table.list th, .inspect-page .binder-allergens table.list td { padding: 2px 4px; font-size: 11px; }
   .binder-print .binder-allergens th, .inspect-page .binder-allergens th { white-space: nowrap; }
 }
+/* Sales tax report (round 57): print the month table in black on white, without the controls */
+@media print {
+  .sales-tax .seg, .sales-tax input, .sales-tax .page-head .btn { display: none !important; }
+  .sales-tax .kpi, .sales-tax .panel, .sales-tax table, .sales-tax td, .sales-tax th { color: #000 !important; background: #fff !important; border-color: #999 !important; box-shadow: none !important; }
+  .sales-tax tr { break-inside: avoid; }
+}
