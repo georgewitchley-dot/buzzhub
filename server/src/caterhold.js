@@ -48,11 +48,26 @@
 // the price) and is not owed. Both are set on create, carried over by Book again and changed with PUT /client.
 // An online payment that comes in for an event that is no longer booked (released or let go), or that pays more than was
 // owed, is still recorded on the event (the money was taken), and owners are told to refund it or book the event again.
+// Sales tax on the service charge: with the catering_service_taxed setting on (default off), sales tax is worked out on
+// price + service charge instead of on the price alone (taxOn below), so every place that uses the total (deposit,
+// balance, pay link, invoice, calendar feed, the payment, price and client checks) follows. The invoice then says
+// "Sales tax (on food and service charge)" (taxLabel).
+// Refunds (owners only): POST /catering-holds/:id/payments/:paymentId/refund gives back all or part of one recorded
+// payment, with a reason. A payment that came in through the pay link (payment_id set) and has a card processor reference
+// (payments.refund_ref "stripe:..." / "square:..." / "paypal:...") is refunded at that processor with the same refund
+// helper orders and tickets use (h.refundRef in payments.js); when that processor isn't set up the answer is 503 "Card
+// payments are not set up." and nothing is recorded. Any other payment (cash, check, Cash App...) is only recorded and
+// the owner is told to give the money back by hand. Refunds are their own rows (catering_hold_refunds) rather than
+// negative payments, so the first payment stays the deposit and a payment's refunds can be checked against it: a refund
+// can't be more than what is left of that payment (409). Paid = payments less refunds; the invoice lists the refunds.
+// A payment with a refund can't be removed.
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { every } from './autopilot.js';
+import { stripeEnabled } from './commerce.js';
+import { squareEnabled, paypalEnabled } from './payments.js';
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS catering_holds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, event_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'held',
@@ -81,6 +96,10 @@ registerSchema((d) => {
   if (!d.prepare('PRAGMA table_info(catering_hold_payments)').all().some((c) => c.name === 'payment_id')) d.exec('ALTER TABLE catering_hold_payments ADD COLUMN payment_id INTEGER');
   // The secret calendar feed link (one row).
   d.exec("CREATE TABLE IF NOT EXISTS catering_feed (id INTEGER PRIMARY KEY, token TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
+  // Money given back on a recorded payment (all or part, with a reason): 'card' / 'paypal' when the processor refunded it, 'manual' when given back by hand.
+  d.exec(`CREATE TABLE IF NOT EXISTS catering_hold_refunds (id INTEGER PRIMARY KEY AUTOINCREMENT, hold_id INTEGER NOT NULL, payment_id INTEGER NOT NULL, amount_cents INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '', how TEXT NOT NULL DEFAULT 'manual', refunded_on TEXT NOT NULL, user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE INDEX IF NOT EXISTS idx_catering_hold_refunds ON catering_hold_refunds (hold_id);`);
 });
 
 /** Holds still not marked used or released this many days after the event let go on their own. */
@@ -127,8 +146,10 @@ function taxRate() {
   const n = Number(getSettings().tax_rate);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
-/** Sales tax on a price, worked out like orders do. */
-const taxOn = (h, price) => (h.add_tax === 1 && price ? Math.round((price * taxRate()) / 100) : 0);
+/** Whether sales tax also goes on the service charge (catering_service_taxed setting, off by default). */
+const serviceTaxed = () => getSettings().catering_service_taxed === '1';
+/** Sales tax on a price, worked out like orders do: on the price, plus the service charge when serviceTaxed(). */
+const taxOn = (h, price) => (h.add_tax === 1 && price ? Math.round(((price + (serviceTaxed() ? serviceOn(h, price) : 0)) * taxRate()) / 100) : 0);
 /** A percent column (service charge, suggested gratuity) as a number, 0 when unset. */
 const pctOf = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
 /** The service charge on a price, worked out like the auto-gratuity on orders (no sales tax on it). */
@@ -151,14 +172,20 @@ function pctField(v, what) {
 /** The price, service charge and sales tax (when added), payments (first one is the deposit) and balance owed of one hold. */
 function holdMoney(h) {
   const pays = db.prepare('SELECT * FROM catering_hold_payments WHERE hold_id = ? ORDER BY paid_on, id').all(h.id);
-  const paid = pays.reduce((a, p) => a + p.amount_cents, 0);
+  const refs = db.prepare('SELECT * FROM catering_hold_refunds WHERE hold_id = ? ORDER BY id').all(h.id);
+  const refunded = refs.reduce((a, r) => a + r.amount_cents, 0);
+  const refundedOf = (pid) => refs.filter((r) => r.payment_id === pid).reduce((a, r) => a + r.amount_cents, 0);
+  const paid = pays.reduce((a, p) => a + p.amount_cents, 0) - refunded;
   const price = h.price_cents === null || h.price_cents === undefined ? null : h.price_cents;
   const tax = taxOn(h, price);
   const total = totalOf(h, price);
-  return { priceCents: price, addTax: h.add_tax === 1, taxCents: tax, servicePct: pctOf(h.service_pct), serviceCents: serviceOn(h, price),
+  const svc = serviceOn(h, price);
+  return { priceCents: price, addTax: h.add_tax === 1, taxCents: tax, servicePct: pctOf(h.service_pct), serviceCents: svc, taxOnService: tax > 0 && svc > 0 && serviceTaxed(),
     tipPct: pctOf(h.tip_pct), tipCents: tipOn(h, price), totalCents: total,
-    depositCents: pays.length ? pays[0].amount_cents : 0, paidCents: paid, owedCents: price === null ? null : total - paid,
-    payments: pays.map((p, i) => ({ id: p.id, amountCents: p.amount_cents, paidOn: p.paid_on, method: p.method, deposit: i === 0, by: nameOf(p.user_id) })) };
+    depositCents: pays.length ? pays[0].amount_cents : 0, paidCents: paid, refundedCents: refunded, owedCents: price === null ? null : total - paid,
+    payments: pays.map((p, i) => ({ id: p.id, amountCents: p.amount_cents, paidOn: p.paid_on, method: p.method, deposit: i === 0, by: nameOf(p.user_id),
+      online: Boolean(p.payment_id), refundedCents: refundedOf(p.id) })),
+    refunds: refs.map((r) => ({ id: r.id, paymentId: r.payment_id, amountCents: r.amount_cents, reason: r.reason, how: r.how, refundedOn: r.refunded_on, by: nameOf(r.user_id) })) };
 }
 /** Events whose day has passed with a balance still owed, oldest first. */
 export function cateringOwed(today = localToday()) {
@@ -309,10 +336,12 @@ function invoiceView(h, hh = null, base = '') {
     client: { name: h.client_name || '', email: h.client_email || '', phone: h.client_phone || '', note: h.client_note || '' },
     hasPrice: m.priceCents !== null,
     lines: m.priceCents === null ? [] : [{ label: `Catering for ${h.name}, ${dayLabel(h.event_date)}`, amountCents: m.priceCents }],
-    subtotalCents: m.priceCents ?? 0, addTax: m.addTax, taxRate: m.addTax ? taxRate() : 0, taxCents: m.taxCents,
+    subtotalCents: m.priceCents ?? 0, addTax: m.addTax, taxRate: m.addTax ? taxRate() : 0, taxCents: m.taxCents, taxOnService: m.taxOnService,
+    taxLabel: m.taxOnService ? 'Sales tax (on food and service charge)' : `Sales tax (${m.addTax ? taxRate() : 0}%)`,
     servicePct: m.servicePct, serviceCents: m.serviceCents, totalCents: total,
     tipPct: m.tipPct, tipCents: m.tipCents, tipText: m.tipCents > 0 ? `Suggested gratuity ${m.tipPct}%: ${usd(m.tipCents)}` : null,
     payments: m.payments.map((p) => ({ amountCents: p.amountCents, paidOn: p.paidOn, method: p.method, deposit: p.deposit })),
+    refunds: m.refunds.map((r) => ({ amountCents: r.amountCents, refundedOn: r.refundedOn, reason: r.reason, how: r.how })), refundedCents: m.refundedCents,
     paidCents: m.paidCents,
     deposit: { pct, dueCents: !m.payments.length && total > 0 ? Math.round((total * pct) / 100) : 0, dueOn, paidCents: m.depositCents },
     balanceCents: balance, emailEnabled: emailEnabled(), ...(() => {
@@ -352,7 +381,7 @@ function feedNotes(h, m) {
   if (h.client_phone) out.push(`Phone: ${h.client_phone}`);
   if (h.client_email) out.push(`Email: ${h.client_email}`);
   out.push(h.prep_day_before === 1 ? `Prep the day before (${dayLabel(addDays(h.event_date, -1))}).` : 'Prep on the day.');
-  if (m.priceCents !== null) out.push(`Total ${usd(m.totalCents)}${m.serviceCents ? ` with a ${m.servicePct}% service charge` : ''}, paid ${usd(m.paidCents)}, ${m.owedCents > 0 ? `${usd(m.owedCents)} still owed` : 'paid in full'}.`);
+  if (m.priceCents !== null) out.push(`Total ${usd(m.totalCents)}${m.serviceCents ? ` with a ${m.servicePct}% service charge${m.taxOnService ? ', taxed' : ''}` : ''}, paid ${usd(m.paidCents)}, ${m.owedCents > 0 ? `${usd(m.owedCents)} still owed` : 'paid in full'}.`);
   if (h.status === 'used') out.push('Marked used.');
   const lines = db.prepare('SELECT name, unit, qty FROM catering_hold_lines WHERE hold_id = ? ORDER BY id').all(h.id);
   if (lines.length) out.push(`Set aside: ${lines.map((l) => `${fmtQty(l.qty)} ${l.unit} ${l.name}`).join(', ')}`);
@@ -563,9 +592,10 @@ export function registerCaterHold({ app, staff, h }) {
     const word = v.kind === 'quote' ? 'quote' : v.kind === 'paid' ? 'paid invoice' : 'invoice';
     const lines = [`Price: ${usd(v.subtotalCents)}`];
     if (v.serviceCents) lines.push(`Service charge (${v.servicePct}%): ${usd(v.serviceCents)}`);
-    if (v.taxCents) lines.push(`Sales tax (${v.taxRate}%): ${usd(v.taxCents)}`);
+    if (v.taxCents) lines.push(`${v.taxLabel}: ${usd(v.taxCents)}`);
     if (v.serviceCents || v.taxCents) lines.push(`Total: ${usd(v.totalCents)}`);
     if (v.tipText) lines.push(`${v.tipText} (not included in the total, up to you)`);
+    if (v.refundedCents) lines.push(`Refunded: ${usd(v.refundedCents)}`);
     if (v.paidCents) lines.push(`Paid so far: ${usd(v.paidCents)}`);
     if (v.deposit.dueCents) lines.push(`Deposit to confirm, by ${dayLabel(v.deposit.dueOn)}: ${usd(v.deposit.dueCents)}`);
     lines.push(v.balanceCents > 0 ? `Balance due: ${usd(v.balanceCents)}` : 'Paid in full. Thank you!');
@@ -649,10 +679,43 @@ export function registerCaterHold({ app, staff, h }) {
     const pid = Number(req.params.paymentId);
     const p = Number.isInteger(pid) && pid > 0 ? db.prepare('SELECT * FROM catering_hold_payments WHERE id = ? AND hold_id = ?').get(pid, x.id) : null;
     if (!p) throw err('Not found', 404);
+    if (db.prepare('SELECT 1 FROM catering_hold_refunds WHERE payment_id = ?').get(p.id)) throw err("This payment has a refund recorded, so it can't be removed.", 409);
     db.prepare('DELETE FROM catering_hold_payments WHERE id = ?').run(p.id);
     audit(req.user, 'catering.payment_delete', `${x.name} (${x.event_date}): ${usd(p.amount_cents)} from ${p.paid_on}`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
+  // Refund all or part of one payment (owners only). Online payments with a card processor reference go back through that
+  // processor; everything else is recorded and given back by hand.
+  const PROVIDER_ON = { stripe: stripeEnabled, square: squareEnabled, paypal: paypalEnabled };
+  staff.post('/catering-holds/:id/payments/:paymentId/refund', owner, wrap(async (req, res) => {
+    const b = parse(z.object({ amountCents: z.number().int().min(1).max(100000000).optional(), reason: z.string().max(1000).default('') }), req.body);
+    const x = hold(req);
+    const pid = Number(req.params.paymentId);
+    const p = Number.isInteger(pid) && pid > 0 ? db.prepare('SELECT * FROM catering_hold_payments WHERE id = ? AND hold_id = ?').get(pid, x.id) : null;
+    if (!p) throw err('Not found', 404);
+    const reason = b.reason.trim();
+    if (!reason) throw err('Say why you are giving the money back');
+    if (reason.length > 200) throw err('Keep the reason under 200 characters');
+    const done = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) c FROM catering_hold_refunds WHERE payment_id = ?').get(p.id).c;
+    const left = p.amount_cents - done;
+    if (left <= 0) throw err('This payment was already refunded in full.', 409);
+    const amount = b.amountCents ?? left;
+    if (amount > left) throw err(`That is more than the ${usd(left)} left of this payment to refund.`, 409);
+    let how = 'manual';
+    const op = p.payment_id ? db.prepare('SELECT refund_ref FROM payments WHERE id = ?').get(p.payment_id) : null;
+    const [prov, ref] = String(op?.refund_ref || '').split(/:(.+)/);
+    if (PROVIDER_ON[prov] && ref) {
+      if (!PROVIDER_ON[prov]()) throw err(prov === 'paypal' ? 'PayPal is not set up.' : 'Card payments are not set up.', 503);
+      how = await h.refundRef(op.refund_ref, amount);
+    }
+    const today = localToday();
+    db.prepare('INSERT INTO catering_hold_refunds (hold_id, payment_id, amount_cents, reason, how, refunded_on, user_id) VALUES (?,?,?,?,?,?,?)').run(x.id, p.id, amount, reason, how, today, req.user.id);
+    const word = how === 'card' ? 'to the card' : how === 'paypal' ? 'through PayPal' : 'by hand';
+    audit(req.user, 'catering.refund', `${x.name} (${x.event_date}): ${usd(amount)} of the ${usd(p.amount_cents)} payment from ${p.paid_on} given back ${word}: ${reason}`, clientIp(req)); notifyStaff('menu');
+    const message = how === 'card' ? `${usd(amount)} is on its way back to the client's card. It can take 5 to 10 days to show up.`
+      : how === 'paypal' ? `${usd(amount)} is on its way back to the client's PayPal.` : `The ${usd(amount)} refund is recorded. Give the money back by hand.`;
+    res.json({ ...holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)), refund: { amountCents: amount, how, message } });
+  }));
   /* ----- calendar feed: owners only ----- */
   const feedView = (req) => {
     const f = db.prepare('SELECT token FROM catering_feed WHERE id = 1').get();

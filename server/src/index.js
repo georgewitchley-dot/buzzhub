@@ -91,6 +91,7 @@ import { registerKeyCheck } from './keycheck.js';
 import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
+import { registerCaterRate } from './caterrate.js';
 import { registerPriceSchedule } from './priceschedule.js';
 import { registerWatchReports } from './watchreports.js';
 import { registerWatchAlerts, paceView } from './watchalerts.js';
@@ -760,6 +761,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_deposit_days: z.coerce.number().int().min(0).max(30),
     catering_repeat_days: z.coerce.number().int().min(0).max(90),
     catering_service_pct: z.coerce.number().min(0).max(30),
+    catering_service_taxed: z.enum(['0', '1']),
+    catering_feedback_days: z.coerce.number().int().min(0).max(30),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
     google_place_id: z.string().trim().max(300).refine((v) => /^[A-Za-z0-9_-]*$/.test(v), 'That place ID has unexpected characters'),
@@ -1496,6 +1499,7 @@ registerKeyCheck({ app, staff, io, h: G });
 registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
+registerCaterRate({ app, staff, h: G });
 registerPriceSchedule({ app, staff, h: G });
 registerWatchReports({ app, staff, io, h: G });
 registerWatchAlerts({ app, staff, io, h: G });

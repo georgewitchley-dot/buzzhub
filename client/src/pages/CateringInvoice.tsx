@@ -10,7 +10,7 @@ const longDay = (d: string) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString
 const TITLE: Record<string, string> = { quote: 'Quote', invoice: 'Invoice', paid: 'Invoice: paid' };
 
 /** The client for an event, whether sales tax goes on top of the price, the service charge and the suggested gratuity. */
-export function ClientForm({ h, taxRate, onClose, onSaved }: { h: any; taxRate: number; onClose: () => void; onSaved: (v: any) => void }) {
+export function ClientForm({ h, taxRate, serviceTaxed = false, onClose, onSaved }: { h: any; taxRate: number; serviceTaxed?: boolean; onClose: () => void; onSaved: (v: any) => void }) {
   const toast = useToast();
   const [f, setF] = useState({ clientName: h.clientName || '', clientEmail: h.clientEmail || '', clientPhone: h.clientPhone || '', clientNote: h.clientNote || '', addTax: !!h.addTax,
     servicePct: String(h.servicePct || 0), tipPct: h.tipPct ? String(h.tipPct) : '' });
@@ -32,12 +32,12 @@ export function ClientForm({ h, taxRate, onClose, onSaved }: { h: any; taxRate: 
           <label className="field" style={{ width: 160 }}><span>Phone</span><input className="input" type="tel" maxLength={30} value={f.clientPhone} onChange={(e) => setF({ ...f, clientPhone: e.target.value })} /></label>
         </div>
         <label className="field"><span>Note on the quote (optional)</span><textarea className="input" rows={3} maxLength={500} value={f.clientNote} onChange={(e) => setF({ ...f, clientNote: e.target.value })} placeholder="Buffet for 60, set up by 11:30" /></label>
-        {taxRate > 0 && <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={f.addTax} onChange={(e) => setF({ ...f, addTax: e.target.checked })} />Add sales tax ({taxRate}%) on top of the price</label>}
+        {taxRate > 0 && <label className="row" style={{ gap: 6, fontSize: 14 }}><input type="checkbox" checked={f.addTax} onChange={(e) => setF({ ...f, addTax: e.target.checked })} />Add sales tax ({taxRate}%) on top of the price{serviceTaxed ? ' and service charge' : ''}</label>}
         <div className="row" style={{ gap: 8 }}>
           <label className="field grow"><span>Service charge % (0 = none)</span><input className="input" type="number" min={0} max={30} step={0.5} value={f.servicePct} onChange={(e) => setF({ ...f, servicePct: e.target.value })} /></label>
           <label className="field grow"><span>Suggested gratuity % (optional)</span><input className="input" type="number" min={0} max={30} step={0.5} value={f.tipPct} onChange={(e) => setF({ ...f, tipPct: e.target.value })} placeholder="None" /></label>
         </div>
-        <p className="dim" style={{ margin: 0, fontSize: 12.5 }}>The service charge is added to what the client owes (no sales tax on it). The suggested gratuity only shows on the quote as a suggestion; it is not added to the total.</p>
+        <p className="dim" style={{ margin: 0, fontSize: 12.5 }}>The service charge is added to what the client owes ({serviceTaxed ? 'sales tax goes on it too, when sales tax is added' : 'no sales tax on it'}). The suggested gratuity only shows on the quote as a suggestion; it is not added to the total.</p>
         <button className="btn primary lg block" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
     </Modal>
@@ -98,9 +98,10 @@ export function CateringInvoice({ id, cur, onClose, onEditClient }: { id: number
             {v.lines.map((l: any, i: number) => <tr key={i}><td>{l.label}</td><td className="num">{m(l.amountCents)}</td></tr>)}
             {(v.taxCents > 0 || v.serviceCents > 0) && <tr><td className="num">Subtotal</td><td className="num">{m(v.subtotalCents)}</td></tr>}
             {v.serviceCents > 0 && <tr><td className="num">Service charge ({v.servicePct}%)</td><td className="num">{m(v.serviceCents)}</td></tr>}
-            {v.taxCents > 0 && <tr><td className="num">Sales tax ({v.taxRate}%)</td><td className="num">{m(v.taxCents)}</td></tr>}
+            {v.taxCents > 0 && <tr><td className="num">{v.taxLabel || `Sales tax (${v.taxRate}%)`}</td><td className="num">{m(v.taxCents)}</td></tr>}
             <tr className="invoice-total"><td className="num">Total</td><td className="num">{m(v.totalCents)}</td></tr>
             {v.payments.map((p: any, i: number) => <tr key={`p${i}`}><td className="num">{p.deposit ? 'Deposit' : 'Payment'} received {longDay(p.paidOn)}{p.method ? ` (${p.method})` : ''}</td><td className="num">-{m(p.amountCents)}</td></tr>)}
+            {(v.refunds || []).map((r: any, i: number) => <tr key={`r${i}`}><td className="num">Refunded {longDay(r.refundedOn)}{r.reason ? ` (${r.reason})` : ''}</td><td className="num">+{m(r.amountCents)}</td></tr>)}
             <tr className="invoice-total"><td className="num">{v.balanceCents > 0 ? 'Balance due' : 'Balance'}</td><td className="num">{m(Math.max(0, v.balanceCents))}</td></tr>
           </tbody>
         </table>
