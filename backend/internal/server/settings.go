@@ -389,6 +389,8 @@ var settingsFields = []field{
 	{"minor_day_hours", valid.Coerce().Int().Min(1).Max(16)},
 	{"minor_week_hours", valid.Coerce().Int().Min(1).Max(80)},
 	{"minor_latest_end", valid.String().RegexMsg(`^([01]\d|2[0-3]):[0-5]\d$`, "Use a time like 22:00")},
+	{"minor_break_after_hours", valid.Coerce().Min(0).Max(12)},
+	{"minor_break_min", valid.Coerce().Int().Min(10).Max(120)},
 	{"mod_split", valid.String().RegexMsg(`^([01]\d|2[0-3]):[0-5]\d$`, "Use a time like 15:00")},
 	{"survey_enabled", valid.Enum("0", "1")},
 	{"rest_min_hours", valid.Coerce().Int().Min(0).Max(16)},

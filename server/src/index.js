@@ -723,6 +723,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     minor_day_hours: z.coerce.number().int().min(1).max(16),
     minor_week_hours: z.coerce.number().int().min(1).max(80),
     minor_latest_end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 22:00'),
+    minor_break_after_hours: z.coerce.number().min(0).max(12),
+    minor_break_min: z.coerce.number().int().min(10).max(120),
     mod_split: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 15:00'),
     survey_enabled: z.enum(['0', '1']),
     rest_min_hours: z.coerce.number().int().min(0).max(16),

@@ -1,6 +1,7 @@
 """people.js: availability, time off, shift swaps, performance, two-way guest chat."""
 import datetime, os
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG, AN, AG = '/tmp/j9_ppl_n', '/tmp/j9_ppl_g', '/tmp/j9_ppl_an', '/tmp/j9_ppl_ag'
 NODE_DATA = os.environ.get('NODE_DATA', '/tmp/bhm'); PGDB = os.environ.get('PGDB', 'merged')
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', AN); login(G, '5791', AG)

@@ -1,5 +1,6 @@
 """timeclock.js: wall time clock (device token), PIN punches, breaks, time cards, who's on."""
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG, AN, AG = '/tmp/j9_tc_n', '/tmp/j9_tc_g', '/tmp/j9_tc_an', '/tmp/j9_tc_ag'
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', AN); login(G, '5791', AG)
 for p in ['/api/staff/whos-on', '/api/staff/me/timecard']:

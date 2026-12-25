@@ -2,8 +2,9 @@
 review themes, safe log. Needs NODE_DB / PG like contract_growth.py."""
 import os, sqlite3, subprocess, time
 from contractlib import *
-NODE_DB = os.environ.get('NODE_DB', '/tmp/bhm/buzzhub.db')
-PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d merged').split()
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
+NODE_DB = os.environ.get('NODE_DB', os.environ.get('DATA', '/tmp/bhm') + '/buzzhub.db')  # DATA / PGDB as in tablekit.py
+PG = os.environ.get('PG', '-h /tmp -p 54329 -U buzzhub -d ' + os.environ.get('PGDB', 'merged')).split()
 def node_sql(q):
     db = sqlite3.connect(NODE_DB, timeout=10); rows = db.execute(q).fetchall(); db.commit(); db.close(); return rows
 def pg_sql(q):

@@ -1,5 +1,6 @@
 """pace.js vs pace.go: curbside "I'm here" and ETA, hand-off, kitchen speed, event menus, break plan, declared tips."""
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG = '/tmp/j2c_n', '/tmp/j2c_g'
 login(N, '8642', JN); login(G, '8642', JG)
 for p in ['/api/staff/curbside', '/api/staff/kitchen-speed', '/api/staff/kitchen-speed?days=90', '/api/staff/break-plan']:

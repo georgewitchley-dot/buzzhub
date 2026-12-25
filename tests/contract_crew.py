@@ -1,6 +1,7 @@
 """Node vs Go: crew.js (punch photos, handoff notes, payroll ids, use-first lots, table turns, private rooms)."""
 import datetime
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG, SN, SG = '/tmp/j7c_n', '/tmp/j7c_g', '/tmp/j7c_sn', '/tmp/j7c_sg'
 login(N, '8642', JN); login(G, '8642', JG); login(N, '5791', SN); login(G, '5791', SG)
 def both(method, path, body=None, jarn=JN, jarg=JG, label=None, cmp_body=True):

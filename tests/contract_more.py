@@ -1,5 +1,6 @@
 """more.js contract: menu schedules, kitchen stations, gift promos, punch cards, scheduled orders, labor, timeline, waste, shelf labels."""
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG = '/tmp/j4m_n', '/tmp/j4m_g'
 login(N, '8642', JN); login(G, '8642', JG)
 SN, SG = '/tmp/j4m_sn', '/tmp/j4m_sg'

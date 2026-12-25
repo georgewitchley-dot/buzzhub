@@ -1,17 +1,25 @@
 """station.js vs station.go: fire next course, rush/VIP, delivery photos, same again, checks, customer find, server checkout."""
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 JN, JG = '/tmp/j2s_n', '/tmp/j2s_g'
 login(N, '8642', JN); login(G, '8642', JG)
 c, tables = call(N, 'GET', '/api/staff/tables', jar=JN)
 qr = next((t for t in tables if t.get('qr_token')), None)
+# The same table's QR token on Go: the same as Node's after fresh.sh's copy, its own when each server made its own (freshkit).
+qrg = next((t for t in call(G, 'GET', '/api/staff/tables', jar=JG)[1] if qr and t['id'] == qr['id']), None)
+def tget(p, jn, jg):  # a GET with the table token of each server
+    return (call(N, 'GET', p, jar=jn), call(G, 'GET', p.replace(qr['qr_token'], qrg['qr_token']) if qr and qrg else p, jar=jg))
 paths = ['/api/staff/tables/1/held', '/api/staff/customer-find?q=an', '/api/staff/customer-find?q=ana', '/api/staff/customer-find?q=5551',
          '/api/staff/me/checkout', '/api/staff/me/checkout?date=2026-11-21', '/api/staff/checkouts', '/api/staff/checkouts?date=2026-11-22',
          '/api/staff/orders/99999999/drop-photo', '/api/g/AAAAAAAAAAAAAAAAAAAAAAAA/drop-photo', '/api/t/AAAAAAAAAAAAAAAA/last-round', '/api/t/short/last-round']
 if qr: paths += [f"/api/t/{qr['qr_token']}/last-round", f"/api/t/{qr['qr_token']}/last-round?tab=nope&member=Al"]
 for p in paths:
-    same_get(p, JN, JG)
+    a, b = tget(p, JN, JG)
+    check(f'{p}: status {a[0]}', a[0] == b[0], (a[0], b[0], b[1] if b[0] >= 400 else ''))
+    if a[0] == b[0] == 200:
+        d = diff(shape(a[1]), shape(b[1])); check(f'{p}: same shape', not d, d)
 for p in ['/api/staff/customer-find?q=ana', '/api/staff/checkouts?date=2026-11-22', '/api/staff/me/checkout?date=2026-11-21'] + ([f"/api/t/{qr['qr_token']}/last-round"] if qr else []):
-    a, b = call(N, 'GET', p, jar=JN), call(G, 'GET', p, jar=JG)
+    a, b = tget(p, JN, JG)
     check(f'{p} identical', a == b, (a, b))
 a, b = call(N, 'PUT', '/api/c/bookings/1/preorder', {'lines': []}), call(G, 'PUT', '/api/c/bookings/1/preorder', {'lines': []})
 check('preorder needs a customer', a == b, (a, b))

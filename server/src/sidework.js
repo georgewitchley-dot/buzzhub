@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { db, getSettings, payWeekStartDow, audit, registerSchema, localToday, localDateOf, currentSlug, currentTz } from './db.js';
 import { pushToUsers, pushToGuest } from './notify.js';
 import { dayBounds } from './ops.js';
+import { ageOn } from './backbar.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -259,26 +260,34 @@ export function registerSidework({ app, staff, h }) {
     const weekOf = (d) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() - wsDow + 7) % 7));
     const hm = new Intl.DateTimeFormat('en-GB', { timeZone: currentTz(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     const clockOf = (ts) => hm.format(new Date(`${String(ts).replace(' ', 'T')}Z`));
+    // Staff under 18 on the shift date follow their own break rule (Settings: minor_break_after_hours, 0 = off, and minor_break_min).
+    const ma = Number(s.minor_break_after_hours); const minorAfter = Number.isFinite(ma) && ma > 0 ? ma : 0; const minorMin = Number(s.minor_break_min) || 30;
+    const births = new Map(db.prepare('SELECT user_id, birth_date FROM minor_staff').all().map((m) => [m.user_id, m.birth_date]));
     const rows = db.prepare('SELECT s.id, s.user_id, s.clock_in, s.clock_out, s.break_minutes, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.clock_out IS NOT NULL AND s.clock_in >= ? ORDER BY s.clock_in DESC, s.id DESC').all(since);
-    const long = rows.map((r) => ({ ...r, hours: minutesBetween(r.clock_in, r.clock_out) / 60 })).filter((r) => r.hours > after);
-    const missed = long.filter((r) => r.break_minutes < minM).map((r) => {
-      const date = localDateOf(r.clock_in);
+    const long = rows.map((r) => {
+      const date = localDateOf(r.clock_in); const b = births.get(r.user_id);
+      const minor = Boolean(minorAfter && b && ageOn(b, date) < 18);
+      return { ...r, date, minor, limit: minor ? minorAfter : after, need: minor ? minorMin : minM, hours: minutesBetween(r.clock_in, r.clock_out) / 60 };
+    }).filter((r) => r.hours > r.limit);
+    const missed = long.filter((r) => r.break_minutes < r.need).map((r) => {
+      const date = r.date;
       return { shiftId: r.id, userId: r.user_id, name: r.name, date, start: clockOf(r.clock_in), end: clockOf(r.clock_out), endDate: localDateOf(r.clock_out), weekStart: weekOf(date),
-        hours: r1(r.hours), breakMinutes: r.break_minutes, problem: r.break_minutes === 0 ? 'none' : 'short' };
+        hours: r1(r.hours), breakMinutes: r.break_minutes, problem: r.break_minutes === 0 ? 'none' : 'short', minor: r.minor,
+        reason: `${r.minor ? 'Under 18: needs' : 'Needs'} a ${r.need}-minute break after ${r.limit} hours` };
     });
     const byName = (a, b) => b.missed - a.missed || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || a.userId - b.userId;
     const by = new Map(); const weeks = new Map();
     for (const r of long) {
-      const miss = r.break_minutes < minM ? 1 : 0;
+      const miss = r.break_minutes < r.need ? 1 : 0;
       const x = by.get(r.user_id) || { userId: r.user_id, name: r.name, shifts: 0, missed: 0 }; x.shifts += 1; x.missed += miss; by.set(r.user_id, x);
-      const wk = weekOf(localDateOf(r.clock_in));
+      const wk = weekOf(r.date);
       const w = weeks.get(wk) || { weekStart: wk, weekEnd: addDays(wk, 6), longShifts: 0, missed: 0, people: new Map() }; weeks.set(wk, w);
       w.longShifts += 1; w.missed += miss;
       const p = w.people.get(r.user_id) || { userId: r.user_id, name: r.name, shifts: 0, missed: 0 }; p.shifts += 1; p.missed += miss; w.people.set(r.user_id, p);
     }
     const byWeek = [...weeks.values()].sort((a, b) => (a.weekStart < b.weekStart ? 1 : -1))
       .map((w) => ({ ...w, people: [...w.people.values()].filter((x) => x.missed > 0).sort(byName) }));
-    res.json({ days, weeks: days % 7 === 0 ? days / 7 : null, from, to: localToday(), afterHours: after, minMinutes: minM, longShifts: long.length, missed: missed.slice(0, 200),
+    res.json({ days, weeks: days % 7 === 0 ? days / 7 : null, from, to: localToday(), afterHours: after, minMinutes: minM, minorAfterHours: minorAfter, minorMinMinutes: minorMin, longShifts: long.length, missed: missed.slice(0, 200),
       byPerson: [...by.values()].filter((x) => x.missed > 0).sort(byName), byWeek });
   });
 

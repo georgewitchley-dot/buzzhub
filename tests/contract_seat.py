@@ -2,6 +2,7 @@
 prepay a pre-order, proof images."""
 import subprocess, uuid
 from contractlib import *
+import freshkit; freshkit.ensure()  # fresh_data.py history, when the servers only had first-run setup
 from tablekit import *
 
 JN, JG = '/tmp/j10_n', '/tmp/j10_g'
@@ -17,6 +18,9 @@ a, b = call(N, 'GET', '/api/staff/bills/11/seats', jar=JN), call(G, 'GET', '/api
 check('split by seat same values', a == b, (a, b))
 
 item = int(pg("SELECT id FROM menu_items m WHERE active = 1 AND (stock IS NULL OR stock > 20) AND NOT EXISTS (SELECT 1 FROM item_mod_groups g WHERE g.item_id = m.id) ORDER BY id LIMIT 1"))
+# The seated time of tables already in use: the same after fresh.sh's copy; when each server seated its own guest
+# (freshkit) the seconds differ, so give both the same time.
+both("UPDATE tables SET seated_at = '2026-11-20 18:00:00' WHERE seated_at IS NOT NULL")
 res = {}
 for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r = res[lab] = []
