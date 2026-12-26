@@ -1237,6 +1237,7 @@ function EquipmentCard() {
 }
 function InvoicesCard() {
   const { d, msg } = useLoad('/staff/invoices', 'invoices');
+  const ag = useLoad('/staff/invoices/aging', 'invoice aging');
   const today = new Date().toLocaleDateString('en-CA');
   const open = d ? d.invoices.filter((i: any) => ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.dueCents > 0) : [];
   const late = open.filter((i: any) => i.due_date && i.due_date < today);
@@ -1256,6 +1257,11 @@ function InvoicesCard() {
             <td className="row-m">{i.remind === 0 ? 'Off' : steps(i) || '—'}</td></tr>
         ))}</tbody>
       </table></div>}
+      {ag.d && ag.d.owedCents > 0 && <><h3>By age</h3><div className="tbl-wrap"><table className="tbl">
+        <thead><tr>{ag.d.buckets.map((b: any) => <th key={b.key}>{b.label}</th>)}</tr></thead>
+        <tbody><tr>{ag.d.buckets.map((b: any) => <td key={b.key} className={b.key !== 'current' && b.cents > 0 ? 'warn-t' : ''}>{money(b.cents)}</td>)}</tr></tbody>
+      </table></div>
+        {ag.d.clients.length > 0 && <p className="row-m">Most overdue: {ag.d.clients.slice(0, 3).map((c: any) => `${c.name} (${money(c.owedCents)}${c.daysLate > 0 ? `, ${c.daysLate} days late` : ''})`).join('; ')}.</p>}</>}
       {d && credited > 0 && <p className="row-m">Credit notes on the last 200 invoices: {money(credited)}.</p>}
       <p className="row-m">Payments, credits and reminders are on the Invoices page in the staff app.</p>
     </section>
