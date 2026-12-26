@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import Aurora from '../bits/Aurora';
 import { api, applyAccent, money, timeOf } from '../lib';
 import { Icon, Modal, Puck, useToast } from '../ui';
@@ -310,6 +310,10 @@ export function Deposits() {
   const q = new URLSearchParams(Object.entries<any>(range).filter(([, v]) => v));
   const [d, reload] = useLive(['cash'], () => api(`/staff/deposits${q.size ? `?${q}` : ''}`), [range.from, range.to]);
   const [add, setAdd] = useState(null);
+  // round 63: a month view (also opened from the Close a month checklist with ?month=)
+  const [sp] = useSearchParams();
+  const [view, setView] = useState(sp.get('month') !== null ? 'month' : 'days');
+  const [month, setMonth] = useState(sp.get('month') || '');
   if (!d) return null;
   const imp = async () => { try { const r = await api('/staff/deposits/import', { method: 'POST' }); toast(`${r.added} payout${r.added === 1 ? '' : 's'} imported${r.notes.length ? `. ${r.notes.join(' ')}` : ''}`, r.notes.length ? 'err' : 'ok'); reload(); } catch (e) { toast(e.message, 'err'); } };
   const label = { cash: 'Cash', card: 'Cards', app: 'Apps (Zelle, Venmo…)' };
@@ -321,6 +325,11 @@ export function Deposits() {
         {!ro && (d.providers.stripe || d.providers.square) && <button className="btn" onClick={imp}>Import payouts</button>}
         {!ro && <button className="btn primary" onClick={() => setAdd({ source: 'cash', amount: '', depositDate: new Date().toISOString().slice(0, 10), coverFrom: d.to, coverTo: d.to, reference: '' })}>Record a deposit</button>}
       </PageHead>
+      <div className="seg" style={{ marginBottom: 16 }}>
+        <button aria-pressed={view === 'days'} onClick={() => setView('days')}>By day</button>
+        <button aria-pressed={view === 'month'} onClick={() => setView('month')}>By month</button>
+      </div>
+      {view === 'month' ? <DepositMonth month={month} setMonth={setMonth} ro={ro} cur={cur} /> : <>
       <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Deposits</h3></div>
         {d.deposits.length === 0 ? <div className="panel-b muted">No deposits recorded for these days.</div> : (
           <table className="list"><thead><tr><th>Arrived</th><th>Type</th><th>For sales on</th><th>Deposited</th><th>Sold</th><th>Fees (est.)</th><th>Unexplained</th><th /></tr></thead>
@@ -338,6 +347,7 @@ export function Deposits() {
             <tr key={x.date}><td>{x.date}</td>{['cash', 'card', 'app'].map((k) => <td key={k} className="num">{x[`${k}Cents`] ? <>{money(x[`${k}Cents`], cur)} {x.covered[k] ? <span className="chip teal">Deposited</span> : <span className="chip amber">Not yet</span>}</> : <span className="dim">—</span>}</td>)}</tr>
           ))}</tbody></table>
       </section>
+      </>}
       {add && (
         <Modal title="Record a deposit" onClose={() => setAdd(null)} width={460}>
           <div className="seg" style={{ width: '100%' }}>{Object.entries<any>(label).map(([k, l]) => <button key={k} aria-pressed={add.source === k} onClick={() => setAdd({ ...add, source: k })} style={{ flex: 1 }}>{l.split(' ')[0]}</button>)}</div>
@@ -347,6 +357,71 @@ export function Deposits() {
           <button className="btn primary lg block" disabled={!dollars(add.amount)} onClick={() => api('/staff/deposits', { method: 'POST', body: { source: add.source, amountCents: dollars(add.amount), depositDate: add.depositDate, coverFrom: add.coverFrom, coverTo: add.coverTo, reference: add.reference || undefined } }).then(() => { setAdd(null); reload(); }).catch((e) => toast(e.message, 'err'))}>Save</button>
         </Modal>
       )}
+    </>
+  );
+}
+
+/* ================= Bank deposits by month (round 63) ================= */
+const dayNice = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+const STATUS_CHIP: Record<string, [string, string]> = { reconciled: ['green', 'Reconciled'], matched: ['teal', 'Everything matches'], uncovered: ['amber', 'Days without a deposit'], different: ['rose', 'Amounts differ'], running: ['', 'Month not over'] };
+function DepositMonth({ month, setMonth, ro, cur }: { month: string; setMonth: (m: string) => void; ro: boolean; cur: string }) {
+  const toast = useToast();
+  const [m, reload] = useLive(['cash', 'books'], () => api(`/staff/deposits/month${month ? `?month=${month}` : ''}`), [month]);
+  const [note, setNote] = useState('');
+  if (!m) return null;
+  const off = (c: number) => (c === 0 ? <span className="dim">—</span> : <span className={Math.abs(c) <= 500 ? 'muted' : ''}>{c > 0 ? '+' : '−'}{money(Math.abs(c), cur)}</span>);
+  const reconcile = () => {
+    if (m.status !== 'matched' && !confirm(`${m.statusText} Mark ${m.label} reconciled anyway?`)) return;
+    api('/staff/deposits/month/reconcile', { method: 'POST', body: { month: m.month, note: note.trim() || undefined } }).then(() => { setNote(''); toast(`${m.label} is reconciled`, 'ok'); reload(); }).catch((e) => toast(e.message, 'err'));
+  };
+  const undo = () => {
+    if (!confirm(`Undo the reconcile of ${m.label}?`)) return;
+    api(`/staff/deposits/month/reconcile?month=${m.month}`, { method: 'DELETE' }).then(() => reload()).catch((e) => toast(e.message, 'err'));
+  };
+  const [chipCls, chipText] = STATUS_CHIP[m.status] || ['', m.status];
+  const srcName: Record<string, string> = { cash: 'Cash', card: 'Cards', app: 'Apps' };
+  return (
+    <>
+      <section className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-b row">
+          <label className="field"><span>Month</span><input className="input" type="month" value={m.month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>
+          <span className="grow"><span className={`chip ${chipCls}`}>{chipText}</span> {m.statusText}{m.closed && <> <span className="chip">Month closed</span></>}</span>
+        </div>
+      </section>
+      <section className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3>{m.label}</h3>{m.to && !m.over && <span className="dim">Up to {dayNice(m.to)}</span>}</div>
+        <table className="list"><thead><tr><th>Type</th><th>Sold</th><th>Deposited</th><th>Fees (est.)</th><th>Unexplained</th><th>Days without a deposit</th></tr></thead>
+          <tbody>{m.sources.map((x: any) => (
+            <tr key={x.source}><td>{x.label}</td><td className="num">{money(x.expectedCents, cur)}</td><td className="num">{money(x.depositedCents, cur)}</td><td className="num muted">{money(x.estFeesCents, cur)}</td>
+              <td className="num">{x.matched ? <span className="chip teal">Matches</span> : off(x.unexplainedCents)}</td>
+              <td className="num">{x.uncoveredDays ? <span className="chip amber">{x.uncoveredDays} ({money(x.uncoveredCents, cur)})</span> : <span className="dim">—</span>}</td></tr>))}
+            <tr><td><b>All</b></td><td className="num"><b>{money(m.totals.expectedCents, cur)}</b></td><td className="num"><b>{money(m.totals.depositedCents, cur)}</b></td><td className="num muted">{money(m.totals.estFeesCents, cur)}</td><td className="num">{off(m.totals.unexplainedCents)}</td><td /></tr>
+          </tbody></table>
+        <div className="panel-b dim" style={{ fontSize: 12.5 }}>A deposit for sales in two months counts in each month by its share of days: one for Oct 30 to Nov 2 counts half in each.</div>
+      </section>
+      {m.uncovered.length > 0 && (
+        <section className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3>Sales with no deposit</h3><span className="chip amber">{m.uncovered.length}</span></div>
+          <table className="list"><tbody>{m.uncovered.map((u: any) => (
+            <tr key={`${u.date}:${u.source}`}><td>{dayNice(u.date)}</td><td>{srcName[u.source]}</td><td className="num">{money(u.cents, cur)}</td></tr>))}</tbody></table>
+        </section>
+      )}
+      <section className="panel" style={{ marginBottom: 16 }}><div className="panel-h"><h3>Deposits counted</h3></div>
+        {m.deposits.length === 0 ? <div className="panel-b muted">No deposits recorded for this month.</div> : (
+          <table className="list"><tbody>{m.deposits.map((x: any) => (
+            <tr key={x.id}><td>{x.depositDate}<div className="dim" style={{ fontSize: 12 }}>{x.reference || ''}</div></td><td>{srcName[x.source]}</td><td className="muted">{x.coverFrom}{x.coverTo !== x.coverFrom ? ` to ${x.coverTo}` : ''}</td>
+              <td className="num">{money(x.monthCents, cur)}{x.split && <div className="dim" style={{ fontSize: 12 }}>{x.daysInMonth} of {x.coveredDays} days, of {money(x.amountCents, cur)}</div>}</td></tr>))}</tbody></table>
+        )}
+      </section>
+      <section className="panel"><div className="panel-h"><h3>Reconcile</h3></div><div className="panel-b stack">
+        {m.reconciled ? (
+          <div className="row"><span className="grow"><span className="chip green">Reconciled</span> by {m.reconciled.by || 'someone'} on {new Date(`${String(m.reconciled.at).replace(' ', 'T')}Z`).toLocaleDateString()}
+            {m.reconciled.unexplainedCents !== 0 && <> · {money(Math.abs(m.reconciled.unexplainedCents), cur)} {m.reconciled.unexplainedCents < 0 ? 'short' : 'over'} at the time</>}
+            {m.reconciled.note && <div className="muted">{m.reconciled.note}</div>}</span>
+            {!ro && !m.closed && <button className="btn ghost" onClick={undo}>Undo</button>}</div>
+        ) : m.canReconcile ? (!ro && (
+          <div className="row"><label className="field grow"><span>Note (optional)</span><input className="input" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="The 31st is on next month's statement" /></label>
+            <button className="btn primary" onClick={reconcile}><Icon name="check" size={14} />Mark reconciled</button></div>
+        )) : <div className="muted">You can reconcile {m.label} once it has ended.</div>}
+      </div></section>
     </>
   );
 }

@@ -270,6 +270,33 @@ export function VoidReasonPanel({ f, setF }: { f?: any; setF?: any }) {
 }
 
 /* ================= Close a month (round 62) ================= */
+// Round 63: what is still open in the month, with links. Red ones should be finished before closing.
+function CloseCheck({ month, owner, onClose }: { month: string; owner: boolean; onClose: (open: number) => void }) {
+  const [c] = useLive(['books', 'orders', 'cash', 'bills', 'shifts'], () => api(`/staff/books/close-check?month=${month}`), [month]);
+  if (!c) return null;
+  return (
+    <section className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel-h"><h3>Before you close {c.label}</h3>{c.blocking > 0 ? <span className="chip rose">{c.blocking} to finish</span> : <span className="chip teal">Ready</span>}</div>
+      <div className="panel-b stack">
+        <div className="muted">{c.text}</div>
+        {c.items.length > 0 && (
+          <table className="list"><tbody>{c.items.map((x: any) => (
+            <tr key={`${x.kind}:${x.id}`}><td style={{ width: 120 }}>{x.blocking ? <span className="chip rose">Finish first</span> : <span className="chip">Check</span>}</td>
+              <td>{x.text}</td><td className="num"><Link className="btn sm ghost" to={x.link}>Open</Link></td></tr>))}</tbody></table>
+        )}
+        {owner && !c.closed && c.over && (
+          <div className="row"><span className="grow" />
+            {c.blocking > 0
+              ? <button className="btn" onClick={() => onClose(c.blocking)}><Icon name="lock" size={14} />Close anyway</button>
+              : <button className="btn primary" onClick={() => onClose(0)}><Icon name="lock" size={14} />Close {c.label}</button>}
+          </div>
+        )}
+        {c.closed && <div><span className="chip green">Closed</span> {c.label} is closed.</div>}
+      </div>
+    </section>
+  );
+}
+
 // Owners close a finished month so nobody changes money already counted in it; managers and accountants see the list.
 export function CloseMonths() {
   const { user } = useCC() as any;
@@ -279,10 +306,15 @@ export function CloseMonths() {
   const [pick, setPick] = useState('');
   const [reopen, setReopen] = useState<any>(null);
   if (!d) return null;
-  const close = (month: string, label: string) => {
-    if (!confirm(`Close ${label}? Nobody can change its sales, bills, deposits, shifts or tips until you reopen it.`)) return;
-    run(toast, api('/staff/books/close', { method: 'POST', body: { month } }), `${label} is closed`).then((r) => { if (r) { setPick(''); reload(); } });
+  // round 63: the checklist shows what is still open; when something must be finished first, closing asks again
+  const close = (month: string, label: string, open = 0) => {
+    const ask = open
+      ? `${open === 1 ? '1 thing is' : `${open} things are`} still open in ${label} (see the list). Close it anyway? Nobody can change its sales, bills, deposits, shifts or tips until you reopen it.`
+      : `Close ${label}? Nobody can change its sales, bills, deposits, shifts or tips until you reopen it.`;
+    if (!confirm(ask)) return;
+    run(toast, api('/staff/books/close', { method: 'POST', body: open ? { month, force: true } : { month } }), `${label} is closed`).then((r) => { if (r) { setPick(''); reload(); } });
   };
+  const target = pick || (!d.lastMonthClosed ? d.lastMonth : '');
   const doReopen = () => run(toast, api('/staff/books/reopen', { method: 'POST', body: { month: reopen.month, reason: reopen.reason } }), `${reopen.label} is open again`)
     .then((r) => { if (r) { setReopen(null); reload(); } });
   const label = (m: string) => (m ? new Date(`${m}-15T12:00:00`).toLocaleDateString([], { month: 'long', year: 'numeric' }) : '');
@@ -292,12 +324,13 @@ export function CloseMonths() {
       {owner && (
         <section className="panel" style={{ marginBottom: 16 }}>
           {!d.lastMonthClosed
-            ? <div className="row"><span className="grow"><b>{d.lastMonthLabel}</b> is over. Close it once your accountant has what they need.</span><button className="btn primary" onClick={() => close(d.lastMonth, d.lastMonthLabel)}><Icon name="lock" size={14} />Close {d.lastMonthLabel}</button></div>
+            ? <div className="row"><span className="grow"><b>{d.lastMonthLabel}</b> is over. Check the list below, then close it once your accountant has what they need.</span></div>
             : <div className="row"><span className="grow"><span className="chip green">Closed</span> {d.lastMonthLabel} is closed.</span></div>}
           <div className="row" style={{ marginTop: 12 }}><F label="Close an earlier month"><input className="input" type="month" max={d.lastMonth} value={pick} onChange={(e) => setPick(e.target.value)} /></F>
-            <button className="btn" disabled={!pick} onClick={() => close(pick, label(pick))}>Close it</button></div>
+            {pick && <button className="btn ghost" onClick={() => setPick('')}>Back to {d.lastMonthLabel}</button>}</div>
         </section>
       )}
+      {target && <CloseCheck month={target} owner={owner} onClose={(open) => close(target, label(target), open)} />}
       {d.months.length === 0 ? <Empty title="No closed months">{owner ? 'Close a month above when its books are done.' : 'The owner has not closed any month yet.'}</Empty> : (
         <section className="panel"><div className="panel-h"><h3>Closed months</h3></div>
           <table className="list"><thead><tr><th>Month</th><th>Closed by</th><th>When</th><th /></tr></thead><tbody>{d.months.map((m: any) => (
