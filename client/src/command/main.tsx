@@ -60,7 +60,7 @@ const ICON: Record<string, string> = {
 type Area = { id: string; label: string; sections: [string, string][] };
 const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
-  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ['invoices', 'Invoices'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
+  { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ['invoices', 'Invoices'], ['books', 'Books'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
   { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['emails', 'Emails'], ['equipment', 'Equipment'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
@@ -1261,6 +1261,31 @@ function InvoicesCard() {
     </section>
   );
 }
+function BooksCard() {
+  const { d, msg } = useLoad('/staff/books/closed', 'closed months');
+  const acc = useLoad('/staff/accountant-access?days=30', 'accountant access');
+  const day = (ts: string | null) => (ts ? new Date(ts.replace(' ', 'T') + (ts.includes('Z') ? '' : 'Z')).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+  return (
+    <section className="card"><h2>Books <small>{d ? `${d.months.length} closed` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && <p className={d.lastMonthClosed ? 'row-m' : 'warn-t'}>{d.lastMonthClosed ? `${d.lastMonthLabel} is closed.` : `${d.lastMonthLabel} is over and not closed yet. Close it on the Close a month page once its tabs and bills are settled.`}</p>}
+      {d && d.months.length > 0 && <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Month</th><th>Closed</th><th>By</th></tr></thead>
+        <tbody>{d.months.slice(0, 6).map((m: any) => <tr key={m.month}><td>{m.label}</td><td>{day(m.closedAt)}</td><td>{m.closedBy || '—'}</td></tr>)}</tbody>
+      </table></div>}
+      {d && d.reopened.length > 0 && <p className="row-m">Last reopened: {d.reopened[0].label}, {day(d.reopened[0].reopenedAt)}{d.reopened[0].reopenedBy ? ` by ${d.reopened[0].reopenedBy}` : ''}{d.reopened[0].reason ? ` (“${d.reopened[0].reason}”)` : ''}.</p>}
+      <h3>Accountant</h3>
+      {acc.msg && <p className="row-m">Only the owner sees accountant access.</p>}
+      {acc.d && acc.d.accountants.length === 0 && <p className="row-m">No accountant login yet. Add one on the Staff page.</p>}
+      {acc.d && acc.d.accountants.length > 0 && <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Accountant</th><th>Last seen</th><th>Last sign-in</th><th>Requests, 30 days</th></tr></thead>
+        <tbody>{acc.d.accountants.map((u: any) => <tr key={u.id}><td>{u.name}{u.active ? '' : ' (off)'}</td><td>{day(u.lastSeen)}</td><td>{day(u.lastSignIn)}</td><td>{u.requests}</td></tr>)}</tbody>
+      </table></div>}
+      <p className="row-m">Closing, reopening and the full access log are in the staff app: Close a month, and Staff → Accountant access.</p>
+    </section>
+  );
+}
 function StuckRefunds() {
   const [n, setN] = useState(0); const [busy, setBusy] = useState(0); const [note, setNote] = useState('');
   const { d, msg } = useLoad(`/staff/refunds/stuck?r=${n}`, 'stuck refunds');
@@ -1643,6 +1668,7 @@ function Store({ d, section }: any) {
   if (section === 'equipment') return <EquipmentCard />;
   if (section === 'tax') return <SalesTaxFiling />;
   if (section === 'invoices') return <InvoicesCard />;
+  if (section === 'books') return <BooksCard />;
   if (section === 'orders') return <SupplierOrders />;
   if (section === 'watch') return <VoidsWatch />;
   if (section === 'close') {
