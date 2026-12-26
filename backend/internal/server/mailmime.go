@@ -23,6 +23,10 @@ const (
 
 var attachTypes = []string{"text/csv", "text/plain"}
 
+// attachMaxFilesByKind (round 64): email kinds allowed more files than attachMaxFiles (same size cap). The accountant
+// month pack (monthpack.go) carries six CSVs: one per report, so the accountant opens each as its own spreadsheet.
+var attachMaxFilesByKind = map[string]int{"accountant-month-pack": 6}
+
 // emailAttachment is one file on an email.
 type emailAttachment struct {
 	Filename, ContentType string
@@ -54,10 +58,15 @@ func safeFilename(name string) string {
 	return s
 }
 
-// cleanAttachments checks the files and makes their names and types safe.
-func cleanAttachments(list []emailAttachment) ([]emailAttachment, error) {
-	if len(list) > attachMaxFiles {
-		return nil, bad(fmt.Sprintf("At most %d files can be attached", attachMaxFiles))
+// cleanAttachments checks the files and makes their names and types safe. kind (optional): the email's kind, for
+// the kinds in attachMaxFilesByKind.
+func cleanAttachments(list []emailAttachment, kind ...string) ([]emailAttachment, error) {
+	max := attachMaxFiles
+	if len(kind) > 0 && attachMaxFilesByKind[kind[0]] > 0 {
+		max = attachMaxFilesByKind[kind[0]]
+	}
+	if len(list) > max {
+		return nil, bad(fmt.Sprintf("At most %d files can be attached", max))
 	}
 	out := []emailAttachment{}
 	total := 0

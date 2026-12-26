@@ -194,9 +194,18 @@ func (a *App) registerMonthClose(rt *router) {
 			return err
 		}
 		c.Notify("books")
+		// round 64: with month_pack_auto on, the accountant month pack (monthpack.go) goes out now; a failed send
+		// never fails the close
+		pack, err := c.monthpackOnClose(month)
+		if err != nil {
+			return err
+		}
 		v, err := c.monthcloseList()
 		if err != nil {
 			return err
+		}
+		if pack != nil {
+			v["pack"] = pack
 		}
 		return c.JSON(v)
 	})

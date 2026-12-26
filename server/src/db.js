@@ -335,6 +335,7 @@ const DEFAULTS = {
   invoice_reminders: '0',
   invoice_deposit_reminder_days: '0',
   supplier_confirm_reminder: '1', supplier_credit_followup: '1',
+  month_pack_auto: '0',
   invoice_late_fee_days: '0', invoice_late_fee_type: 'flat', invoice_late_fee_value: '2500', invoice_late_fee_max_count: '1',
   invoice_statements_monthly: '0',
   recovery_enabled: '1', recovery_max_rating: '2', recovery_kind: 'pct', recovery_value: '20', recovery_days: '30', recovery_message: '',

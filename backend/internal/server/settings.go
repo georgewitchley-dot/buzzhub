@@ -447,6 +447,7 @@ var settingsFields = []field{
 	{"invoice_deposit_reminder_days", valid.Coerce().Int().Min(0).Max(60)},
 	{"supplier_confirm_reminder", valid.Enum("0", "1")},
 	{"supplier_credit_followup", valid.Enum("0", "1")},
+	{"month_pack_auto", valid.Enum("0", "1")},
 	{"invoice_late_fee_days", valid.Coerce().Int().Min(0).Max(90)},
 	{"invoice_late_fee_type", valid.Enum("flat", "percent")},
 	{"invoice_late_fee_value", valid.Coerce().Int().Min(0).Max(100000)},
@@ -550,7 +551,7 @@ func (a *App) putSettings(c *C) error {
 			return forbidden("Only the owner can change the big-ticket limits")
 		}
 	}
-	for _, k := range []string{"accountant_email", "accountant_pack"} {
+	for _, k := range []string{"accountant_email", "accountant_pack", "month_pack_auto"} {
 		if v, ok := kv[k]; ok && v != before[k] && c.U.Role != "owner" {
 			return forbidden("Only the owner can change the accountant summary")
 		}

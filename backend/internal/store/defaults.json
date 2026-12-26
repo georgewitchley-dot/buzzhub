@@ -166,6 +166,7 @@
  "minor_latest_end": "22:00",
  "minor_week_hours": "40",
  "mod_split": "15:00",
+ "month_pack_auto": "0",
  "noshow_block": "0",
  "noshow_flag_count": "2",
  "catering_deposit_days": "3",

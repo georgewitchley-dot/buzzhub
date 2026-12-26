@@ -84,6 +84,7 @@ import { registerInvPlan } from './invplan.js';
 import { registerMonthClose } from './monthclose.js';
 import { registerDepMonth } from './depmonth.js';
 import { registerCloseCheck } from './closecheck.js';
+import { registerMonthPack } from './monthpack.js';
 import { registerInvLateFee } from './invlatefee.js';
 import { registerInvStatement } from './invstatement.js';
 import { registerAcctAccess } from './acctaccess.js';
@@ -814,6 +815,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
     supplier_confirm_reminder: z.enum(['0', '1']),
     supplier_credit_followup: z.enum(['0', '1']),
+    month_pack_auto: z.enum(['0', '1']),
     invoice_late_fee_days: z.coerce.number().int().min(0).max(90),
     invoice_late_fee_type: z.enum(['flat', 'percent']),
     invoice_late_fee_value: z.coerce.number().int().min(0).max(100000),
@@ -842,7 +844,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
   if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
-  if (['accountant_email', 'accountant_pack'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the accountant summary'), { status: 403 });
+  if (['accountant_email', 'accountant_pack', 'month_pack_auto'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the accountant summary'), { status: 403 });
   if (['weekly_report_emails', 'weekly_report_mail'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the weekly report email'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
@@ -1514,6 +1516,7 @@ registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminde
 registerMonthClose({ staff, h: G }); // round 62: close a finished month
 registerDepMonth({ staff, h: G }); // round 63: bank deposits by month, reconcile
 registerCloseCheck({ staff, h: G }); // round 63: what is still open before closing a month
+registerMonthPack({ staff, h: G }); // round 64: the accountant month pack (CSV attachments of a closed month)
 registerInvLateFee({ staff, h: G }); // round 63: late fees on unpaid invoices
 registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
