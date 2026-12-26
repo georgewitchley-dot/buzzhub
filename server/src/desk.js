@@ -6,6 +6,7 @@ import { db, getSettings, audit, registerSchema, localToday, currentSlug, curren
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { every } from './autopilot.js';
+import { cashFlowExtras } from './cashplus.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -142,6 +143,7 @@ export function cashFlow(days = 30) {
   const fixed = parseJ(s.fixed_costs, []).filter((f) => f.name && Number(f.cents) > 0);
   const payDow = Number(s.payroll_dow ?? 5); const payEvery = s.payroll_every === 'biweekly' ? 14 : 7;
   let bal = start; let low = { cents: start, date: today }; const out = []; let laborAcc = 0;
+  const ex = cashFlowExtras(today, addDays(today, days)); let invIn = 0; let recOut = 0; // round 64: invoices and recurring bills (cashplus.js)
   for (let i = 0; i <= days; i += 1) {
     const d = addDays(today, i); const w = dowOf(d);
     const salesIn = seen[w] ? Math.round(hist[w] / seen[w] * (1 - feePct)) : 0;
@@ -149,13 +151,18 @@ export function cashFlow(days = 30) {
     const items = [];
     if (salesIn) items.push({ label: 'Expected sales (after card fees)', cents: salesIn });
     for (const b of bills) { const due = b.due_date < today ? today : b.due_date; if (due === d) items.push({ label: `${b.name} bill${b.due_date < today ? ' (late)' : ''}`, cents: -b.owed }); }
+    const lines = ex.byDay[d] || [];
+    for (const l of lines) items.push({ label: l.label, cents: l.cents });
+    const dIn = lines.filter((l) => l.kind === 'invoice').reduce((a, l) => a + l.cents, 0); const dOut = -lines.filter((l) => l.kind === 'recurring').reduce((a, l) => a + l.cents, 0);
+    invIn += dIn; recOut += dOut;
     for (const f of fixed) { const day = Math.min(28, Math.max(1, Number(f.day) || 1)); if (Number(d.slice(8)) === day) items.push({ label: f.name, cents: -Number(f.cents) }); }
     if (w === payDow && daysBetween('2026-01-02', d) % payEvery < 7) { items.push({ label: 'Payroll (estimated)', cents: -laborAcc }); laborAcc = 0; }
     const net = items.reduce((a, x) => a + x.cents, 0); bal += net;
     if (bal < low.cents) low = { cents: bal, date: d };
-    out.push({ date: d, items, netCents: net, balanceCents: bal });
+    out.push({ date: d, items, netCents: net, balanceCents: bal, invoicesInCents: dIn, recurringOutCents: dOut, lines });
   }
-  return { startCents: start, asOf, days: out, low, billsCents: bills.reduce((a, b) => a + b.owed, 0), laborPerDayCents: laborPerDay, fixed };
+  return { startCents: start, asOf, days: out, low, billsCents: bills.reduce((a, b) => a + b.owed, 0), laborPerDayCents: laborPerDay, fixed,
+    invoicesInCents: invIn, recurringOutCents: recOut, overdueInvoices: ex.overdue, overdueInvoicesCents: ex.overdue.reduce((a, x) => a + x.cents, 0), invoicesNoDate: ex.noDate };
 }
 
 /* ---------- delivery zones ---------- */

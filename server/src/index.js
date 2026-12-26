@@ -113,6 +113,7 @@ import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
 import { registerCaterAllergy } from './caterallergy.js';
 import { registerMonthBudget } from './monthbudget.js';
+import { registerPnl } from './pnl.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
@@ -1594,6 +1595,7 @@ registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
 registerCaterAllergy({ staff, h: G });
 registerMonthBudget({ staff, h: G }); // round 63: monthly spending budgets
+registerPnl({ staff, h: G }); // round 64: profit and loss by month
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });

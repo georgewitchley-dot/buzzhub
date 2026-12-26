@@ -24,6 +24,8 @@
     "GET /api/staff/weekly-report",
     "GET /api/staff/emails",
     "GET /api/staff/books/closed",
-    "GET /api/staff/books/close-check"
+    "GET /api/staff/books/close-check",
+    "GET /api/staff/books/pnl",
+    "GET /api/staff/books/pnl.csv"
   ]
 }

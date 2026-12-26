@@ -20,6 +20,7 @@ export const ACCOUNTANT_PAGES = [
   { to: '/paid-outs', icon: 'cash', label: 'Paid-outs', help: 'Cash paid out of the drawer, with receipts.' },
   { to: '/deposits', icon: 'cash', label: 'Bank deposits', help: 'Deposits matched against the sales they cover.' },
   { to: '/cash-flow', icon: 'chart', label: 'Cash flow', help: 'Money in and out over the coming weeks.' },
+  { to: '/profit-loss', icon: 'chart', label: 'Profit and loss', help: 'Sales, cost of goods, labor and other costs by month, next to the month before.' },
   { to: '/report', icon: 'chart', label: 'Weekly report', help: "The owner's weekly summary." },
   { to: '/sent-emails', icon: 'bell', label: 'Sent emails', help: 'The emails BuzzHub sent (the list only).' },
   { to: '/close-months', icon: 'lock', label: 'Closed months', help: 'The months the owner has closed, and when.' },
@@ -70,7 +71,7 @@ export function AccountantInvoices() {
 const ACCESS_NAMES: [RegExp, string][] = [
   [/^\/settings/, 'Opened BuzzHub'], [/^\/reports\/day/, 'Daily sales'], [/^\/reports\/sales-tax|^\/sales-tax/, 'Sales tax'], [/^\/accountant-pack/, 'Monthly summary'],
   [/^\/payroll/, 'Payroll'], [/^\/voids-comps/, 'Voids and comps'], [/^\/refunds/, 'Refunds'], [/^\/invoices\/\d+\/credits/, 'Credit notes'], [/^\/invoices/, 'Invoices'],
-  [/^\/supplier-bills/, 'Supplier bills'], [/^\/recurring-bills/, 'Recurring bills'], [/^\/paid-outs/, 'Paid-outs'], [/^\/cash-flow/, 'Cash flow'], [/^\/deposits/, 'Bank deposits'],
+  [/^\/supplier-bills/, 'Supplier bills'], [/^\/recurring-bills/, 'Recurring bills'], [/^\/paid-outs/, 'Paid-outs'], [/^\/cash-flow/, 'Cash flow'], [/^\/profit-loss/, 'Profit and loss'], [/^\/deposits/, 'Bank deposits'],
   [/^\/weekly-report/, 'Weekly report'], [/^\/emails/, 'Sent emails'], [/^\/books\/closed/, 'Closed months'],
 ];
 const accessName = (path: string) => {
