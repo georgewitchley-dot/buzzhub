@@ -1266,6 +1266,8 @@ function BooksCard() {
   const acc = useLoad('/staff/accountant-access?days=30', 'accountant access');
   const chk = useLoad('/staff/books/close-check', 'close checklist');
   const dep = useLoad('/staff/deposits/month', 'bank deposits');
+  const bud = useLoad('/staff/budgets/monthly', 'monthly budgets');
+  const budRows = bud.d ? bud.d.categories.filter((c: any) => c.budgetCents !== null) : [];
   const day = (ts: string | null) => (ts ? new Date(ts.replace(' ', 'T') + (ts.includes('Z') ? '' : 'Z')).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
   return (
     <section className="card"><h2>Books <small>{d ? `${d.months.length} closed` : ''}</small></h2>
@@ -1285,6 +1287,12 @@ function BooksCard() {
       </>}
       {dep.d && <><h3>Bank deposits, {dep.d.label || dep.d.month}</h3><p className={dep.d.status === 'matched' || dep.d.status === 'reconciled' ? 'row-m' : 'warn-t'}>{dep.d.statusText}</p>
         {dep.d.uncovered?.length > 0 && <p className="row-m">Days with sales and no deposit: {dep.d.uncovered.slice(0, 6).map((u: any) => `${u.date} (${u.source}, ${money(u.cents)})`).join(', ')}{dep.d.uncovered.length > 6 ? ` and ${dep.d.uncovered.length - 6} more` : ''}.</p>}</>}
+      {bud.d && <><h3>Spending budgets, {bud.d.monthName}</h3>
+        {budRows.length === 0 ? <p className="row-m">No monthly budgets set. The owner sets them on the Supplier bills page.</p> : <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>Type</th><th>Budget</th><th>Spent</th><th>Month-end pace</th></tr></thead>
+          <tbody>{budRows.map((c: any) => <tr key={c.key}><td>{c.label}</td><td>{money(c.budgetCents)}</td>
+            <td className={c.status === 'over' ? 'warn-t' : ''}>{money(c.spentCents)} ({c.pct}%)</td><td className={c.projectedOver ? 'warn-t' : 'row-m'}>{money(c.projectedCents)}</td></tr>)}</tbody>
+        </table></div>}</>}
       <h3>Accountant</h3>
       {acc.msg && <p className="row-m">Only the owner sees accountant access.</p>}
       {acc.d && acc.d.accountants.length === 0 && <p className="row-m">No accountant login yet. Add one on the Staff page.</p>}

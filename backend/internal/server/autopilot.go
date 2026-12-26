@@ -448,7 +448,7 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 		return nil, nil, err
 	}
 	for _, x := range budOver {
-		add("budget-over-"+str(x["key"]), "soon", str(x["title"]), str(x["detail"]), now, "store/suppliers")
+		add("budget-over-"+str(x["key"]), "soon", str(x["title"]), str(x["detail"]), now, "sales/books")
 	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {

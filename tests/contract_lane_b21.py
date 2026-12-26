@@ -191,11 +191,11 @@ check('last month', p['current'] is False and p['daysGone'] == p['daysInMonth'] 
       == [('food', 12345, 12345), ('rent', 190000, 190000)], p)
 check('next month', e['next'][1]['daysGone'] == 0 and [(c['key'], c['spentCents']) for c in e['next'][1]['categories'] if c['spentCents']] == [('equipment', 4000)], e['next'])
 check('needs you', [x[0] for x in e['needs']] == ['budget-over-drinks', 'budget-over-rent'] and e['needs'][0][1:] == ['soon', "Drinks spending is at 120% of this month's budget",
-      f"$600.00 spent of the $500.00 budget for {m['monthName']}. See Supplier bills, Monthly budgets.", '/command/#store/suppliers'], e['needs'])
+      f"$600.00 spent of the $500.00 budget for {m['monthName']}. See Supplier bills, Monthly budgets.", '/command/#sales/books'], e['needs'])
 check('alerts once per level', e['job'] == (200, {'sent': 3}) and e['alerts'] == [f'budget:month:{CM}:drinks:100', f'budget:month:{CM}:drinks:80', f'budget:month:{CM}:food:80',
       f'budget:month:{CM}:rent:100', f'budget:month:{CM}:rent:80'] and e['job2'] == (200, {'sent': 0}) and e['alerts2'] == 5, e['alerts'])
 check('raised budget', e['raise'][0] == 200 and ['budget-over-food', 'soon', "Food spending is at 106.3% of this month's budget",
-      f"$850.00 spent of the $800.00 budget for {m['monthName']}. See Supplier bills, Monthly budgets.", '/command/#store/suppliers'] in e['needs2'], e['needs2'])
+      f"$850.00 spent of the $800.00 budget for {m['monthName']}. See Supplier bills, Monthly budgets.", '/command/#sales/books'] in e['needs2'], e['needs2'])
 check('needs after raising', sorted(x[0] for x in e['needs2']) == ['budget-over-food', 'budget-over-rent'], e['needs2'])
 check('alerts: food at 100 later', e['job3'] == (200, {'sent': 1}) and f'budget:month:{CM}:food:100' in e['alerts3'] and len(e['alerts3']) == 6, e['alerts3'])
 check('audited', e['audit'] == ['Food $1000.00, Drinks $500.00, Supplies $300.00, Rent $2000.00, Tips removed', 'Supplies removed', 'Food $800.00, Drinks $10000.00'], e['audit'])
