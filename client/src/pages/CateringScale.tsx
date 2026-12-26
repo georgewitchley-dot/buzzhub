@@ -9,6 +9,7 @@ import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringInvoice, ClientForm } from './CateringInvoice';
 import { acceptedText } from './cateringAccept';
 import { CateringFeed, CateringPrepSection } from './CateringPrep';
+import { CancelPolicy, cancelEvent } from './cateringCancel';
 import { AllergyWarnings, DietFields, DietLine, allergyPreview, dietBody, dietForm, dietPreview } from './cateringDiet';
 
 type Row = { itemId: string; portions: string };
@@ -569,6 +570,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   };
   const state = (h: any) => {
     if (h.status === 'used') return <span className="chip teal">Used</span>;
+    if (h.cancelled) return <span className="chip rose" title={h.cancelled.reason || undefined}>Cancelled</span>;
     if (h.status === 'released') return <span className="chip">Released</span>;
     if (h.status === 'expired') return <span className="chip amber">Let go on its own</span>;
     if (h.eventDate > d.today) return <span className="chip blue">Held</span>;
@@ -604,11 +606,13 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       <td className="muted" style={{ fontSize: 13.5 }}>{h.lines.map((l: any) => `${num(l.qty)} ${l.unit} ${l.name}`).join(', ')}
         <div style={{ fontSize: 12.5, marginTop: 4 }}>{h.owedCents > 0 && h.eventDate < d.today && <span className="chip amber">Balance owed</span>}
           {h.noDeposit && <span className="chip rose" title={h.depositWarnedAt ? 'Owners and managers were sent an alert.' : undefined}>No deposit yet</span>}
-          <button className="btn sm ghost" style={{ padding: '0 6px', height: 24 }} onClick={() => setMoneyFor(h.id)}>{moneyLine(h, cur)}</button></div></td>
+          <button className="btn sm ghost" style={{ padding: '0 6px', height: 24 }} onClick={() => setMoneyFor(h.id)}>{moneyLine(h, cur)}</button></div>
+        {h.cancelled && <div style={{ fontSize: 12.5, marginTop: 2 }}><b>{h.cancelled.text}</b>{h.cancelled.refundLeftCents > 0 ? '. Give it back with Refund on each payment.' : ''}</div>}</td>
       <td>{state(h)}</td>
       <td className="num" style={{ whiteSpace: 'nowrap' }}>{!done && <>
         {h.canUse && <button className="btn sm" onClick={() => act(h, 'used')}>Used</button>}
-        <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button></>}
+        <button className="btn sm ghost" onClick={() => act(h, 'release')}>Release</button>
+        <button className="btn sm ghost" title="The client cancelled: works out what to keep and refund under your cancellation policy" onClick={() => cancelEvent(h, toast, reload)}>Cancel event</button></>}
         <button className="btn sm ghost" title="A printable quote or invoice for the client" onClick={() => setInvoiceFor(h.id)}>Quote / invoice</button>
         {h.quoteSentOn && <button className="btn sm ghost" title="What the client asked to change from the quote page, and your answers" onClick={() => setRequestsFor(h.id)}>Requests</button>}
         <button className="btn sm ghost" title="A new event on another day with the same ingredients and price" onClick={() => setAgain({ h, date: '', guests: h.guests ? String(h.guests) : '', name: h.name.endsWith(' (again)') ? h.name : `${h.name} (again)` })}>Book again</button></td></tr>
@@ -623,7 +627,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {d.holds.length > 0 && <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 6 }}>Held amounts don't count as available for low stock alerts or automatic orders until the event. Press Used on or after the day to take them off stock. Anything not marked {d.releaseDays} days after the event is let go and managers are told.
         {' '}{d.depositDays > 0 ? `Owners and managers get an alert when an event in the next ${d.depositDays} day${d.depositDays === 1 ? '' : 's'} has a price but no deposit yet.` : 'The no-deposit alert is off.'}
         {' '}<DepositDays days={d.depositDays} onSaved={reload} /></div>}
-      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /> <QuoteTerms onSaved={reload} /> <QuoteExpiry onSaved={reload} /></div>
+      <div className="panel-b dim" style={{ fontSize: 12.5, paddingTop: 0 }}><ServiceDefault /> Change it for one event with "Client details" on its quote. <ServiceTaxed /> <RequireAccept /> <QuoteTerms onSaved={reload} /> <QuoteExpiry onSaved={reload} /> <CancelPolicy /></div>
       {showDone && d.done.length > 0 && <table className="list"><tbody>{d.done.map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table>}
       {!showDone && d.done.some((h: any) => h.owedCents > 0) && <><div className="panel-b dim" style={{ fontSize: 12.5, paddingBottom: 0 }}>Past events with money still owed:</div>
         <table className="list"><tbody>{d.done.filter((h: any) => h.owedCents > 0).map((h: any) => <Row key={h.id} h={h} done />)}</tbody></table></>}

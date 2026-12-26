@@ -65,6 +65,7 @@ export default function CateringQuote() {
             {v.paidCents > 0 && <tr><td><b>{v.balanceCents > 0 ? 'Balance due' : 'Balance'}</b></td><td className="num"><b>{m(Math.max(0, v.balanceCents))}</b></td></tr>}
           </tbody></table>
           {v.tipText && <div className="muted" style={{ fontSize: 13.5 }}>{v.tipText} (not included in the total, up to you)</div>}
+          {v.cancelPolicyText && <div className="muted" style={{ fontSize: 13.5 }}><b>Cancellation policy:</b> {v.cancelPolicyText}</div>}
           {v.deposit.dueCents > 0 && <div style={{ fontSize: 14 }}>Deposit to confirm the booking: <b>{m(v.deposit.dueCents)}</b> ({v.deposit.pct}%), due by {longDay(v.deposit.dueOn)}.</div>}
           {v.validUntil && !v.expired && !acc && <div style={{ fontSize: 14 }}>This quote is valid until <b>{longDay(v.validUntil)}</b>.</div>}
         </div>
@@ -93,6 +94,7 @@ export default function CateringQuote() {
           {msg && <div className="lock-msg">{msg}</div>}
           <button className="btn primary lg block" disabled={busy || name.trim().length < 2 || !agree} onClick={accept}>{busy ? 'Accepting…' : `Accept the quote for ${m(v.totalCents)}`}</button>
         </div>}
+        {v.cancelledText && <p style={{ fontWeight: 600 }}>{v.cancelledText}</p>}
         {!v.event.booked && <p className="muted">This event is no longer booked. Questions? Contact {v.business.name}{v.business.phone ? ` at ${v.business.phone}` : ''}.</p>}
 
         {(v.requests?.length > 0 || v.canRequest) && <div className="card stack" style={{ width: '100%', marginTop: 12, textAlign: 'left' }}>

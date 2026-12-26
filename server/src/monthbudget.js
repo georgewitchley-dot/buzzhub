@@ -5,8 +5,9 @@
 //   supplier bills that are not void, by their bill date
 // + paid-outs (cash taken out of the drawer), by the local day they were taken; a paid-out with no category counts as "other"
 // + recurring bill payments, by the day they were paid (the bill's category)
+// + petty cash spends (round 64, pettycash.js), by the day they were spent
 // GET /budgets/monthly?month=YYYY-MM (managers, owners and accountants; default this month): per type the budget, spent
-// (and the three parts), pct, left, the month-end projection at the current pace (this month: spent / days gone x days
+// (and the four parts: billsCents, paidOutsCents, recurringCents, pettyCents), pct, left, the month-end projection at the current pace (this month: spent / days gone x days
 // in the month; a past or future month: what is spent) and a status ('none' without a budget, 'ok', 'near' from 80%,
 // 'over' from 100%); a type shows when it has a budget or spending that month. Totals cover all spending, and pct /
 // left the budgeted types only.
@@ -41,15 +42,16 @@ const dim = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate(); // m is 1-12
 const monthName = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 const catOf = (c) => (BUDGET_CATS.includes(c) ? c : 'other');
 
-/** The month's spending per type: { food: { bills, paidOuts, recurring }, ... } */
+/** The month's spending per type: { food: { bills, paidOuts, recurring, petty }, ... } */
 function spendIn(ym) {
   const first = `${ym}-01`; const last = `${ym}-${String(dim(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)))).padStart(2, '0')}`;
   const out = {};
-  const add = (c, part, cents) => { const k = catOf(c); out[k] = out[k] || { bills: 0, paidOuts: 0, recurring: 0 }; out[k][part] += cents; };
+  const add = (c, part, cents) => { const k = catOf(c); out[k] = out[k] || { bills: 0, paidOuts: 0, recurring: 0, petty: 0 }; out[k][part] += cents; };
   for (const r of db.prepare("SELECT category, SUM(amount_cents) c FROM supplier_bills WHERE status <> 'void' AND bill_date >= ? AND bill_date <= ? GROUP BY category").all(first, last)) add(r.category, 'bills', r.c);
   const start = dayBounds(first).start; const end = dayBounds(last).end;
   for (const r of db.prepare("SELECT p.category, SUM(m.amount_cents) c FROM cash_moves m LEFT JOIN paidout_info p ON p.move_id = m.id WHERE m.kind = 'out' AND m.at >= ? AND m.at < ? GROUP BY p.category").all(start, end)) add(r.category, 'paidOuts', r.c);
   for (const r of db.prepare('SELECT b.category, SUM(p.amount_cents) c FROM recurring_paid p LEFT JOIN recurring_bills b ON b.id = p.bill_id WHERE p.paid_on >= ? AND p.paid_on <= ? GROUP BY b.category').all(first, last)) add(r.category, 'recurring', r.c);
+  for (const r of db.prepare("SELECT category, SUM(amount_cents) c FROM petty_cash WHERE kind = 'spend' AND day >= ? AND day <= ? GROUP BY category").all(first, last)) add(r.category, 'petty', r.c);
   return out;
 }
 
@@ -63,11 +65,11 @@ export function monthView(ym, today = localToday()) {
   const gone = ym === cur ? Number(today.slice(8, 10)) : ym < cur ? days : 0;
   const bud = budgetsSet(); const sp = spendIn(ym);
   const categories = BUDGET_CATS.filter((k) => bud[k] !== undefined || sp[k]).map((k) => {
-    const s = sp[k] || { bills: 0, paidOuts: 0, recurring: 0 }; const spent = s.bills + s.paidOuts + s.recurring;
+    const s = sp[k] || { bills: 0, paidOuts: 0, recurring: 0, petty: 0 }; const spent = s.bills + s.paidOuts + s.recurring + s.petty;
     const b = bud[k] ?? null;
     const projected = ym === cur ? Math.round((spent * days) / gone) : spent;
     const status = b === null ? 'none' : spent >= b ? 'over' : spent * 100 >= b * 80 ? 'near' : 'ok';
-    return { key: k, label: labelOf(k), budgetCents: b, spentCents: spent, billsCents: s.bills, paidOutsCents: s.paidOuts, recurringCents: s.recurring,
+    return { key: k, label: labelOf(k), budgetCents: b, spentCents: spent, billsCents: s.bills, paidOutsCents: s.paidOuts, recurringCents: s.recurring, pettyCents: s.petty,
       pct: b === null ? null : r1((spent / b) * 100), leftCents: b === null ? null : b - spent, projectedCents: projected, projectedOver: b !== null && projected > b, status };
   });
   const withB = categories.filter((c) => c.budgetCents !== null);

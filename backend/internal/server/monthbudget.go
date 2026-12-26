@@ -3,7 +3,8 @@ package server
 // Port of monthbudget.js (round 63, migrations/0090): monthly dollar budgets per spending type (monthly_budgets, the
 // same every month). Spending types are every category of supplier bills, paid-outs and recurring bills
 // (monthbudgetCats order). Spent in a month = supplier bills not void by bill date + paid-outs by the local day they
-// were taken (no category counts as "other") + recurring bill payments by the day paid.
+// were taken (no category counts as "other") + recurring bill payments by the day paid + petty cash spends by the day
+// spent (round 64, pettycash.go; pettyCents).
 // GET /budgets/monthly?month=YYYY-MM (managers, owners, accountants), PUT /budgets/monthly (owner, audited
 // budget.monthly). Job "monthly budget alerts" (key monthly-budget): one push to the owners per type at 80% and again
 // at 100% this month (tag budget:month:<YYYY-MM>:<type>:<80|100>, kept in budget_alerts). Needs you
@@ -55,7 +56,7 @@ func monthbudgetName(ym string) string {
 	return fmt.Sprintf("%s %s", t.Month().String(), ym[:4])
 }
 
-type monthbudgetSpend struct{ bills, paidOuts, recurring int64 }
+type monthbudgetSpend struct{ bills, paidOuts, recurring, petty int64 }
 
 // monthbudgetSpendIn: the month's spending per type.
 func (c *C) monthbudgetSpendIn(ym string) (map[string]*monthbudgetSpend, error) {
@@ -71,8 +72,10 @@ func (c *C) monthbudgetSpendIn(ym string) (map[string]*monthbudgetSpend, error) 
 			out[k].bills += cents
 		case 1:
 			out[k].paidOuts += cents
-		default:
+		case 2:
 			out[k].recurring += cents
+		default:
+			out[k].petty += cents
 		}
 	}
 	rows, err := c.All(`SELECT category, SUM(amount_cents) c FROM supplier_bills WHERE status <> 'void' AND bill_date >= ? AND bill_date <= ? GROUP BY category`, first, last)
@@ -98,6 +101,13 @@ func (c *C) monthbudgetSpendIn(ym string) (map[string]*monthbudgetSpend, error) 
 	}
 	for _, r := range rows {
 		add(r["category"], 2, i64(r["c"]))
+	}
+	rows, err = c.All(`SELECT category, SUM(amount_cents) c FROM petty_cash WHERE kind = 'spend' AND day >= ? AND day <= ? GROUP BY category`, first, last)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		add(r["category"], 3, i64(r["c"]))
 	}
 	return out, nil
 }
@@ -157,7 +167,7 @@ func (c *C) monthbudgetView(ym, today string) (M, []monthbudgetRow, error) {
 		if s == nil {
 			s = &monthbudgetSpend{}
 		}
-		spent := s.bills + s.paidOuts + s.recurring
+		spent := s.bills + s.paidOuts + s.recurring + s.petty
 		projected := spent
 		if ym == cur {
 			projected = roundJS(float64(spent*int64(days)) / float64(gone))
@@ -183,7 +193,7 @@ func (c *C) monthbudgetView(ym, today string) (M, []monthbudgetRow, error) {
 		}
 		allSpent += spent
 		allProj += projected
-		x.out = M{"key": k, "label": x.label, "budgetCents": budgetV, "spentCents": spent, "billsCents": s.bills, "paidOutsCents": s.paidOuts, "recurringCents": s.recurring,
+		x.out = M{"key": k, "label": x.label, "budgetCents": budgetV, "spentCents": spent, "billsCents": s.bills, "paidOutsCents": s.paidOuts, "recurringCents": s.recurring, "pettyCents": s.petty,
 			"pct": pctV, "leftCents": leftV, "projectedCents": projected, "projectedOver": hasB && projected > b, "status": x.status}
 		rows = append(rows, x)
 		cats = append(cats, x.out)

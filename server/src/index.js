@@ -113,6 +113,8 @@ import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
 import { registerCaterAllergy } from './caterallergy.js';
 import { registerMonthBudget } from './monthbudget.js';
+import { registerPettyCash } from './pettycash.js';
+import { validPolicy, CANCEL_POLICY_MSG } from './catercancel.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
@@ -798,6 +800,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_feedback_days: z.coerce.number().int().min(0).max(30),
     catering_review_ask_days: z.coerce.number().int().min(0).max(30),
     catering_quote_valid_days: z.coerce.number().int().min(0).max(365),
+    catering_cancel_policy: z.string().max(1000).refine(validPolicy, CANCEL_POLICY_MSG),
     catering_quote_followup_days: z.coerce.number().int().min(0).max(60),
     catering_quote_expiry_reminder: z.enum(['0', '1']),
     sales_tax_filing: z.enum(['off', 'monthly', 'quarterly', 'yearly']),
@@ -1594,6 +1597,7 @@ registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
 registerCaterAllergy({ staff, h: G });
 registerMonthBudget({ staff, h: G }); // round 63: monthly spending budgets
+registerPettyCash({ staff, h: G }); // round 64: petty cash box
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });
