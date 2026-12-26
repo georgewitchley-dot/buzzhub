@@ -10,7 +10,7 @@ export const DIETS = ['vegetarian', 'vegan', 'gluten free', 'halal', 'kosher', '
 
 registerSchema((db) => {
   const cols = db.prepare('PRAGMA table_info(menu_items)').all().map((c) => c.name);
-  for (const [c, d] of [['description', "TEXT"], ['allergens', "TEXT NOT NULL DEFAULT '[]'"], ['diet', "TEXT NOT NULL DEFAULT '[]'"], ['i18n', "TEXT NOT NULL DEFAULT '{}'"]]) if (!cols.includes(c)) db.exec(`ALTER TABLE menu_items ADD COLUMN ${c} ${d}`);
+  for (const [c, d] of [['description', "TEXT"], ['allergens', "TEXT NOT NULL DEFAULT '[]'"], ['diet', "TEXT NOT NULL DEFAULT '[]'"], ['i18n', "TEXT NOT NULL DEFAULT '{}'"], ['contains_meat', 'INTEGER NOT NULL DEFAULT 0']]) if (!cols.includes(c)) db.exec(`ALTER TABLE menu_items ADD COLUMN ${c} ${d}`);
   db.exec(`CREATE TABLE IF NOT EXISTS link_hits (id INTEGER PRIMARY KEY AUTOINCREMENT, src TEXT NOT NULL, target TEXT NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS idx_link_hits ON link_hits(at);`);
 });
@@ -53,13 +53,18 @@ export function registerReach({ app, staff, h }) {
   const mgr = requireAuth('manager');
 
   /* ===== allergens, diets, Spanish names ===== */
-  staff.get('/menu/details', mgr, (req, res) => res.json({ allergens: ALLERGENS, diets: DIETS, items: db.prepare('SELECT id, name, category, description, allergens, diet, i18n FROM menu_items WHERE active = 1 ORDER BY category, sort, id').all().map((m) => ({ ...m, allergens: parseJ(m.allergens, []), diet: parseJ(m.diet, []), i18n: parseJ(m.i18n, {}) })) }));
+  // round 63: "Contains meat" (menu_items.contains_meat) is kept apart from the allergens, so the public allergen chart,
+  // the QR menu, online ordering and the allergen binder don't show it; the catering allergy check uses it
+  // (caterallergy.js). A dish tagged vegetarian or vegan can't be marked as containing meat.
+  staff.get('/menu/details', mgr, (req, res) => res.json({ allergens: ALLERGENS, diets: DIETS, items: db.prepare('SELECT id, name, category, description, allergens, diet, i18n, contains_meat FROM menu_items WHERE active = 1 ORDER BY category, sort, id').all().map(({ contains_meat: meat, ...m }) => ({ ...m, allergens: parseJ(m.allergens, []), diet: parseJ(m.diet, []), i18n: parseJ(m.i18n, {}), containsMeat: meat === 1 })) }));
   staff.put('/menu/:id/details', mgr, (req, res) => {
-    const b = parse(z.object({ description: z.string().trim().max(200).optional(), allergens: z.array(z.enum(ALLERGENS)).max(9), diet: z.array(z.enum(DIETS)).max(6), es: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional(), fr: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional(), zh: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional(), vi: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional() }), req.body);
-    const id = idParam(req); const cur = db.prepare('SELECT i18n FROM menu_items WHERE id = ?').get(id); if (!cur) throw err('Not found', 404);
+    const b = parse(z.object({ description: z.string().trim().max(200).optional(), allergens: z.array(z.enum(ALLERGENS)).max(9), diet: z.array(z.enum(DIETS)).max(6), containsMeat: z.boolean().optional(), es: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional(), fr: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional(), zh: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional(), vi: z.object({ name: z.string().trim().max(60).optional(), description: z.string().trim().max(200).optional(), category: z.string().trim().max(40).optional() }).optional() }), req.body);
+    const id = idParam(req); const cur = db.prepare('SELECT i18n, contains_meat FROM menu_items WHERE id = ?').get(id); if (!cur) throw err('Not found', 404);
+    const meat = b.containsMeat ?? cur.contains_meat === 1; // left out: kept as it is
+    if (meat && b.diet.some((t) => t === 'vegetarian' || t === 'vegan')) throw err("A vegetarian or vegan dish can't contain meat. Untick Contains meat or take off the vegetarian and vegan tags.");
     const i18n = { ...parseJ(cur.i18n, {}) };
     for (const l of ['es', 'fr', 'zh', 'vi']) if (b[l]) i18n[l] = Object.fromEntries(Object.entries(b[l]).filter(([, v]) => v));
-    db.prepare('UPDATE menu_items SET description = ?, allergens = ?, diet = ?, i18n = ? WHERE id = ?').run(b.description || null, JSON.stringify(b.allergens), JSON.stringify(b.diet), JSON.stringify(i18n), id);
+    db.prepare('UPDATE menu_items SET description = ?, allergens = ?, diet = ?, i18n = ?, contains_meat = ? WHERE id = ?').run(b.description || null, JSON.stringify(b.allergens), JSON.stringify(b.diet), JSON.stringify(i18n), meat ? 1 : 0, id);
     audit(req.user, 'menu.details', `item ${id}`, clientIp(req)); notifyStaff('menu'); res.json({ ok: true });
   });
 

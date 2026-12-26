@@ -5,6 +5,7 @@ import { Icon, Modal, useToast } from '../ui';
 import { PageHead, useCC, useLive } from './CommandCenter';
 import { DowntimeBox, useEquipmentDown } from './Upkeep';
 import { SupplierCredits } from './Desk';
+import { MonthlyBudgets } from './MonthBudgets';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -586,6 +587,7 @@ export function SupplierBills() {
         {!ro && <button className="btn primary" disabled={!d.suppliers.length} onClick={() => setEdit(blank())}>Add a bill</button>}
       </PageHead>
       <div className="kpis" style={{ marginBottom: 18 }}>{age.map(([k, l]) => <div key={k} className="kpi"><div className="v" style={{ fontSize: '1.6rem', color: k !== 'current' && d.aging[k] ? 'var(--dirty)' : undefined }}>{money(d.aging[k], cur)}</div><div className="l">{l}</div></div>)}</div>
+      <MonthlyBudgets cur={cur} canEdit={user?.role === 'owner'} />
       {!ro && d.unbilled.length > 0 && status === 'open' && <section className="panel" style={{ marginBottom: 18 }}><div className="panel-h"><h3>Deliveries without a bill yet</h3></div>
         <table className="list"><tbody>{d.unbilled.map((p) => <tr key={p.id}><td>{p.supplier}</td><td className="muted">Order {p.id}, received {p.received_at?.slice(0, 10)}</td><td className="num">{money(p.totalCents, cur)}</td><td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => setEdit(blank(p))}>Enter the bill</button></td></tr>)}</tbody></table></section>}
       {!ro && d.suppliers.length === 0 && <div className="panel empty"><b>No suppliers yet</b><span>Add suppliers in Purchasing first.</span></div>}

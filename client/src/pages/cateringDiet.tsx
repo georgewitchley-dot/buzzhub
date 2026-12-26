@@ -77,11 +77,13 @@ const RED = '#b91c1c';
 
 /** What each dietary need can't have (same as the server's caterallergy). */
 const NEEDS: [string, string, string[]][] = [['nutAllergy', 'nut-free', ['tree nuts', 'peanuts']], ['glutenFree', 'gluten-free', ['wheat']], ['dairyFree', 'dairy-free', ['milk']],
-  ['vegan', 'vegan', ['milk', 'eggs', 'fish', 'shellfish']], ['vegetarian', 'vegetarian', ['fish', 'shellfish']]];
+  ['vegan', 'vegan', ['meat', 'milk', 'eggs', 'fish', 'shellfish']], ['vegetarian', 'vegetarian', ['meat', 'fish', 'shellfish']]];
+/** "meat" is the dish's Contains meat marker (round 63), the rest are allergens. */
+const hasBad = (x: any, a: string) => (a === 'meat' ? x.containsMeat === true : (x.allergens || []).includes(a));
 const andList = (a: string[]) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 
 /** The warnings and the "no allergen info" note for dishes not saved yet (the Scale for catering sheet), worked out like
- *  the server does once the event is set aside. dishes: [{ name, allergens, noAllergenInfo }]. */
+ *  the server does once the event is set aside. dishes: [{ name, allergens, containsMeat, noAllergenInfo }]. */
 export function allergyPreview(dishes: any[], f: DietForm): { dietaryWarnings: any[]; allergyNote: string | null } {
   const d = dietBody(f).value;
   if (!d) return { dietaryWarnings: [], allergyNote: null };
@@ -90,7 +92,7 @@ export function allergyPreview(dishes: any[], f: DietForm): { dietaryWarnings: a
     const n = d[k];
     if (!(n > 0)) continue;
     for (const x of dishes) {
-      const found = bad.filter((a) => (x.allergens || []).includes(a));
+      const found = bad.filter((a) => hasBad(x, a));
       if (!found.length) continue;
       const who = k === 'vegan' || k === 'vegetarian' ? `${n} guest${n === 1 ? ' is' : 's are'} ${label}` : `${n} guest${n === 1 ? ' needs' : 's need'} ${label}`;
       out.push({ need: k, dish: x.name, allergen: andList(found), text: `${who}; ${x.name} contains ${andList(found)}` });
