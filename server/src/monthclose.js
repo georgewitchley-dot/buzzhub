@@ -1,6 +1,7 @@
 // Round 62 (lane D): close a finished month. Ported to Go in backend/internal/server/monthclose.go.
 // - Table month_closes: one row per close; the month is closed while reopened_at is NULL.
-// - POST /books/close {month: 'YYYY-MM'} (owner; the month must be over; audited books.close).
+// - POST /books/close {month: 'YYYY-MM', force?} (owner; the month must be over; audited books.close). Round 63: while the
+//   close checklist (closecheck.js) has blocking items it answers 409 unless force is true.
 // - POST /books/reopen {month, reason} (owner; reason required; audited books.reopen "November 2026: reason").
 // - GET /books/closed (managers and accountants): the closed months with who closed them and when, and the last reopens.
 // - monthClosedFor(day) / assertOpen(day): every write that would change money already counted in a closed month
@@ -65,8 +66,11 @@ export function registerMonthClose({ staff, h }) {
     const month = monthOf(req.body);
     if (month >= localToday().slice(0, 7)) throw err('You can only close a month that has ended.');
     if (isClosed(month)) throw err(`${monthLabel(month)} is already closed.`, 409);
+    // round 63: blocking items from the close checklist (closecheck.js) need force: true
+    const open = h.closeCheckBlocking ? h.closeCheckBlocking(month) : 0;
+    if (open && req.body?.force !== true) throw err(`${monthLabel(month)} has ${open === 1 ? '1 thing' : `${open} things`} still open. Close it anyway with force.`, 409);
     db.prepare('INSERT INTO month_closes (month, closed_by, closed_by_name) VALUES (?, ?, ?)').run(month, req.user.id, req.user.name);
-    audit(req.user, 'books.close', monthLabel(month), clientIp(req)); notifyStaff('books');
+    audit(req.user, 'books.close', open ? `${monthLabel(month)} (closed with ${open === 1 ? '1 thing' : `${open} things`} still open)` : monthLabel(month), clientIp(req)); notifyStaff('books');
     res.json(closedList());
   });
   staff.post('/books/reopen', owner, (req, res) => {

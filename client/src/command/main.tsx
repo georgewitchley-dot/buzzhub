@@ -1264,6 +1264,8 @@ function InvoicesCard() {
 function BooksCard() {
   const { d, msg } = useLoad('/staff/books/closed', 'closed months');
   const acc = useLoad('/staff/accountant-access?days=30', 'accountant access');
+  const chk = useLoad('/staff/books/close-check', 'close checklist');
+  const dep = useLoad('/staff/deposits/month', 'bank deposits');
   const day = (ts: string | null) => (ts ? new Date(ts.replace(' ', 'T') + (ts.includes('Z') ? '' : 'Z')).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
   return (
     <section className="card"><h2>Books <small>{d ? `${d.months.length} closed` : ''}</small></h2>
@@ -1275,6 +1277,14 @@ function BooksCard() {
         <tbody>{d.months.slice(0, 6).map((m: any) => <tr key={m.month}><td>{m.label}</td><td>{day(m.closedAt)}</td><td>{m.closedBy || '—'}</td></tr>)}</tbody>
       </table></div>}
       {d && d.reopened.length > 0 && <p className="row-m">Last reopened: {d.reopened[0].label}, {day(d.reopened[0].reopenedAt)}{d.reopened[0].reopenedBy ? ` by ${d.reopened[0].reopenedBy}` : ''}{d.reopened[0].reason ? ` (“${d.reopened[0].reason}”)` : ''}.</p>}
+      {chk.d && !chk.d.closed && chk.d.count > 0 && <>
+        <h3>Still open in {chk.d.label}</h3>
+        <p className={chk.d.blocking ? 'warn-t' : 'row-m'}>{chk.d.text}</p>
+        <ul>{chk.d.items.slice(0, 8).map((x: any) => <li key={`${x.kind}-${x.id}`} className={x.blocking ? 'warn-t' : 'row-m'}>{x.text}{x.blocking ? ' (finish first)' : ''}</li>)}</ul>
+        {chk.d.items.length > 8 && <p className="row-m">{chk.d.items.length - 8} more on the Close a month page.</p>}
+      </>}
+      {dep.d && <><h3>Bank deposits, {dep.d.label || dep.d.month}</h3><p className={dep.d.status === 'matched' || dep.d.status === 'reconciled' ? 'row-m' : 'warn-t'}>{dep.d.statusText}</p>
+        {dep.d.uncovered?.length > 0 && <p className="row-m">Days with sales and no deposit: {dep.d.uncovered.slice(0, 6).map((u: any) => `${u.date} (${u.source}, ${money(u.cents)})`).join(', ')}{dep.d.uncovered.length > 6 ? ` and ${dep.d.uncovered.length - 6} more` : ''}.</p>}</>}
       <h3>Accountant</h3>
       {acc.msg && <p className="row-m">Only the owner sees accountant access.</p>}
       {acc.d && acc.d.accountants.length === 0 && <p className="row-m">No accountant login yet. Add one on the Staff page.</p>}

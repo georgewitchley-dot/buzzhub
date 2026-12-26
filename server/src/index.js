@@ -82,6 +82,8 @@ import { registerEquipCare } from './equipcare.js';
 import { registerInvCredit } from './invcredit.js';
 import { registerInvPlan } from './invplan.js';
 import { registerMonthClose } from './monthclose.js';
+import { registerDepMonth } from './depmonth.js';
+import { registerCloseCheck } from './closecheck.js';
 import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
@@ -1498,6 +1500,8 @@ registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
 registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
 registerMonthClose({ staff, h: G }); // round 62: close a finished month
+registerDepMonth({ staff, h: G }); // round 63: bank deposits by month, reconcile
+registerCloseCheck({ staff, h: G }); // round 63: what is still open before closing a month
 registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });

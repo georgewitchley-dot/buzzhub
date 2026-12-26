@@ -566,6 +566,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range poCreditStale {
 		add(fmt.Sprintf("po-credit-stale-%d", i64(x["poId"])), "soon", str(x["title"]), str(x["detail"]), now, "store/orders")
 	}
+	// round 63: shown on the Books card
+	depUnc, err := c.depositsUncovered()
+	if err != nil {
+		return nil, nil, err
+	}
+	if depUnc != nil {
+		add("dep-uncovered", "soon", str(depUnc["title"]), str(depUnc["detail"]), now, "sales/books")
+	}
 	mailFail, err := c.emaillogFailing()
 	if err != nil {
 		return nil, nil, err

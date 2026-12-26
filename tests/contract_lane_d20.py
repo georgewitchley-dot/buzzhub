@@ -146,7 +146,9 @@ for base, lab in [(N, 'node'), (G, 'go')]:
     r['bill_after'] = S('POST', '/supplier-bills', bill(f'{PM1}-10', 'B1'))[0]
     r['shift_after'] = S('PUT', f'/shifts/{sh}', {'break_minutes': 30})
     r['payadj_pm2'] = S('POST', '/pay-adjustments/record', {'from': f'{PM2}-20', 'to': f'{CM}-01'})
-    r['reclose'] = S('POST', '/books/close', {'month': PM1})
+    # round 63: the open order from last month now blocks closing until force: true
+    r['reclose_blocked'] = S('POST', '/books/close', {'month': PM1})
+    r['reclose'] = S('POST', '/books/close', {'month': PM1, 'force': True})
     r['audit'] = [(a['action'], a['detail']) for a in C('GET', '/audit')[1] if a['action'].startswith('books.')]
 
     # ================= 2. accountant access log =================
@@ -223,7 +225,8 @@ same('void_after', 'reopened: void works again', lambda v: v[0] == 200)
 same('bill_after', 'reopened: bill works again', lambda v: v == 200)
 same('shift_after', 'reopened: shift edit works again', lambda v: v[0] == 200)
 same('payadj_pm2', 'reopened: the month before is still closed', lambda v: v[0] == 409)
-same('reclose', 'close again after reopening', lambda v: v[0] == 200 and len(v[1]['months']) == 2 and len(v[1]['reopened']) == 1)
+same('reclose_blocked', 'close again: the open order blocks it (round 63)', lambda v: v == (409, {'error': f'{LBL} has 1 thing still open. Close it anyway with force.'}))
+same('reclose', 'close again after reopening (with force)', lambda v: v[0] == 200 and len(v[1]['months']) == 2 and len(v[1]['reopened']) == 1)
 same('audit', 'audited', lambda v: [a for a, _ in v].count('books.close') == 3 and ('books.reopen', f'{LBL}: A bill was entered twice') in v)
 same('acc_reqs', 'accountant: allowed requests and refused ones', lambda v: v == [200, 200, 200, 200, 200, 200, 200, 403, 403])
 same('acc_list_same', 'accountant: sees the closed months', lambda v: v is True)

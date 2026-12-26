@@ -2,7 +2,8 @@ package server
 
 // Port of monthclose.js (round 62): close a finished month.
 //   - Table month_closes (migrations/0088): one row per close; the month is closed while reopened_at is NULL.
-//   - POST /books/close {month: "YYYY-MM"} (owner; the month must be over; audited books.close).
+//   - POST /books/close {month: "YYYY-MM", force?} (owner; the month must be over; audited books.close). Round 63:
+//     while the close checklist (closecheck.go) has blocking items it answers 409 unless force is true.
 //   - POST /books/reopen {month, reason} (owner; reason required; audited books.reopen "November 2026: reason").
 //   - GET /books/closed (managers and accountants): the closed months with who closed them and when, and the last
 //     reopens.
@@ -170,10 +171,26 @@ func (a *App) registerMonthClose(rt *router) {
 		if closed {
 			return conflict(fmt.Sprintf("%s is already closed.", monthLabel(month)))
 		}
+		// round 63: blocking items from the close checklist (closecheck.go) need force: true
+		open, err := c.closecheckBlocking(month)
+		if err != nil {
+			return err
+		}
+		things := "1 thing"
+		if open != 1 {
+			things = fmt.Sprintf("%d things", open)
+		}
+		if b, _ := c.Raw().(map[string]any); open > 0 && b["force"] != true {
+			return conflict(fmt.Sprintf("%s has %s still open. Close it anyway with force.", monthLabel(month), things))
+		}
 		if _, err := c.Run(`INSERT INTO month_closes (month, closed_by, closed_by_name) VALUES (?, ?, ?)`, month, c.U.ID, c.U.Name); err != nil {
 			return err
 		}
-		if err := c.Audit("books.close", monthLabel(month)); err != nil {
+		detail := monthLabel(month)
+		if open > 0 {
+			detail += " (closed with " + things + " still open)"
+		}
+		if err := c.Audit("books.close", detail); err != nil {
 			return err
 		}
 		c.Notify("books")
