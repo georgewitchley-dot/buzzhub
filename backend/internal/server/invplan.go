@@ -11,6 +11,9 @@ package server
 //     (hourly, from 9:00) emails the client once (per event date) when the deposit is unpaid and the event is that many
 //     days away or less. kind "invoice-deposit-reminder", audited invoice.deposit_reminder. POST
 //     /invoices/deposit-remind-check runs it now (managers).
+//   - Round 63 (lane A): planOutOfStep (null, or {planLeftCents, owedCents, diffCents, text}) on every answer with the
+//     plan; POST /invoices/{id}/plan/rebuild spreads what is owed now over the unpaid payments (paid ones and the dates
+//     kept; one new payment 14 days on when none is unpaid). Needs you "inv-plan-step-<id>".
 
 import (
 	"encoding/json"
@@ -110,13 +113,55 @@ func invplanNextText(nx any) any {
 	return fmt.Sprintf("Next payment %s on %s", clubFmt(i64(m["leftCents"])), warrantyDay(str(m["dueOn"])))
 }
 
+// invplanOutOfStep is planOutOfStep(): nil when the unpaid part of the plan adds up to what is owed.
+func invplanOutOfStep(inv store.Row, t M, plan []M) any {
+	owed := i64(t["dueCents"])
+	if len(plan) == 0 || !invcreditOpen(str(inv["status"])) || owed <= 0 {
+		return nil
+	}
+	left := int64(0)
+	for _, p := range plan {
+		left += i64(p["amountCents"]) - i64(p["paidCents"])
+	}
+	if left == owed {
+		return nil
+	}
+	return M{"planLeftCents": left, "owedCents": owed, "diffCents": owed - left, "text": fmt.Sprintf("The payment plan adds up to %s but %s is now owed.", clubFmt(left), clubFmt(owed))}
+}
+
 // invplanPublic: what the client's invoice page adds.
 func (c *C) invplanPublic(inv store.Row, t M) (M, error) {
 	plan, next, err := c.invplanFor(inv, t)
 	if err != nil {
 		return nil, err
 	}
-	return M{"plan": plan, "nextInstalment": next, "nextPaymentText": invplanNextText(next)}, nil
+	return M{"plan": plan, "nextInstalment": next, "nextPaymentText": invplanNextText(next), "planOutOfStep": invplanOutOfStep(inv, t, plan)}, nil
+}
+
+// invplanStepList is plansOutOfStep(): "Needs you" for open invoices whose plan no longer adds up.
+func (c *C) invplanStepList() ([]M, error) {
+	invs, err := c.All(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND EXISTS (SELECT 1 FROM invoice_plan_items p WHERE p.invoice_id = invoices.id) ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	out := []M{}
+	for _, inv := range invs {
+		t, err := c.clubInvoiceTotals(inv)
+		if err != nil {
+			return nil, err
+		}
+		plan, _, err := c.invplanFor(inv, t)
+		if err != nil {
+			return nil, err
+		}
+		x, ok := invplanOutOfStep(inv, t, plan).(M)
+		if !ok {
+			continue
+		}
+		out = append(out, M{"id": inv["id"], "title": fmt.Sprintf("The payment plan for %s no longer adds up", str(inv["title"])),
+			"detail": str(x["text"]) + " Open the invoice on the Catering page and choose Fix the plan."})
+	}
+	return out, nil
 }
 
 // invplanExtras is invoicePlanExtras(): what the staff invoice list adds.
@@ -470,6 +515,114 @@ func (a *App) registerInvPlan(rt *router) {
 		}
 		c.Notify("invoices")
 		return c.OK()
+	})
+	rt.staff("POST /invoices/{id}/plan/rebuild", "manager", func(c *C) error {
+		id, err := c.ID()
+		if err != nil {
+			return err
+		}
+		inv, err := c.One(`SELECT * FROM invoices WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if inv == nil {
+			return notFound("Not found")
+		}
+		rows, err := c.invplanRows(inv["id"])
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return notFound("This invoice has no payment plan.")
+		}
+		switch str(inv["status"]) {
+		case "cancelled":
+			return conflict("This invoice is cancelled.")
+		case "paid":
+			return conflict("This invoice is paid in full.")
+		}
+		t, err := c.clubInvoiceTotals(inv)
+		if err != nil {
+			return err
+		}
+		today := c.ownerToday()
+		plan, _ := invplanPlan(inv, t, rows, today)
+		if invplanOutOfStep(inv, t, plan) == nil {
+			return conflict("The payment plan already adds up to what is owed.")
+		}
+		owed := i64(t["dueCents"])
+		unpaid := []int{}
+		for i, p := range plan {
+			if p["status"] != "paid" {
+				unpaid = append(unpaid, i)
+			}
+		}
+		left := int64(0)
+		if len(unpaid) == 0 {
+			money := i64(t["paidCents"]) + i64(t["creditedCents"]) - i64(inv["plan_base_cents"])
+			if money < 0 {
+				money = 0
+			}
+			for _, p := range plan {
+				money -= i64(p["paidCents"])
+			}
+			if money < 0 {
+				money = 0
+			}
+			last := rows[len(rows)-1]
+			due := invcreditAddDays(str(last["due_on"]), 14)
+			if due < today {
+				due = invcreditAddDays(today, 14)
+			}
+			if _, err := c.Run(`INSERT INTO invoice_plan_items (invoice_id, n, due_on, amount_cents) VALUES (?,?,?,?)`, inv["id"], i64(last["n"])+1, due, money+owed); err != nil {
+				return err
+			}
+			left = 1
+		} else {
+			k := int64(len(unpaid))
+			if owed < k {
+				k = owed
+			}
+			each := owed / k
+			for j, i := range unpaid {
+				if int64(j) >= k {
+					if _, err := c.Run(`DELETE FROM invoice_plan_items WHERE id = ?`, rows[i]["id"]); err != nil {
+						return err
+					}
+					continue
+				}
+				share := each
+				if int64(j) == k-1 {
+					share = owed - each*(k-1)
+				}
+				if _, err := c.Run(`UPDATE invoice_plan_items SET amount_cents = ? WHERE id = ?`, i64(plan[i]["paidCents"])+share, rows[i]["id"]); err != nil {
+					return err
+				}
+			}
+			left = k
+		}
+		word := "payments"
+		if left == 1 {
+			word = "payment"
+		}
+		if err := c.Audit("invoice.plan", fmt.Sprintf("%s: payment plan rebuilt, %s over %d %s", str(inv["title"]), clubFmt(owed), left, word)); err != nil {
+			return err
+		}
+		c.Notify("invoices")
+		fresh, err := c.Get(`SELECT * FROM invoices WHERE id = ?`, inv["id"])
+		if err != nil {
+			return err
+		}
+		t2, err := c.clubInvoiceTotals(fresh)
+		if err != nil {
+			return err
+		}
+		p, err := c.invplanPublic(fresh, t2)
+		if err != nil {
+			return err
+		}
+		p["ok"] = true
+		return c.JSON(p)
 	})
 	rt.staff("POST /invoices/deposit-remind-check", "manager", func(c *C) error {
 		sent, err := c.invplanDepositSweep()

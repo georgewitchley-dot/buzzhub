@@ -14,6 +14,13 @@
 //   (not past). Stored on the invoice with the event date it was for, so a new event date can be reminded again.
 //   The per-invoice remind switch stops it too. kind 'invoice-deposit-reminder', audited invoice.deposit_reminder.
 //   POST /invoices/deposit-remind-check runs it now (managers).
+// - Round 63 (lane A): a plan out of step. When what is owed changes after the plan was saved (lines edited, a late
+//   fee not tied to a payment, ...), planOutOfStep {planLeftCents, owedCents, diffCents, text} says so on every answer
+//   that carries the plan (null when it adds up). POST /invoices/:id/plan/rebuild (managers) keeps the paid payments
+//   and the dates of the unpaid ones and spreads what is owed now over the unpaid ones (equal split, odd cents on the
+//   last); with no unpaid payment left it adds one 14 days after the last (or 14 days from today if that is past).
+//   Needs you "inv-plan-step-<id>". A late fee on a plan invoice (invlatefee.js) is added to the late payment itself,
+//   so the plan stays in step.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz, currentSlug, forEachLocation } from './db.js';
 import { emailGuest, emailEnabled } from './notify.js';
@@ -64,7 +71,15 @@ export function invoicePlan(inv, t = invoiceTotals(inv), rows = planRows(inv.id)
   });
   const nx = plan.find((p) => p.status !== 'paid');
   const nextInstalment = nx ? { n: nx.n, of: plan.length, dueOn: nx.dueOn, amountCents: nx.amountCents, leftCents: nx.amountCents - nx.paidCents, late: nx.status === 'late' } : null;
-  return { plan, nextInstalment };
+  return { plan, nextInstalment, planOutOfStep: planOutOfStep(inv, t, plan) };
+}
+
+/** Round 63: null when the unpaid part of the plan adds up to what is owed, else what is off. plan: invoicePlan().plan. */
+export function planOutOfStep(inv, t, plan) {
+  if (!plan.length || !OPEN.includes(inv.status) || t.dueCents <= 0) return null;
+  const left = plan.reduce((a, p) => a + p.amountCents - p.paidCents, 0);
+  if (left === t.dueCents) return null;
+  return { planLeftCents: left, owedCents: t.dueCents, diffCents: t.dueCents - left, text: `The payment plan adds up to ${fmt(left)} but ${fmt(t.dueCents)} is now owed.` };
 }
 
 /** "Next payment $150.00 on Jan 5, 2027" for the public page and the staff list. */
@@ -76,9 +91,9 @@ export function nextPaymentText(nx) {
 /** What the staff invoice list adds (club.js view): the plan and the deposit reminder. */
 export function invoicePlanExtras(inv, t) {
   const rows = planRows(inv.id);
-  const { plan, nextInstalment } = invoicePlan(inv, t, rows);
+  const { plan, nextInstalment, planOutOfStep: oos } = invoicePlan(inv, t, rows);
   const depOn = inv.deposit_reminder_on && inv.deposit_reminder_event === inv.event_date ? inv.deposit_reminder_on : null;
-  return { plan, nextInstalment, nextPaymentText: nextPaymentText(nextInstalment), depositReminderOn: depOn, depositReminderText: depOn ? `Deposit reminder sent ${shortDay(depOn)}` : null };
+  return { plan, nextInstalment, nextPaymentText: nextPaymentText(nextInstalment), planOutOfStep: oos, depositReminderOn: depOn, depositReminderText: depOn ? `Deposit reminder sent ${shortDay(depOn)}` : null };
 }
 
 /** Plan reminders for the staff list (invcredit.js): the days sent and the next one. */
@@ -147,6 +162,14 @@ export function planOverdue() {
   }).filter(Boolean);
 }
 
+/** Round 63, "Needs you": open invoices whose payment plan no longer adds up to what is owed. */
+export function plansOutOfStep() {
+  return db.prepare(`SELECT * FROM invoices WHERE status IN ('sent','accepted','deposit_paid') AND EXISTS (SELECT 1 FROM invoice_plan_items p WHERE p.invoice_id = invoices.id) ORDER BY id`).all().map((inv) => {
+    const x = invoicePlan(inv).planOutOfStep;
+    return x ? { id: inv.id, title: `The payment plan for ${inv.title} no longer adds up`, detail: `${x.text} Open the invoice on the Catering page and choose Fix the plan.` } : null;
+  }).filter(Boolean);
+}
+
 /** Deposit reminders: once per invoice (and event date), when the event is invoice_deposit_reminder_days away or less. */
 export async function depositReminderSweep(today = localToday()) {
   const s = getSettings();
@@ -188,6 +211,7 @@ export function registerInvPlan({ staff, h }) {
   h.invoicePlanExtras = invoicePlanExtras; // club.js view
   h.invoicePlan = invoicePlan; // club.js public page and pay
   h.nextPaymentText = nextPaymentText;
+  h.plansOutOfStep = plansOutOfStep; // "Needs you" (autopilot.js)
 
   const planSchema = z.object({ instalments: z.array(z.object({ dueOn: z.string().max(20), amountCents: z.number().int().min(-100000000).max(100000000) })).max(50) });
   staff.put('/invoices/:id/plan', mgr, (req, res) => {
@@ -230,6 +254,42 @@ export function registerInvPlan({ staff, h }) {
     db.prepare('UPDATE invoices SET plan_base_cents = 0 WHERE id = ?').run(inv.id);
     audit(req.user, 'invoice.plan', `${inv.title}: payment plan removed`, clientIp(req)); notifyStaff('invoices');
     res.json({ ok: true });
+  });
+
+  // round 63: spread what is owed now over the unpaid payments
+  staff.post('/invoices/:id/plan/rebuild', mgr, (req, res) => {
+    const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(idParam(req)); if (!inv) throw err('Not found', 404);
+    const rows = planRows(inv.id);
+    if (!rows.length) throw err('This invoice has no payment plan.', 404);
+    if (inv.status === 'cancelled') throw err('This invoice is cancelled.', 409);
+    if (inv.status === 'paid') throw err('This invoice is paid in full.', 409);
+    const t = invoiceTotals(inv);
+    const { plan, planOutOfStep: oos } = invoicePlan(inv, t, rows);
+    if (!oos) throw err('The payment plan already adds up to what is owed.', 409);
+    const owed = t.dueCents;
+    const unpaid = plan.map((p, i) => (p.status === 'paid' ? -1 : i)).filter((i) => i >= 0);
+    const upd = db.prepare('UPDATE invoice_plan_items SET amount_cents = ? WHERE id = ?');
+    let left = 0;
+    if (!unpaid.length) {
+      const money = Math.max(0, t.paidCents + t.creditedCents - (Number(inv.plan_base_cents) || 0));
+      const extra = Math.max(0, money - plan.reduce((a, p) => a + p.paidCents, 0));
+      const last = rows[rows.length - 1];
+      const today = localToday();
+      let due = addDays(last.due_on, 14); if (due < today) due = addDays(today, 14);
+      db.prepare('INSERT INTO invoice_plan_items (invoice_id, n, due_on, amount_cents) VALUES (?,?,?,?)').run(inv.id, last.n + 1, due, extra + owed);
+      left = 1;
+    } else {
+      const k = Math.min(unpaid.length, owed);
+      const each = Math.floor(owed / k);
+      unpaid.forEach((i, j) => {
+        if (j >= k) { db.prepare('DELETE FROM invoice_plan_items WHERE id = ?').run(rows[i].id); return; }
+        upd.run(plan[i].paidCents + (j === k - 1 ? owed - each * (k - 1) : each), rows[i].id);
+      });
+      left = k;
+    }
+    audit(req.user, 'invoice.plan', `${inv.title}: payment plan rebuilt, ${fmt(owed)} over ${left} ${left === 1 ? 'payment' : 'payments'}`, clientIp(req)); notifyStaff('invoices');
+    const p = invoicePlan(db.prepare('SELECT * FROM invoices WHERE id = ?').get(inv.id));
+    res.json({ ok: true, ...p, nextPaymentText: nextPaymentText(p.nextInstalment) });
   });
 
   staff.post('/invoices/deposit-remind-check', mgr, wrap(async (req, res) => {
