@@ -558,6 +558,15 @@
   "scope": "account"
  },
  {
+  "run": "invoice statements",
+  "key": "invoice-statements",
+  "name": "Monthly client statements",
+  "desc": "When it is on, emails each invoice client last month's statement on the 1st of the month, from 9:00: what they owed, what was charged and paid, what they owe now, with a spreadsheet and a link to each unpaid invoice. Once per client per month.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "invoice reminders",
   "key": "invoice-reminders",
   "name": "Unpaid invoice reminders",

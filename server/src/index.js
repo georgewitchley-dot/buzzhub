@@ -85,6 +85,7 @@ import { registerMonthClose } from './monthclose.js';
 import { registerDepMonth } from './depmonth.js';
 import { registerCloseCheck } from './closecheck.js';
 import { registerInvLateFee } from './invlatefee.js';
+import { registerInvStatement } from './invstatement.js';
 import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
@@ -816,6 +817,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     invoice_late_fee_type: z.enum(['flat', 'percent']),
     invoice_late_fee_value: z.coerce.number().int().min(0).max(100000),
     invoice_late_fee_max_count: z.coerce.number().int().min(1).max(3),
+    invoice_statements_monthly: z.enum(['0', '1']),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1504,6 +1506,7 @@ registerCrm({ app, staff, h: G });
 registerCustImport({ staff, h: G });
 registerBack({ app, staff, h: G });
 registerPayments({ app, staff, io, h: G });
+registerInvStatement({ staff, h: G }); // round 64: client statements and unpaid invoice aging (before club.js: /invoices/statement/send must not reach /invoices/:id/send)
 registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
 registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
