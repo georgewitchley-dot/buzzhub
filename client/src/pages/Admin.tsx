@@ -9,6 +9,7 @@ import { CrewPathPanel } from './CrewPath';
 import { ShiftRulesPanel } from './ShiftRules';
 import { BackLinePanel } from './BackLine';
 import { GoogleReviewsPanel } from './PriceDesk';
+import { AccountantAccess } from './Accountant';
 import { api, imageToPng, logoUrl, money, timeOf } from '../lib';
 import { Icon, Modal, useToast } from '../ui';
 import { PrintSign } from './PrintSign';
@@ -163,6 +164,7 @@ export function StaffAdmin() {
           </tr>
         ))}</tbody>
       </table></section>
+      {user.role === 'owner' && <AccountantAccess />}
       {edit !== undefined && <StaffModal person={edit} myRole={user.role} onClose={() => { setEdit(undefined); reload(); }} />}
     </>
   );

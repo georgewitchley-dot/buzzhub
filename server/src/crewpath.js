@@ -3,6 +3,7 @@
 // existing training modules), and interview scorecards for comparing applicants.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday } from './db.js';
+import { assertOpenRange } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { hireHooks } from './teamcycle.js';
 
@@ -172,6 +173,7 @@ export function registerCrewPath({ staff, h }) {
   staff.post('/pay-adjustments/record', owner, (req, res) => {
     const b = parse(z.object({ from: dayField('Pick the pay period'), to: dayField('Pick the pay period') }), req.body);
     if (b.to < b.from) throw err('The end date is before the start date');
+    assertOpenRange(b.from, b.to); // round 62
     const people = adjustments(b.to); let advances = 0; let bonuses = 0;
     db.transaction(() => {
       for (const p of people) {

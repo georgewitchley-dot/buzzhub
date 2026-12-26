@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, runIn, currentSlug, locationExists } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import { pushToGuest, pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { providerBase } from './fakeproviders.js';
 
@@ -289,6 +290,7 @@ export function registerCommerce({ app, staff, io, h }) {
   staff.post('/orders/:id/gift', (req, res) => {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(idParam(req));
     if (!o || ['paid', 'void'].includes(o.status) || o.prepaid) return res.status(409).json({ error: 'This order is already closed' });
+    assertOpenOrder(o); // round 62
     const { code } = parse(z.object({ code: z.string().max(30) }), req.body);
     const r = db.transaction(() => {
       const c = db.prepare("SELECT * FROM gift_cards WHERE code = ? AND status = 'active'").get(normCode(code));

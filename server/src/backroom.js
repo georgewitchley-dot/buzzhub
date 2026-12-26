@@ -2,6 +2,7 @@
 // dates, and holiday / premium pay days that payroll applies on its own.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { assertOpen } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { every } from './autopilot.js';
@@ -170,7 +171,7 @@ export function registerBackroom({ staff, h }) {
   });
   staff.post('/driver-cash/settle', mgr, (req, res) => {
     const b = parse(z.object({ userId: z.number().int(), day: dayField('Pick a valid date').optional(), countedCents: z.number().int().min(0).max(10_000_000), note: z.string().trim().max(200).default('') }), req.body);
-    const day = dayQ(b.day);
+    const day = dayQ(b.day); assertOpen(day); // round 62
     const d = cashDay(day).find((x) => x.userId === b.userId); if (!d) throw err('That driver has no deliveries that day', 404);
     if (d.settled) throw err('That driver is already checked out for the day', 409);
     const over = b.countedCents - d.expectedCents;
@@ -183,6 +184,7 @@ export function registerBackroom({ staff, h }) {
   });
   staff.delete('/driver-cash/settle/:id', mgr, (req, res) => {
     const s = db.prepare('SELECT * FROM driver_settles WHERE id = ?').get(idParam(req)); if (!s) throw err('Not found', 404);
+    assertOpen(s.day); // round 62
     db.prepare('DELETE FROM driver_settles WHERE id = ?').run(s.id);
     audit(req.user, 'driver.unsettle', `user ${s.user_id} ${s.day}`, clientIp(req)); notifyStaff('orders'); res.json({ ok: true });
   });

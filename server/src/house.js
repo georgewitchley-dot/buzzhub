@@ -3,12 +3,14 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, currentTz, forEachLocation } from './db.js';
+import { assertOpen, monthClosedFor } from './monthclose.js';
 import { stripe, stripeEnabled } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
 import { dailyBooks } from './reach.js';
 import { every } from './autopilot.js';
 import { cateringPrep, cateringNeeds } from './caterhold.js';
+import { dietTotals } from './caterallergy.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -275,13 +277,18 @@ export function registerHouse({ app, staff, io, h }) {
   staff.post('/deposits', requireAuth('owner'), (req, res) => {
     const b = parse(z.object({ source: z.enum(['cash', 'card', 'app']), amountCents: z.number().int().min(1).max(1e9), depositDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), coverFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), coverTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reference: z.string().trim().max(60).optional(), note: z.string().trim().max(200).optional() }), req.body);
     if (b.coverTo < b.coverFrom) throw err('The last sales day is before the first');
+    assertOpen(b.depositDate); // round 62
     db.prepare('INSERT INTO bank_deposits (source, amount_cents, deposit_date, cover_from, cover_to, reference, note, created_by) VALUES (?,?,?,?,?,?,?,?)').run(b.source, b.amountCents, b.depositDate, b.coverFrom, b.coverTo, b.reference || null, b.note || null, req.user.id);
     audit(req.user, 'deposit.add', `${b.source} ${fmt(b.amountCents)} for ${b.coverFrom}..${b.coverTo}`, clientIp(req)); res.json({ ok: true });
   });
-  staff.delete('/deposits/:id', requireAuth('owner'), (req, res) => { db.prepare('DELETE FROM bank_deposits WHERE id = ?').run(idParam(req)); audit(req.user, 'deposit.delete', `#${req.params.id}`, clientIp(req)); res.json({ ok: true }); });
+  staff.delete('/deposits/:id', requireAuth('owner'), (req, res) => {
+    const was = db.prepare('SELECT deposit_date FROM bank_deposits WHERE id = ?').get(idParam(req)); if (was) assertOpen(was.deposit_date); // round 62
+    db.prepare('DELETE FROM bank_deposits WHERE id = ?').run(idParam(req)); audit(req.user, 'deposit.delete', `#${req.params.id}`, clientIp(req)); res.json({ ok: true }); });
   staff.post('/deposits/import', requireAuth('owner'), wrap(async (req, res) => {
-    let added = 0; const notes = [];
-    const ins = db.prepare("INSERT OR IGNORE INTO bank_deposits (source, amount_cents, deposit_date, cover_from, cover_to, reference, note, external_id, created_by) VALUES ('card', ?, ?, ?, ?, ?, ?, ?, ?)");
+    let added = 0; let skippedClosed = 0; const notes = [];
+    const ins0 = db.prepare("INSERT OR IGNORE INTO bank_deposits (source, amount_cents, deposit_date, cover_from, cover_to, reference, note, external_id, created_by) VALUES ('card', ?, ?, ?, ?, ?, ?, ?, ?)");
+    // round 62: payouts that arrived in a closed month are left out
+    const ins = { run: (...a) => { if (monthClosedFor(a[1])) { skippedClosed += 1; return { changes: 0 }; } return ins0.run(...a); } };
     const dayOf = (sec) => new Intl.DateTimeFormat('en-CA', { timeZone: currentTz() }).format(new Date(sec * 1000));
     if (stripeEnabled()) {
       const r = await stripe('GET', '/payouts?limit=30').catch((e) => { notes.push(`Stripe: ${e.message}`); return { data: [] }; });
@@ -291,6 +298,7 @@ export function registerHouse({ app, staff, io, h }) {
       const r = await h.squareGet?.(`/v2/payouts?location_id=${process.env.SQUARE_LOCATION_ID}&limit=30`).catch((e) => { notes.push(`Square: ${e.message}`); return { payouts: [] }; });
       for (const p of r?.payouts || []) { if (!['SENT', 'PAID'].includes(p.status)) continue; const d = (p.arrival_date || p.created_at || '').slice(0, 10); if (!d) continue; added += ins.run(Number(p.amount_money?.amount || 0), d, addDays(d, -1), addDays(d, -1), p.id, 'Square payout', `square:${p.id}`, req.user.id).changes; }
     }
+    if (skippedClosed) notes.push(`${skippedClosed} ${skippedClosed === 1 ? 'payout' : 'payouts'} in a closed month left out.`);
     audit(req.user, 'deposit.import', `${added} payouts`, clientIp(req)); res.json({ added, notes });
   }));
 
@@ -298,7 +306,8 @@ export function registerHouse({ app, staff, io, h }) {
   staff.get('/menu-engineering', mgr, (req, res) => res.json(menuEngineering(Math.min(180, Math.max(7, Number(req.query.days) || 30)))));
   staff.get('/prep', (req, res) => {
     const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : addDays(localToday(), 1);
-    res.json({ ...prepList(d), catering: cateringPrep(d), cateringNeeds: cateringNeeds(d) });
+    const catering = cateringPrep(d);
+    res.json({ ...prepList(d), catering, cateringNeeds: cateringNeeds(d), dietaryTotals: dietTotals(catering) });
   });
 
   /* ===== jobs: overdue checklists, expired pending tickets ===== */

@@ -4,10 +4,12 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, getJwtSecret, forEachLocation } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import { staffFromToken, SESSION_COOKIE } from './security.js';
 import { whosOn } from './timeclock.js';
 import { prepList } from './house.js';
 import { cateringPrep } from './caterhold.js';
+import { dietTotals } from './caterallergy.js';
 import { stationFor, stationList } from './kds.js';
 import { pushToUsers } from './notify.js';
 import { every } from './autopilot.js';
@@ -119,7 +121,8 @@ export function registerRun({ app, staff, io, h }) {
     const shelf = Object.fromEntries(db.prepare('SELECT id, shelf_days FROM menu_items').all().map((m) => [m.id, m.shelf_days]));
     const items = (h.prepSplit ? h.prepSplit(items1) : items1).map((i) => ({ ...i, shelfDays: shelf[i.id] ?? null }));
     const ingIds = new Set(db.prepare(`SELECT ingredient_id FROM item_recipes WHERE item_id IN (${items.map((i) => i.id).join(',') || 0})`).all().map((r) => r.ingredient_id));
-    res.json({ date: p.date, weekday: p.weekday, weeksOfData: p.weeksOfData, bufferPct: p.bufferPct, prepLabels: getSettings().prep_labels === '1', business: getSettings().business_name, leftovers: h.prepLeftoversToday ? h.prepLeftoversToday() : {}, items: items.map((i) => ({ ...i, recipe: h.prepRecipe ? h.prepRecipe(i.id, i.prep) : [] })), ingredients: p.ingredients.filter((g) => ingIds.has(g.id)), catering: cateringPrep(p.date) });
+    const catering = cateringPrep(p.date);
+    res.json({ date: p.date, weekday: p.weekday, weeksOfData: p.weeksOfData, bufferPct: p.bufferPct, prepLabels: getSettings().prep_labels === '1', business: getSettings().business_name, leftovers: h.prepLeftoversToday ? h.prepLeftoversToday() : {}, items: items.map((i) => ({ ...i, recipe: h.prepRecipe ? h.prepRecipe(i.id, i.prep) : [] })), ingredients: p.ingredients.filter((g) => ingIds.has(g.id)), catering, dietaryTotals: dietTotals(catering) });
   });
 
   app.get('/api/kds/done-list', (req, res) => {
@@ -155,6 +158,7 @@ export function registerRun({ app, staff, io, h }) {
     const s = getSettings();
     if (o.makegood_at) throw err('Already made good', 409);
     if (o.paid_at) throw err('This order is already paid; take care of it at the table', 409);
+    assertOpenOrder(o); // round 62
     let what;
     if (kind === 'item') {
       const m = db.prepare('SELECT * FROM menu_items WHERE id = ? AND active = 1').get(Number(s.makegood_item_id || 0)); if (!m) throw err('Pick the make-good dish in Settings first');

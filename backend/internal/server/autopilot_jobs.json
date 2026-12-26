@@ -531,10 +531,19 @@
   "scope": "account"
  },
  {
+  "run": "invoice deposit reminders",
+  "key": "invoice-deposit-reminders",
+  "name": "Deposit reminders",
+  "desc": "When it is on, emails a client once when an invoice's deposit is still unpaid and the event is only a few days away (you choose how many), from 9:00. Managers can turn it off per invoice.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "invoice reminders",
   "key": "invoice-reminders",
   "name": "Unpaid invoice reminders",
-  "desc": "When it is on, emails a client a polite reminder 3, 7 and 14 days after an invoice's due date while money is still owed, from 9:00. Managers can turn it off per invoice.",
+  "desc": "When it is on, emails a client a polite reminder 3, 7 and 14 days after an invoice's due date while money is still owed, from 9:00. With a payment plan, 3, 7 and 14 days after each payment that is due. Managers can turn it off per invoice.",
   "every": "1h",
   "group": "Money and suppliers",
   "scope": "account"
@@ -698,6 +707,15 @@
   "name": "Clear old buzzer links",
   "desc": "Removes phone notification links for guests who left over a day ago.",
   "every": "1h",
+  "group": "Housekeeping",
+  "scope": "account"
+ },
+ {
+  "run": "accountant access cleanup",
+  "key": "accountant-access-cleanup",
+  "name": "Clear old accountant visits",
+  "desc": "Deletes the list of what accountants looked at after 180 days.",
+  "every": "24h",
   "group": "Housekeeping",
   "scope": "account"
  },

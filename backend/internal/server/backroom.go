@@ -574,6 +574,9 @@ func (a *App) registerBackroom(rt *router) {
 			return err
 		}
 		uid, counted, note := i64(b["userId"]), i64(b["countedCents"]), str(b["note"])
+		if err := c.assertOpen(day); err != nil { // round 62: closed months
+			return err
+		}
 		drivers, err := c.backroomCashDay(day)
 		if err != nil {
 			return err
@@ -631,6 +634,9 @@ func (a *App) registerBackroom(rt *router) {
 		}
 		if s == nil {
 			return notFound("Not found")
+		}
+		if err := c.assertOpen(str(s["day"])); err != nil { // round 62: closed months
+			return err
 		}
 		if _, err := c.Run(`DELETE FROM driver_settles WHERE id = ?`, s["id"]); err != nil {
 			return err

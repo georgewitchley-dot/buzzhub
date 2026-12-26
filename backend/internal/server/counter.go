@@ -260,6 +260,9 @@ func (a *App) registerCounter(rt *router) {
 		if st := str(o["status"]); st == "paid" || st == "void" || truthy(o["prepaid"]) {
 			return conflict("Order already closed")
 		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return err
+		}
 		exempt := b["exempt"] == true
 		cert := str(b["cert"])
 		if exempt && cert == "" {

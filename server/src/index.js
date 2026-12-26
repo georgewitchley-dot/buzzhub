@@ -12,6 +12,7 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import { db, getSettings, setSettings, audit, seedDemoData, runIn, currentSlug, forEachLocation, locationExists, allSlugs, listLocations, createLocationDb, SLUG_RE, getJwtSecret } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import {
   SESSION_COOKIE, ROLE_RANK, hashPin, findUserByPin, pinInUse, pinProblem, loginBlocked, recordLoginFail,
   clearLoginFails, issueSession, clearSession, userFromToken, requireAuth, csrfGuard, newGuestToken, clientIp,
@@ -79,9 +80,14 @@ import { registerPriceCreep } from './pricecreep.js';
 import { registerWarranty } from './warranty.js';
 import { registerEquipCare } from './equipcare.js';
 import { registerInvCredit } from './invcredit.js';
+import { registerInvPlan } from './invplan.js';
+import { registerMonthClose } from './monthclose.js';
+import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
 import { registerPoExpect } from './poexpect.js';
+import { registerSupConfirm } from './supconfirm.js';
+import { registerPoCredit } from './pocredit.js';
 import { registerRefundStuck } from './refundstuck.js';
 import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
@@ -101,6 +107,7 @@ import { registerKeyCheck } from './keycheck.js';
 import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
+import { registerCaterAllergy } from './caterallergy.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
@@ -797,6 +804,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     weekly_report_emails: z.string().trim().max(600).refine((v) => { if (!v) return true; const xs = v.split(',').map((e) => e.trim()); return xs.length <= 5 && xs.every((e) => /^\S+@\S+\.\S+$/.test(e)); }, 'Enter up to 5 email addresses separated by commas'),
     weekly_report_mail: z.enum(['0', '1']),
     invoice_reminders: z.enum(['0', '1']),
+    invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1112,6 +1120,7 @@ staff.post('/orders/:id/pay', (req, res) => {
   const b = parse(z.object({ method: z.enum(['cash', 'card', 'other']), tipCents: z.number().int().min(0).max(1_000_000).optional(), tenderedCents: z.number().int().min(0).optional() }), req.body);
   let o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
   if (!o || ['paid', 'void'].includes(o.status)) return res.status(409).json({ error: 'Order already closed' });
+  assertOpenOrder(o); // round 62: not on an order from a closed month
   if (o.guest_id) setTimeout(() => pushGuest(o.guest_id), 0);
   const tip = b.tipCents || 0;
   if (o.prepaid) return res.status(409).json({ error: 'This order was already paid online' });
@@ -1152,6 +1161,7 @@ staff.post('/orders/:id/pay', (req, res) => {
 staff.post('/orders/:id/void', (req, res, next) => G.managerOr('void')(req, res, next), (req, res) => {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(idParam(req));
   if (!o || o.status === 'void') return res.status(409).json({ error: 'Cannot void' });
+  assertOpenOrder(o); // round 62
   const why = G.voidReason ? G.voidReason(req.body) : null;
   db.prepare("UPDATE orders SET status='void' WHERE id=?").run(o.id);
   if (why) G.voidLogged(o, why, req.user, req.approvedBy);
@@ -1483,6 +1493,9 @@ registerBack({ app, staff, h: G });
 registerPayments({ app, staff, io, h: G });
 registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
+registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
+registerMonthClose({ staff, h: G }); // round 62: close a finished month
+registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });
 registerExtras({ app, staff, io, h: G });
@@ -1541,6 +1554,8 @@ registerWarranty({ staff, h: G });
 registerPriceQuestion({ staff, h: G });
 registerSupplierScore({ staff, h: G });
 registerPoExpect({ staff, h: G });
+registerSupConfirm({ app, h: G });
+registerPoCredit({ staff, h: G });
 registerRefundStuck({ staff, h: G });
 registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
@@ -1560,6 +1575,7 @@ registerKeyCheck({ app, staff, io, h: G });
 registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
+registerCaterAllergy({ staff, h: G });
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });

@@ -2,6 +2,7 @@
 // loyalty tiers, call server button, weekly owner report, more languages, supplier bills (accounts payable).
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, currentTz, forEachLocation } from './db.js';
+import { assertOpen } from './monthclose.js';
 import { menuHooks } from './commerce.js';
 import { pushToUsers, emailEnabled, emailGuest } from './notify.js';
 import { dayBounds } from './ops.js';
@@ -388,15 +389,19 @@ export function registerOwner({ app, staff, io, h }) {
   staff.post('/supplier-bills', owner, (req, res) => {
     const b = parse(billSchema, req.body);
     if (b.dueDate < b.billDate) throw err('The due date is before the bill date');
+    assertOpen(b.billDate); // round 62
     if (!db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(b.supplierId)) throw err('Pick a supplier');
     if (b.number && db.prepare("SELECT 1 FROM supplier_bills WHERE supplier_id = ? AND number = ? AND status <> 'void'").get(b.supplierId, b.number)) throw err(`Bill ${b.number} from this supplier is already entered`, 409);
     const id = db.prepare('INSERT INTO supplier_bills (supplier_id, po_id, number, bill_date, due_date, amount_cents, category, note, created_by) VALUES (?,?,?,?,?,?,?,?,?)').run(b.supplierId, b.poId ?? null, b.number || null, b.billDate, b.dueDate, b.amountCents, b.category, b.note || null, req.user.id).lastInsertRowid;
     audit(req.user, 'bill.add', `${fmt(b.amountCents)} due ${b.dueDate}`, clientIp(req)); notifyStaff('bills'); res.json({ id });
   });
-  staff.put('/supplier-bills/:id', owner, (req, res) => { const b = parse(billSchema, req.body); db.prepare("UPDATE supplier_bills SET supplier_id=?, po_id=?, number=?, bill_date=?, due_date=?, amount_cents=?, category=?, note=? WHERE id=? AND status <> 'void'").run(b.supplierId, b.poId ?? null, b.number || null, b.billDate, b.dueDate, b.amountCents, b.category, b.note || null, idParam(req)); notifyStaff('bills'); res.json({ ok: true }); });
+  staff.put('/supplier-bills/:id', owner, (req, res) => { const b = parse(billSchema, req.body);
+    const was = db.prepare("SELECT bill_date FROM supplier_bills WHERE id = ? AND status <> 'void'").get(idParam(req)); if (was) { assertOpen(was.bill_date); assertOpen(b.billDate); } // round 62
+    db.prepare("UPDATE supplier_bills SET supplier_id=?, po_id=?, number=?, bill_date=?, due_date=?, amount_cents=?, category=?, note=? WHERE id=? AND status <> 'void'").run(b.supplierId, b.poId ?? null, b.number || null, b.billDate, b.dueDate, b.amountCents, b.category, b.note || null, idParam(req)); notifyStaff('bills'); res.json({ ok: true }); });
   staff.post('/supplier-bills/:id/pay', owner, (req, res) => {
     const b = parse(z.object({ amountCents: z.number().int().min(1).max(100_000_000), method: z.enum(['ach', 'check', 'card', 'cash', 'zelle', 'other']), reference: z.string().trim().max(60).optional(), paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.body);
     const bill = db.prepare("SELECT * FROM supplier_bills WHERE id = ? AND status = 'open'").get(idParam(req)); if (!bill) throw err('This bill is not open', 409);
+    assertOpen(b.paidOn); // round 62
     const v = billView(bill); if (b.amountCents > v.owedCents) throw err(`Only ${fmt(v.owedCents)} is owed on this bill`);
     db.transaction(() => {
       db.prepare('INSERT INTO bill_payments (bill_id, amount_cents, method, reference, paid_on, user_id) VALUES (?,?,?,?,?,?)').run(bill.id, b.amountCents, b.method, b.reference || null, b.paidOn, req.user.id);
@@ -405,7 +410,9 @@ export function registerOwner({ app, staff, io, h }) {
     })();
     audit(req.user, 'bill.pay', `${v.supplier} ${fmt(b.amountCents)} ${b.method}`, clientIp(req)); notifyStaff('bills'); notifyStaff('cash'); res.json({ ok: true });
   });
-  staff.post('/supplier-bills/:id/void', owner, (req, res) => { const r = db.prepare("UPDATE supplier_bills SET status = 'void' WHERE id = ? AND NOT EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = supplier_bills.id)").run(idParam(req)); if (!r.changes) throw err('A bill with payments cannot be voided', 409); audit(req.user, 'bill.void', `#${req.params.id}`, clientIp(req)); notifyStaff('bills'); res.json({ ok: true }); });
+  staff.post('/supplier-bills/:id/void', owner, (req, res) => {
+    const was = db.prepare('SELECT bill_date FROM supplier_bills WHERE id = ?').get(idParam(req)); if (was) assertOpen(was.bill_date); // round 62
+    const r = db.prepare("UPDATE supplier_bills SET status = 'void' WHERE id = ? AND NOT EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = supplier_bills.id)").run(idParam(req)); if (!r.changes) throw err('A bill with payments cannot be voided', 409); audit(req.user, 'bill.void', `#${req.params.id}`, clientIp(req)); notifyStaff('bills'); res.json({ ok: true }); });
   staff.put('/supplier-bills/:id/photo', owner, (req, res) => {
     const { dataUrl } = parse(z.object({ dataUrl: z.string().max(1_400_000) }), req.body);
     const m = /^data:(image\/(png|jpeg|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl); if (!m) throw err('Upload a photo or a PDF');

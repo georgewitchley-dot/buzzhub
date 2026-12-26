@@ -66,6 +66,9 @@ def strip(v):
     if isinstance(v, str): return re.sub(r'https?://(localhost|127\.0\.0\.1):\d+', 'BASE', v)
     return v
 
+# round 62: the order email carries the supplier's own confirm link (random, on each server's address)
+LINK = lambda t: re.sub(r'https?://(localhost|127\.0\.0\.1):\d+/supplier-order/[A-Za-z0-9_-]+', 'BASE/supplier-order/TOKEN', t or '')
+
 def mails():
     """Emails the fake got since the last call: (to, subject, text, [(filename, contentType, content)])."""
     with LOCK:
@@ -122,19 +125,19 @@ for base, jar, lab in [(N, JN, 'node'), (G, JG, 'go')]:
     r['send_null'] = S('POST', f"/purchase-orders/{po4['id']}/send", {'expectedOn': None})
     r['send_default'] = S('POST', f"/purchase-orders/{po3['id']}/send", {'email': True})
     m = mails()
-    r['mail_plain'] = [(x[0], re.sub(r'Order \d+', 'Order N', x[1]), re.sub(r'Order \d+', 'Order N', x[2]), [(re.sub(r'\d+', 'N', f[0]), f[1], f[2]) for f in x[3]]) for x in m]
+    r['mail_plain'] = [(x[0], re.sub(r'Order \d+', 'Order N', x[1]), re.sub(r'Order \d+', 'Order N', LINK(x[2])), [(re.sub(r'\d+', 'N', f[0]), f[1], f[2]) for f in x[3]]) for x in m]
     r['mail_plain_ok'] = len(m) == 1 and 'Please deliver by' in m[0][2] and 'The order is attached as a spreadsheet.' in m[0][2] and m[0][3][0][0] == f"order-{po3['id']}.csv"
     pos = {p['id']: p for p in C('GET', '/purchase-orders')[1]['orders']}
     r['sent_dates'] = (pos[po3['id']]['expectedOn'] == next_delivery(TODAY, {3}, 2), pos[po4['id']]['expectedOn'])
     r['send_fresh'] = S('POST', f"/purchase-orders/{po1['id']}/send", {'email': True})
     m = mails()
-    r['mail_fresh'] = [(x[0], re.sub(r'Order \d+', 'Order N', x[1]), re.sub(r'Order \d+', 'Order N', x[2]), [(re.sub(r'\d+', 'N', f[0]), f[1], f[2]) for f in x[3]]) for x in m]
+    r['mail_fresh'] = [(x[0], re.sub(r'Order \d+', 'Order N', x[1]), re.sub(r'Order \d+', 'Order N', LINK(x[2])), [(re.sub(r'\d+', 'N', f[0]), f[1], f[2]) for f in x[3]]) for x in m]
     r['csv'] = m[0][3][0][2] if m and m[0][3] else None
     # attachCsv off: no file, no extra line
     C('PUT', f'/suppliers/{fresh}', {'name': 'Fresh Farms', 'email': 'orders@example.com', 'attachCsv': False})
     r['send_nocsv'] = S('POST', f"/purchase-orders/{po2['id']}/send", {'email': True})
     m = mails()
-    r['mail_nocsv'] = [(x[0], re.sub(r'Order \d+', 'Order N', x[1]), re.sub(r'Order \d+', 'Order N', x[2]), x[3]) for x in m]
+    r['mail_nocsv'] = [(x[0], re.sub(r'Order \d+', 'Order N', x[1]), re.sub(r'Order \d+', 'Order N', LINK(x[2])), x[3]) for x in m]
 
     # standing orders show the delivery day they arrive
     C('PUT', f'/suppliers/{fresh}', {'name': 'Fresh Farms', 'email': 'orders@example.com', 'attachCsv': True})

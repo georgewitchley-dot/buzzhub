@@ -4,6 +4,7 @@
 // check_fees keeps the breakdown for reports.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation } from './db.js';
+import { assertOpenOrder } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { orderHooks } from './commerce.js';
@@ -82,6 +83,7 @@ export function registerCheckAdds({ staff, h }) {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(idParam(req)); if (!o) throw err('Not found', 404);
     if (o.status === 'void') throw err('That order is void', 409);
     if (o.paid_at) throw err('That order is paid', 409);
+    assertOpenOrder(o); // round 62
     if (b.bottles && !cork) throw err('Corkage is off');
     if (b.cakeGuests && !cake) throw err('The cake-cutting fee is off');
     if (b.waive && !isMgr(req.user)) throw Object.assign(err('A manager has to waive it', 403), { needsManager: true });

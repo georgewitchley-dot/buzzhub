@@ -50,7 +50,7 @@ import { EventSheets, Kegs, ManagerOnDuty, Minors, StandingOrders, Tanks, WineCe
 import { DeliveryPayouts, SafetyGear } from './Safety';
 import { InspectorBinder } from './InspectorBinder';
 import { RestGaps, RestroomRounds, StaffSurvey, TipCredit } from './TeamCare';
-import { LocalEvents, RecurringBills, StorageMap, VoidsComps } from './Books';
+import { CloseMonths, LocalEvents, RecurringBills, StorageMap, VoidsComps } from './Books';
 import { Handbook, Leavers, OpenShifts, Timesheets } from './TeamDesk';
 import { Cooling, EightySix, GuestNeeds, Reviews } from './FloorLog';
 import { SectionHistory } from './SectionHistory';
@@ -240,6 +240,7 @@ const NAV = [
   { g: 'money', to: '/attach-rate', icon: 'chart', label: 'Attach rate', min: 'manager' },
   { g: 'money', to: '/dormant-gift-cards', icon: 'gift', label: 'Dormant gift cards', min: 'manager' },
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
+  { g: 'money', to: '/close-months', icon: 'lock', label: 'Close a month', min: 'manager' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
   { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'manager' },
   { g: 'money', to: '/watch-alerts', icon: 'bell', label: 'Watch alerts', min: 'manager' },
@@ -550,6 +551,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="cash-flow" element={<CashFlow />} />
                   <Route path="report" element={<WeeklyReport />} />
                   <Route path="sent-emails" element={<SentEmails />} />
+                  <Route path="close-months" element={<CloseMonths />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
               )}
@@ -691,6 +693,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="staff-survey" element={<StaffSurvey />} />}
                   {can('owner') && <Route path="tip-credit" element={<TipCredit />} />}
                   {can('owner') && <Route path="recurring-bills" element={<RecurringBills />} />}
+                  {can('manager') && <Route path="close-months" element={<CloseMonths />} />}
                   {can('manager') && <Route path="storage-map" element={<StorageMap />} />}
                   {can('manager') && <Route path="local-events" element={<LocalEvents />} />}
                   {can('manager') && <Route path="voids-comps" element={<VoidsComps />} />}

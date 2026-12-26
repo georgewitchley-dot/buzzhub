@@ -822,6 +822,20 @@ func (a *App) registerBack(rt *router) {
 		for k, v := range poexpectFields(po, c.ownerToday()) {
 			out[k] = v
 		}
+		// round 62: the supplier's confirmation (supconfirm.go) and the credit request for a short delivery (pocredit.go)
+		conf, err := c.supconfirmFields(po)
+		if err != nil {
+			return nil, err
+		}
+		cred, err := c.pocreditFields(po)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range []M{conf, cred} {
+			for k, v := range m {
+				out[k] = v
+			}
+		}
 		return out, nil
 	}
 	// unusualPo is what looks unusual on a draft order, so the owner can check before sending: a line more than 3x that item's
@@ -1070,8 +1084,23 @@ func (a *App) registerBack(rt *router) {
 				}
 				files = []emailAttachment{{Filename: "order-" + backJSStr(po["id"]) + ".csv", ContentType: "text/csv", Content: []byte(csv)}}
 			}
-			emailed, _ = emailGuest(str(sup["email"]), emailMsg{Kind: "supplier-order", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("Order %s from %s", backJSStr(po["id"]), s["business_name"]),
-				Message: fmt.Sprintf("Hello %s,\n\nPlease send:\n%s%s\n\nThank you.", str(sup["name"]), strings.Join(parts, "\n"), notes), Link: c.a.cfg.PublicURL, Accent: s["accent"], Button: s["business_name"], Attachments: files})
+			// round 62: the supplier confirms from this link (supconfirm.go)
+			confirm, err := c.supconfirmLink(po["id"])
+			if err != nil {
+				return err
+			}
+			notes += "\n\nPlease confirm the order, or tell us a different delivery date, with the link below."
+			var sendErr error
+			emailed, sendErr = emailGuest(str(sup["email"]), emailMsg{Kind: "supplier-order", Slug: c.Slug(), BusinessName: s["business_name"], Subject: fmt.Sprintf("Order %s from %s", backJSStr(po["id"]), s["business_name"]),
+				Message: fmt.Sprintf("Hello %s,\n\nPlease send:\n%s%s\n\nThank you.", str(sup["name"]), strings.Join(parts, "\n"), notes), Link: confirm, Accent: s["accent"], Button: "Confirm the order", Attachments: files})
+			if sendErr != nil {
+				emailed = false
+			}
+			if emailed {
+				if err := c.supconfirmEmailed(po["id"]); err != nil {
+					return err
+				}
+			}
 		}
 		if _, err := c.Run(`UPDATE purchase_orders SET status = 'sent', sent_at = datetime('now') WHERE id = ?`, po["id"]); err != nil {
 			return err

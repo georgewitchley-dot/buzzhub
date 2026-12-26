@@ -9,7 +9,7 @@ import { PageHead, useCC, useLive } from './CommandCenter';
 import { CateringInvoice, ClientForm } from './CateringInvoice';
 import { acceptedText } from './cateringAccept';
 import { CateringFeed, CateringPrepSection } from './CateringPrep';
-import { DietFields, DietLine, dietBody, dietForm, dietPreview } from './cateringDiet';
+import { AllergyWarnings, DietFields, DietLine, allergyPreview, dietBody, dietForm, dietPreview } from './cateringDiet';
 
 type Row = { itemId: string; portions: string };
 const num = (v: number) => (v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -19,13 +19,13 @@ const plural = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
 /** "Mar 3" */
 const monDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
-function Sheet({ d, cur, forPrint, diet }: { d: any; cur: string; forPrint?: boolean; diet?: any }) {
+function Sheet({ d, cur, forPrint, diet, allergy }: { d: any; cur: string; forPrint?: boolean; diet?: any; allergy?: any }) {
   const c = (x: number | null) => (x === null || x === undefined ? '' : money(Math.round(x), cur));
   const anyOnOrder = d.shopping.some((s: any) => s.onOrder > 0);
   return (
     <div className="scale-sheet">
       {forPrint && <h1 style={{ margin: '0 0 4px' }}>{d.name || 'Catering prep sheet'}</h1>}
-      {diet?.dietaryText && <div style={{ marginBottom: 12 }}><h3 style={{ margin: '0 0 4px' }}>Dietary</h3><DietLine x={diet} red /></div>}
+      {diet?.dietaryText && <div style={{ marginBottom: 12 }}><h3 style={{ margin: '0 0 4px' }}>Dietary</h3><DietLine x={diet} red /><AllergyWarnings x={allergy} style={{ marginTop: 6 }} /></div>}
       {forPrint && <p style={{ margin: '0 0 12px' }}>{plural(d.portions, 'portion')} in all. Food cost {c(d.costCents)}{d.costPerPortionCents !== null ? `, ${c(d.costPerPortionCents)} a portion` : ''}.</p>}
       {d.missing.length > 0 && (
         <div className="claim" style={{ marginBottom: 14 }}>No recipe yet for {d.missing.join(', ')}. Add its ingredients in Purchasing to see amounts and cost. The totals below leave {d.missing.length === 1 ? 'it' : 'them'} out.</div>
@@ -470,6 +470,45 @@ function ChangeRequests({ h, onClose, onSaved }: { h: any; onClose: () => void; 
   );
 }
 
+/** The dishes a catering event serves (for the allergy check against its dietary needs). */
+function DishesForm({ h, onClose, onSaved }: { h: any; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [menu] = useLive(['menu'], () => api('/staff/huddle/recipes'), []);
+  const [rows, setRows] = useState<Row[]>((h.dishes || []).map((x: any) => ({ itemId: String(x.itemId), portions: x.portions === null ? '' : String(x.portions) })));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    const list = rows.filter((r) => r.itemId).map((r) => ({ itemId: Number(r.itemId), portions: r.portions.trim() ? Number(r.portions) : null }));
+    if (list.some((x) => x.portions !== null && !(x.portions > 0))) { toast('Enter portions as a number, like 40, or leave it empty.', 'err'); return; }
+    setBusy(true);
+    try {
+      const r = await api(`/staff/catering-holds/${h.id}/dishes`, { method: 'PUT', body: { dishes: list } });
+      toast(r.dietaryWarnings.length ? `Saved. ${r.dietaryWarnings.length} allergy warning${r.dietaryWarnings.length === 1 ? '' : 's'} to check.` : 'Saved.', 'ok');
+      onSaved(); onClose();
+    } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const cats = menu ? [...new Set(menu.map((r: any) => r.category || 'Other'))] as string[] : [];
+  return (
+    <Modal title={`Dishes for ${h.name}`} onClose={onClose} width={520}>
+      <p className="muted" style={{ marginTop: 0 }}>The dishes this event serves. Their allergens from your menu are checked against the guests' dietary needs.</p>
+      {!menu ? <p className="muted">Loading…</p> : <div style={{ display: 'grid', gap: 8 }}>
+        {rows.map((r, i) => (
+          <div key={i} className="row" style={{ gap: 8 }}>
+            <select className="input grow" value={r.itemId} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))} aria-label="Dish">
+              <option value="">Pick a dish…</option>
+              {cats.map((c) => <optgroup key={c} label={c}>{menu.filter((x: any) => (x.category || 'Other') === c).map((x: any) => <option key={x.itemId} value={x.itemId}>{x.name}</option>)}</optgroup>)}
+            </select>
+            <input className="input" inputMode="decimal" style={{ width: 90 }} value={r.portions} placeholder="Portions" aria-label="Portions" onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, portions: e.target.value } : x)))} />
+            <button className="btn sm ghost danger" onClick={() => setRows(rows.filter((_, n) => n !== i))}>Remove</button>
+          </div>
+        ))}
+        {rows.length < 60 && <button className="btn ghost" style={{ justifySelf: 'start' }} onClick={() => setRows([...rows, { itemId: '', portions: '' }])}>Add a dish</button>}
+        <button className="btn primary lg block" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save dishes'}</button>
+      </div>}
+    </Modal>
+  );
+}
+
 function Holds({ d, reload }: { d: any; reload: () => void }) {
   const toast = useToast();
   const { settings } = useCC();
@@ -480,6 +519,7 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
   const [invoiceFor, setInvoiceFor] = useState<number | null>(null);
   const [clientFor, setClientFor] = useState<number | null>(null);
   const [requestsFor, setRequestsFor] = useState<number | null>(null);
+  const [dishesFor, setDishesFor] = useState<number | null>(null);
   const taxRate = Number(settings.tax_rate) || 0;
   const all = [...d.holds, ...d.done];
   const bookAgain = async () => {
@@ -498,6 +538,12 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       const r = await api(`/staff/catering-holds/${h.id}/${what}`, { method: 'POST', body: {} });
       toast(what === 'used' ? `Taken off stock${r.untracked.length ? `. Not counted in stock, so left alone: ${r.untracked.join(', ')}` : ''}.` : 'Released.', 'ok');
       reload();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const checked = async (h: any) => {
+    try {
+      await api(`/staff/catering-holds/${h.id}/allergy-checked`, { method: 'POST', body: {} });
+      toast(`Allergies checked for ${h.name}.`, 'ok'); reload();
     } catch (e: any) { toast(e.message, 'err'); }
   };
   const prepDay = async (h: any, dayBefore: boolean) => {
@@ -534,6 +580,12 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
       {h.clientName && <div className="dim" style={{ fontSize: 12 }}>For {h.clientName}</div>}
       {h.guests > 0 && <div className="dim" style={{ fontSize: 12 }}>{h.guests} guest{h.guests === 1 ? '' : 's'}{h.perGuestCents !== null ? ` · about ${money(h.perGuestCents, cur)} a guest` : ''}</div>}
       <DietLine x={h} style={{ fontSize: 12, ...(h.dietaryAllergy ? { color: '#b91c1c' } : {}) }} />
+      {h.dishes?.length > 0 && <div className="dim" style={{ fontSize: 12 }}>Dishes: {h.dishes.map((x: any) => x.name).join(', ')}</div>}
+      <AllergyWarnings x={h} style={{ fontSize: 12, marginTop: 4 }} />
+      {h.dietaryWarnings?.length > 0 && (h.allergyChecked
+        ? <div className="dim" style={{ fontSize: 12 }}>Allergies checked by {h.allergyChecked.by || 'someone'}</div>
+        : !done && <button className="btn sm" style={{ marginTop: 4 }} title="Press once the kitchen knows about these allergies. A change to the dishes or dietary needs asks again." onClick={() => checked(h)}>Checked</button>)}
+      {!done && <button className="btn sm ghost" style={{ padding: '0 4px', height: 20, fontSize: 12 }} title="The dishes this event serves, for the allergy check" onClick={() => setDishesFor(h.id)}>{h.dishes?.length ? 'Change dishes' : 'Add dishes'}</button>}
       {h.requestsOpen > 0 && <button className="chip amber" style={{ fontSize: 11.5, cursor: 'pointer', border: 0 }} onClick={() => setRequestsFor(h.id)}>Client asked for a change{h.requestsOpen > 1 ? ` (${h.requestsOpen})` : ''}</button>}
       {h.accepted && <div style={{ fontSize: 12 }} title={h.accepted.times > 1 ? `Accepted ${h.accepted.times} times. This is the latest.` : undefined}>{acceptedText(h.accepted, cur)}
         {h.accepted.changed && <span className="chip amber" style={{ fontSize: 11.5, marginLeft: 4 }} title={`The total is now ${h.totalCents === null ? 'not set' : money(h.totalCents, cur)}. The client can accept the new total from the quote link.`}>Changed since accepted</span>}</div>}
@@ -589,6 +641,8 @@ function Holds({ d, reload }: { d: any; reload: () => void }) {
           <button className="btn primary lg block" disabled={!again.date} onClick={bookAgain}>Book it</button>
         </Modal>
       )}
+      {dishesFor !== null && all.some((h: any) => h.id === dishesFor) && (
+        <DishesForm h={all.find((h: any) => h.id === dishesFor)} onClose={() => setDishesFor(null)} onSaved={() => reload()} />)}
       {requestsFor !== null && all.some((h: any) => h.id === requestsFor) && (
         <ChangeRequests h={all.find((h: any) => h.id === requestsFor)} onClose={() => setRequestsFor(null)} onSaved={() => reload()} />)}
       {moneyFor !== null && [...d.holds, ...d.done].some((h: any) => h.id === moneyFor) && (
@@ -681,16 +735,24 @@ export function CateringScale() {
     if (g !== null && !(Number.isInteger(g) && g >= 1 && g <= 10000)) { toast('Enter the number of guests as a whole number, like 60.', 'err'); return; }
     const dd = dietBody(diet);
     if (dd.error) { toast(dd.error, 'err'); return; }
+    // the dishes for the allergy check, once each (portions added up when a dish is picked twice)
+    const byItem = new Map<number, any>();
+    for (const it of sheet.items) { const x = byItem.get(it.itemId); byItem.set(it.itemId, { itemId: it.itemId, portions: (x?.portions || 0) + it.portions }); }
+    const dishes = [...byItem.values()];
     setHolding(true);
     try {
       const h = await api('/staff/catering-holds', { method: 'POST', body: { name: name.trim(), eventDate: holdDate, lines: hl, prepDayBefore, ...client,
-        ...(svc !== null ? { servicePct: pct(svc) } : {}), ...(tip.trim() ? { tipPct: pct(tip) } : {}), ...(g !== null ? { guests: g } : {}), ...(dd.value ? { dietary: dd.value } : {}) } });
+        ...(svc !== null ? { servicePct: pct(svc) } : {}), ...(tip.trim() ? { tipPct: pct(tip) } : {}), ...(g !== null ? { guests: g } : {}), ...(dd.value ? { dietary: dd.value } : {}),
+        dishes } });
       setHoldId(h.id); reloadHolds();
       toast(`Set aside for ${h.name}. These amounts won't be counted as available until the event.`, 'ok');
     } catch (e: any) { toast(e.message, 'err'); }
     setHolding(false);
   };
   const open = (quotes?.invoices || []).filter((q: any) => !['paid', 'cancelled'].includes(q.status));
+  // the allergy warnings on the sheet: the saved event's own once it is set aside, else worked out from the form
+  const savedHold = holdId ? (holds?.holds || []).find((h: any) => h.id === holdId) : null;
+  const sheetAllergy = !sheet ? null : savedHold || allergyPreview(sheet.items, diet);
   return (
     <>
       <PageHead title="Scale for catering" sub="Pick the dishes and how many portions or guests. See how much of each ingredient to make, one shopping list, and the food cost. Print it as a prep sheet.">
@@ -783,10 +845,10 @@ export function CateringScale() {
               </div>
             </section>
           )}
-          <Sheet d={sheet} cur={cur} diet={dietPreview(diet)} />
+          <Sheet d={sheet} cur={cur} diet={dietPreview(diet)} allergy={sheetAllergy} />
         </>
       )}
-      {sheet && printing && createPortal(<div className="prep-print"><Sheet d={sheet} cur={cur} forPrint diet={dietPreview(diet)} /></div>, document.body)}
+      {sheet && printing && createPortal(<div className="prep-print"><Sheet d={sheet} cur={cur} forPrint diet={dietPreview(diet)} allergy={sheetAllergy} /></div>, document.body)}
     </>
   );
 }

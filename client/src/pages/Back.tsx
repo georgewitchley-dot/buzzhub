@@ -199,6 +199,62 @@ function ReceiveModal({ po, currency, onClose }: { po?: any; currency?: any; onC
     </Modal>
   );
 }
+// Round 62: the supplier's answer from the link in the order email ("Confirmed by supplier Mar 3, delivering Mar 6").
+function SupplierConfirmLine({ po }: { po: any }) {
+  const toast = useToast();
+  const sc = po.supplierConfirm;
+  if (!sc || po.status === 'cancelled') return null;
+  const copy = () => { navigator.clipboard?.writeText(`${window.location.origin}${sc.path}`).then(() => toast('Link copied. Send it to your supplier.', 'ok')).catch(() => toast('Could not copy the link', 'err')); };
+  return (
+    <div style={{ fontSize: 12.5, marginTop: 4 }}>
+      {sc.confirmed ? <span className="chip teal" title={sc.note ? `Their note: ${sc.note}` : undefined}>{sc.text}</span>
+        : <span className="dim">{sc.text}{po.status === 'sent' && <> · <button className="btn sm ghost" onClick={copy}>Copy their link</button></>}</span>}
+      {sc.confirmed && sc.note && <div className="dim">"{sc.note}"</div>}
+    </div>
+  );
+}
+// Round 62: ask the supplier for a credit when a delivery came short.
+function CreditAskModal({ po, currency, onClose }: { po: any; currency?: any; onClose: any }) {
+  const toast = useToast();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const short = po.lines.filter((l: any) => (l.received_qty ?? l.qty) < l.qty).map((l: any) => ({ name: l.name, unit: l.unit, missing: r2(l.qty - (l.received_qty ?? l.qty)), cents: Math.round(r2(l.qty - (l.received_qty ?? l.qty)) * l.cost_cents) }));
+  const total = short.reduce((a: number, l: any) => a + l.cents, 0);
+  const ask = async () => {
+    setBusy(true);
+    try { await api(`/staff/purchase-orders/${po.id}/credit-request`, { method: 'POST', body: { note } }); toast(`Credit asked for. ${po.supplier?.name} got an email.`, 'ok'); onClose(); } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  return (
+    <Modal title={`Ask ${po.supplier?.name || 'the supplier'} for a credit`} onClose={onClose} width={480}>
+      <p className="muted" style={{ margin: 0, fontSize: 14 }}>We email the supplier what was missing from order {po.id}, with prices and the total.</p>
+      <table className="list"><tbody>{short.map((l: any, i: number) => <tr key={i}><td>{l.name}</td><td className="num">{l.missing} {l.unit} missing</td><td className="num">{money(l.cents, currency)}</td></tr>)}
+        <tr><td><b>Total</b></td><td /><td className="num"><b>{money(total, currency)}</b></td></tr></tbody></table>
+      <label className="field"><span>Note for the supplier (optional)</span><textarea className="input" rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <button className="btn primary lg block" disabled={busy} onClick={ask}>Email the credit request</button>
+    </Modal>
+  );
+}
+function CreditSettleModal({ po, currency, onClose }: { po: any; currency?: any; onClose: any }) {
+  const toast = useToast();
+  const cr = po.creditRequest;
+  const [amount, setAmount] = useState((cr.totalCents / 100).toFixed(2));
+  const [note, setNote] = useState('');
+  const settle = async (status: 'credited' | 'declined') => {
+    try {
+      await api(`/staff/purchase-orders/${po.id}/credit-request`, { method: 'PUT', body: { status, note, ...(status === 'credited' ? { amountCents: Math.round(num(amount) * 100) } : {}) } });
+      toast(status === 'credited' ? 'Saved. The credit is in Supplier credits, ready to take off their next bill.' : 'Saved as declined', 'ok'); onClose();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return (
+    <Modal title={`Credit for order ${po.id}`} onClose={onClose} width={420}>
+      <p className="muted" style={{ margin: 0, fontSize: 14 }}>You asked for {money(cr.totalCents, currency)}. When the supplier agrees, enter what they credited. It goes into Supplier credits on the Supplier bills page, where you can take it off their next bill.</p>
+      <label className="field"><span>Amount credited</span><input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+      <label className="field"><span>Note (optional)</span><input className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      <div className="row"><button className="btn primary lg grow" disabled={!(num(amount) > 0)} onClick={() => settle('credited')}>Mark credited</button><button className="btn ghost" onClick={() => settle('declined')}>They said no</button></div>
+    </Modal>
+  );
+}
 export function Purchasing() {
   const { settings } = useCC();
   const cur = settings.currency;
@@ -269,11 +325,15 @@ export function Purchasing() {
                     <td style={{ whiteSpace: 'nowrap' }}>{po.expectedOn ? <>{poDay(po.expectedOn)}{po.late && <> <span className="chip rose">Late</span></>}</> : <span className="dim">Not set</span>}
                       {po.status !== 'cancelled' && <div><button className="btn sm ghost" onClick={() => setModal({ kind: 'expected', po })}>{po.expectedOn ? 'Change' : 'Set date'}</button></div>}</td>
                     <td><span className={`chip ${po.status === 'received' ? 'teal' : po.status === 'sent' ? 'amber' : po.status === 'cancelled' ? '' : 'blue'}`} style={{ textTransform: 'capitalize' }}>{po.status === 'draft' ? 'Draft' : po.status}</span>
-                      {po.unusual?.length > 0 && <div><span className="chip amber" title={po.unusual.map((u) => u.text).join(' ')}>Check amounts</span></div>}</td>
+                      {po.unusual?.length > 0 && <div><span className="chip amber" title={po.unusual.map((u) => u.text).join(' ')}>Check amounts</span></div>}
+                      <SupplierConfirmLine po={po} />
+                      {po.creditRequest && <div style={{ fontSize: 12.5, marginTop: 4 }}><span className={`chip ${po.creditRequest.status === 'credited' ? 'teal' : po.creditRequest.status === 'declined' ? '' : 'amber'}`}>{po.creditRequest.text}</span></div>}</td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {po.status === 'draft' && <button className="btn sm" onClick={() => send(po)}>{pos.emailEnabled && po.supplier?.email ? 'Email it' : 'Mark sent'}</button>}
                       {['draft', 'sent'].includes(po.status) && <button className="btn sm primary" onClick={() => setModal({ kind: 'recv', po })}>Receive</button>}
                       {['sent', 'received'].includes(po.status) && <button className="btn sm ghost" onClick={() => setModal({ kind: 'issues', po })}>Problems</button>}
+                      {po.canAskCredit && <button className="btn sm" onClick={() => setModal({ kind: 'credit', po })}>Ask for a credit</button>}
+                      {po.creditRequest?.status === 'open' && <button className="btn sm" onClick={() => setModal({ kind: 'credit-settle', po })}>Mark credited</button>}
                       {['draft', 'sent'].includes(po.status) && <button className="btn sm ghost danger" onClick={() => api(`/staff/purchase-orders/${po.id}/cancel`, { method: 'POST' }).then(reloadPos)}>Cancel</button>}
                     </td></tr>
                 ))}</tbody></table>
@@ -287,6 +347,8 @@ export function Purchasing() {
       {modal?.kind === 'po' && <NewPoModal data={d} po={modal.po} currency={cur} onClose={close} />}
       {modal?.kind === 'recv' && <ReceiveModal po={modal.po} currency={cur} onClose={close} />}
       {modal?.kind === 'expected' && <ExpectedModal po={modal.po} onClose={close} />}
+      {modal?.kind === 'credit' && <CreditAskModal po={modal.po} currency={cur} onClose={close} />}
+      {modal?.kind === 'credit-settle' && <CreditSettleModal po={modal.po} currency={cur} onClose={close} />}
       {modal?.kind === 'odd' && (
         <Modal title="This order looks bigger than usual" onClose={() => setModal(null)} width={460}>
           <div className="stack">

@@ -622,8 +622,12 @@ func (a *App) registerRun(rt *router) {
 		if err != nil {
 			return err
 		}
+		totals, err := c.caterallergyTotals(catering)
+		if err != nil {
+			return err
+		}
 		s := c.S()
-		return c.JSON(M{"date": p["date"], "weekday": p["weekday"], "weeksOfData": p["weeksOfData"], "bufferPct": p["bufferPct"], "prepLabels": s["prep_labels"] == "1", "business": s["business_name"], "leftovers": left, "items": items, "ingredients": ings, "catering": catering})
+		return c.JSON(M{"date": p["date"], "weekday": p["weekday"], "weeksOfData": p["weeksOfData"], "bufferPct": p["bufferPct"], "prepLabels": s["prep_labels"] == "1", "business": s["business_name"], "leftovers": left, "items": items, "ingredients": ings, "catering": catering, "dietaryTotals": totals})
 	})
 
 	rt.pub("GET /api/kds/done-list", func(c *C) error {
@@ -770,6 +774,9 @@ func (a *App) registerRun(rt *router) {
 		}
 		if truthy(o["paid_at"]) {
 			return "", conflict("This order is already paid; take care of it at the table")
+		}
+		if err := c.assertOpenOrder(o); err != nil { // round 62: closed months
+			return "", err
 		}
 		var what string
 		if kind == "item" {

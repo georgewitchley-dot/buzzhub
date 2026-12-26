@@ -137,6 +137,9 @@ func (c *C) caterholdPrep(date string) ([]M, error) {
 		}
 		g := M{"holdId": h["id"], "name": h["name"], "title": "For " + str(h["name"]), "eventDate": h["event_date"], "dayBefore": str(h["event_date"]) != date, "lines": ls}
 		caterdietView(g, h)
+		if err := c.caterallergyPrep(g, h); err != nil {
+			return nil, err
+		}
 		out = append(out, g)
 	}
 	return out, nil
@@ -471,6 +474,9 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	c.catquoteTermsView(v, h, today)
 	v["guests"], v["perGuestCents"] = caterholdGuestsOf(h, m["totalCents"])
 	caterdietView(v, h)
+	if err := c.caterallergyView(v, h, today); err != nil {
+		return nil, err
+	}
 	c.catexpiryView(v, h, today)
 	if v["requestsOpen"], err = c.N(`SELECT COUNT(*) n FROM catering_quote_requests WHERE hold_id = ? AND replied_at IS NULL`, h["id"]); err != nil {
 		return nil, err
@@ -891,7 +897,7 @@ func (a *App) registerCaterHold(rt *router) {
 			"lines", valid.Array(valid.Ordered("ingredientId", valid.Int(), "qty", valid.Number().Min(0).Max(1e6))).Max(100).Default([]any{}),
 			"prepDayBefore", valid.Bool().Default(false)}
 		shape = append(append(shape, caterholdClientShape()...), "addTax", valid.Bool().Default(false), "servicePct", valid.Number().Optional(), "tipPct", valid.Number().Optional(),
-			"guests", valid.Number().Nullable().Optional(), "dietary", valid.Any())
+			"guests", valid.Number().Nullable().Optional(), "dietary", valid.Any(), "dishes", valid.Any())
 		b, err := c.Body(valid.Ordered(shape...))
 		if err != nil {
 			return err
@@ -968,6 +974,10 @@ func (a *App) registerCaterHold(rt *router) {
 		if err := caterdietCheck(diet, guests); err != nil {
 			return err
 		}
+		dishes, _, err := c.caterallergyField(b)
+		if err != nil {
+			return err
+		}
 		for _, l := range lines {
 			g, err := c.One(`SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1`, l.id)
 			if err != nil {
@@ -998,6 +1008,9 @@ func (a *App) registerCaterHold(rt *router) {
 				return err
 			}
 			ids = append(ids, l.id)
+		}
+		if err := c.caterallergySave(res.LastID, dishes); err != nil {
+			return err
 		}
 		if err := lowCheck(c, ids); err != nil {
 			return err
@@ -1116,6 +1129,9 @@ func (a *App) registerCaterHold(rt *router) {
 				return err
 			}
 			ids = append(ids, y.g["id"])
+		}
+		if err := c.caterallergyCopy(x["id"], res.LastID); err != nil {
+			return err
 		}
 		if err := lowCheck(c, ids); err != nil {
 			return err

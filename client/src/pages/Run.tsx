@@ -8,7 +8,7 @@ import { devicePrint } from '../printing';
 import { printPart } from '../pro-ui';
 import { SeatHistory, TableCombos, JoinTable, MoveTable, PrepPars, PriorityPick, SeatMap, StationFire, StationHost, TopDishes, useSeatAllergies } from './Station';
 import { PrinterLight } from './Devices';
-import { DietLine } from './cateringDiet';
+import { AllergyWarnings, DietLine, DietTotals } from './cateringDiet';
 
 /* ================= Server order pad (/pad) ================= */
 export function OrderPad() {
@@ -128,6 +128,7 @@ export function KdsPrep({ hdr, q, onClose }: { hdr?: any; q?: any; onClose?: any
       {d && <>
         <span className="muted" style={{ fontSize: 13.5 }}>From the last {d.weeksOfData} {d.weekday}s plus {d.bufferPct}% extra. Ticks show on every screen; prepped ingredients with a shelf life go into Use first.</span>
         {note && <span className="chip teal">{note}</span>}
+        <DietTotals t={d.dietaryTotals} style={{ marginBottom: 0 }} />
         {d.items.length === 0 ? <span className="muted">Not enough history yet.</span> : d.items.map((i) => <label key={i.id} className="row" style={{ fontSize: 16 }}><input type="checkbox" checked={Boolean(done[`i${i.id}`])} onChange={() => tick(`i${i.id}`)} /><span className="grow" style={{ textDecoration: done[`i${i.id}`] ? 'line-through' : 'none' }}>{i.name}{done[`i${i.id}`]?.by_label && <span className="dim" style={{ fontSize: 12 }}> · {done[`i${i.id}`].by_label}</span>}{(i.par || i.onHand !== null || i.split) && <span className="prep-recipe">{i.split ? `Before ${i.split.hour > 12 ? i.split.hour - 12 : i.split.hour}${i.split.hour >= 12 ? ' pm' : ' am'}: ${i.split.first}, after: ${i.split.second} · ` : ''}{i.par ? `Par ${i.par} · forecast ${i.forecast} · ` : ''}{i.wasteCut ? `${i.wasteCut} fewer (leftovers lately) · ` : ''}On hand <input className="input prep-onhand" type="number" min={0} defaultValue={i.onHand ?? ''} onClick={(e) => e.preventDefault()} onBlur={(e) => count(i, e.target.value)} aria-label={`On hand ${i.name}`} /></span>}{!(i.par || i.onHand !== null || i.split) && <button type="button" className="linkish prep-recipe" onClick={(e) => { e.preventDefault(); const v = prompt(`How many ${i.name} are already made?`, ''); if (v !== null) count(i, v); }}>Count what's on hand</button>}{i.recipe?.length > 0 && <span className="prep-recipe">{i.recipe.map((r) => `${r.total} ${r.unit === 'each' ? '' : `${r.unit} `}${r.name}`).join(' · ')}</span>}</span><b className="num">{i.prep}</b></label>)}
         {d.items.length > 0 && (left === null ? <button type="button" className="btn sm" onClick={() => setLeft({})}>Leftovers at close</button> : <div className="stack" style={{ gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
           <b>Leftovers at close</b><span className="dim" style={{ fontSize: 12.5 }}>Count what's left of each prepped dish. It's logged as over-prep waste.</span>
@@ -138,6 +139,7 @@ export function KdsPrep({ hdr, q, onClose }: { hdr?: any; q?: any; onClose?: any
         {(d.catering || []).map((g) => <div key={g.holdId} className="stack" style={{ gap: 4, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
           <b>{g.title}</b>{g.dayBefore && <span className="dim" style={{ fontSize: 12.5 }}>Catering event tomorrow. Prep it today.</span>}
           <DietLine x={g} red style={{ fontSize: 14 }} />
+          <AllergyWarnings x={g} style={{ fontSize: 14 }} />
           {g.lines.map((l) => <label key={l.id} className="row" style={{ fontSize: 15 }}><input type="checkbox" checked={Boolean(done[`c${l.id}`])} onChange={() => tick(`c${l.id}`)} /><span className="grow" style={{ textDecoration: done[`c${l.id}`] ? 'line-through' : 'none' }}>{l.name}{done[`c${l.id}`]?.by_label && <span className="dim" style={{ fontSize: 12 }}> · {done[`c${l.id}`].by_label}</span>}</span><span className="num">{l.qty} {l.unit}</span></label>)}
         </div>)}
         {d.ingredients.length > 0 && <><b>Ingredients</b>{d.ingredients.map((g) => <label key={g.id} className="row" style={{ fontSize: 15 }}><input type="checkbox" checked={Boolean(done[`g${g.id}`])} onChange={() => tick(`g${g.id}`)} /><span className="grow">{g.name}</span><span className="num">{g.need} {g.unit}</span>{g.short > 0 && <span className="chip rose">short {g.short}</span>}</label>)}</>}

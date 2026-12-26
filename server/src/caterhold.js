@@ -97,6 +97,7 @@ import { squareEnabled, paypalEnabled } from './payments.js';
 import { quoteSeen, quoteAcceptedSeen, quoteViewOf } from './quoteseen.js';
 import { userFromToken, SESSION_COOKIE } from './security.js';
 import { dietOf, dietJson, dietField, dietCheck, dietView, dietText } from './caterdiet.js';
+import { allergyView, allergyPrep, dishField, saveDishes, copyDishes } from './caterallergy.js';
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS catering_holds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, event_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'held',
@@ -126,7 +127,9 @@ registerSchema((d) => {
     // round 60: how many guests the event is for (optional)
     ['guests', 'INTEGER'],
     // round 61: dietary needs (JSON, caterdiet.js) and the one quote expiry reminder (catexpiry.js)
-    ['dietary', 'TEXT'], ['quote_expiry_reminded_at', 'TEXT'], ['quote_expiry_reminded_on', 'TEXT'], ['quote_expiry_reminded_for', 'TEXT']]) {
+    ['dietary', 'TEXT'], ['quote_expiry_reminded_at', 'TEXT'], ['quote_expiry_reminded_on', 'TEXT'], ['quote_expiry_reminded_for', 'TEXT'],
+    // round 62: who marked the allergy warnings checked, when, and for which dishes and dietary needs (caterallergy.js)
+    ['allergy_checked_at', 'TEXT'], ['allergy_checked_by', 'INTEGER'], ['allergy_checked_for', 'TEXT']]) {
     if (!cols.has(c)) {
       d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
       // quotes sent before this count from the day the event was made
@@ -177,7 +180,7 @@ export function heldMap(exceptHoldId = null) {
 export function cateringPrep(date) {
   const holds = db.prepare(`SELECT * FROM catering_holds WHERE status IN ('held','used') AND ((prep_day_before = 0 AND event_date = ?) OR (prep_day_before = 1 AND event_date = ?))
     ORDER BY event_date, id`).all(date, addDays(date, 1));
-  return holds.map((x) => ({ holdId: x.id, name: x.name, title: `For ${x.name}`, eventDate: x.event_date, dayBefore: x.event_date !== date, ...dietView(x),
+  return holds.map((x) => ({ holdId: x.id, name: x.name, title: `For ${x.name}`, eventDate: x.event_date, dayBefore: x.event_date !== date, ...dietView(x), ...allergyPrep(x),
     lines: db.prepare(`SELECT l.id, l.ingredient_id, l.name, l.unit, l.qty, (SELECT p.by_label FROM prep_log p WHERE p.kind = 'catering' AND p.ref_id = l.id AND p.day = ? ORDER BY p.id LIMIT 1) done_by
       FROM catering_hold_lines l WHERE l.hold_id = ? ORDER BY l.id`).all(date, x.id)
       .map((l) => ({ id: l.id, ingredientId: l.ingredient_id, name: l.name, unit: l.unit, qty: r2(l.qty), doneBy: l.done_by || null })) }));
@@ -303,7 +306,7 @@ function holdView(h, today = localToday()) {
     noDeposit: held && n > 0 && h.event_date >= today && h.event_date <= addDays(today, n) && money.priceCents !== null && money.priceCents > 0 && money.payments.length === 0,
     depositWarnedAt: h.deposit_warned_at || null,
     clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null,
-    accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today), ...guestsOf(h, money.totalCents), ...dietView(h), ...expiryReminderView(h, today),
+    accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today), ...guestsOf(h, money.totalCents), ...dietView(h), ...allergyView(h, today), ...expiryReminderView(h, today),
     requestsOpen: db.prepare('SELECT COUNT(*) n FROM catering_quote_requests WHERE hold_id = ? AND replied_at IS NULL').get(h.id).n,
     quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1, ...quoteViewOf(h.id) };
 }
@@ -590,6 +593,7 @@ export function registerCaterHold({ app, staff, h }) {
   const lowCheck = (ids) => { for (const id of ids) h.lowCheck?.(id); };
   h.cateringOwed = cateringOwed;
   h.cateringNoDeposit = cateringNoDeposit;
+  h.cateringHoldView = (x) => holdView(x);
 
   const list = () => {
     const today = localToday();
@@ -607,7 +611,7 @@ export function registerCaterHold({ app, staff, h }) {
     const b = parse(z.object({ name: z.string().max(200).default(''), eventDate: z.string().max(20).default(''),
       lines: z.array(z.object({ ingredientId: z.number().int(), qty: z.number().min(0).max(1e6) })).max(100).default([]), prepDayBefore: z.boolean().default(false),
       ...clientShape, addTax: z.boolean().default(false), servicePct: z.number().optional(), tipPct: z.number().optional(), guests: z.number().nullable().optional(),
-      dietary: z.any().optional() }), req.body);
+      dietary: z.any().optional(), dishes: z.any().optional() }), req.body);
     const name = b.name.trim();
     if (!name) throw err('Give the event a name');
     if (name.length > 80) throw err('Keep the event name under 80 characters');
@@ -624,6 +628,7 @@ export function registerCaterHold({ app, staff, h }) {
     const guests = guestsField(b.guests) ?? null;
     const diet = dietField(b.dietary) ?? null;
     dietCheck(diet, guests);
+    const dishes = dishField(b.dishes) ?? [];
     const ings = lines.map((l) => {
       const g = db.prepare('SELECT id, name, unit FROM ingredients WHERE id = ? AND active = 1').get(l.ingredientId);
       if (!g) throw err('That ingredient is not on the list', 404);
@@ -633,6 +638,7 @@ export function registerCaterHold({ app, staff, h }) {
       const hid = Number(db.prepare('INSERT INTO catering_holds (name, event_date, user_id, prep_day_before, client_name, client_email, client_phone, client_note, add_tax, service_pct, tip_pct, guests, dietary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(name, b.eventDate, req.user.id, b.prepDayBefore ? 1 : 0, cf.client_name || '', cf.client_email || '', cf.client_phone || '', cf.client_note || '', b.addTax ? 1 : 0, svc, tip, guests, dietJson(diet)).lastInsertRowid);
       for (const x of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, x.g.id, x.g.name, x.g.unit, x.qty);
+      saveDishes(hid, dishes);
       return hid;
     })();
     lowCheck(ings.map((x) => x.g.id));
@@ -667,6 +673,7 @@ export function registerCaterHold({ app, staff, h }) {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(name, b.eventDate, req.user.id, x.prep_day_before === 1 ? 1 : 0, x.price_cents ?? null,
         x.client_name || '', x.client_email || '', x.client_phone || '', x.client_note || '', x.add_tax === 1 ? 1 : 0, pctOf(x.service_pct), pctOf(x.tip_pct), guests, dietJson(diet)).lastInsertRowid);
       for (const y of ings) db.prepare('INSERT INTO catering_hold_lines (hold_id, ingredient_id, name, unit, qty) VALUES (?,?,?,?,?)').run(hid, y.g.id, y.g.name, y.g.unit, y.qty);
+      copyDishes(x.id, hid);
       return hid;
     })();
     lowCheck(ings.map((y) => y.g.id));
@@ -720,7 +727,7 @@ export function registerCaterHold({ app, staff, h }) {
   // Only the fields sent change. The total can't go under what is already paid.
   staff.put('/catering-holds/:id/client', mgr, (req, res) => {
     const b = parse(z.object({ ...clientShape, addTax: z.boolean().optional(), servicePct: z.number().optional(), tipPct: z.number().optional(), guests: z.number().nullable().optional(),
-      dietary: z.any().optional() }), req.body);
+      dietary: z.any().optional(), dishes: z.any().optional() }), req.body);
     const x = hold(req);
     const cf = clientFields(b);
     const guests = guestsField(b.guests);

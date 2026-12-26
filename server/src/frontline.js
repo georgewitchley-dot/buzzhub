@@ -2,6 +2,7 @@
 // catering equipment lent to customers.
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentTz } from './db.js';
+import { assertOpen, assertOpenOrder } from './monthclose.js';
 import { pushToUsers } from './notify.js';
 import { dayBounds } from './ops.js';
 import { findUserByPin } from './security.js';
@@ -122,7 +123,8 @@ export function registerFrontline({ staff, h }) {
   });
   staff.post('/server-cashout/settle', mgr, (req, res) => {
     const b = parse(z.object({ userId: z.number().int(), day: dayField('Pick a valid date').optional(), countedCents: z.number().int().min(-10_000_000).max(10_000_000), note: z.string().trim().max(200).default('') }), req.body);
-    const day = dayQ(b.day); const s = serverDay(day).find((x) => x.userId === b.userId);
+    const day = dayQ(b.day); assertOpen(day); // round 62
+    const s = serverDay(day).find((x) => x.userId === b.userId);
     if (!s) throw err('That server closed no checks that day', 404);
     if (s.settled) throw err('That server is already cashed out for the day', 409);
     const over = b.countedCents - s.expectedCents;
@@ -133,6 +135,7 @@ export function registerFrontline({ staff, h }) {
   });
   staff.delete('/server-cashout/settle/:id', mgr, (req, res) => {
     const s = db.prepare('SELECT * FROM server_settles WHERE id = ?').get(idParam(req)); if (!s) throw err('Not found', 404);
+    assertOpen(s.day); // round 62
     db.prepare('DELETE FROM server_settles WHERE id = ?').run(s.id); audit(req.user, 'server.cashout_undo', `user ${s.user_id} ${s.day}`, clientIp(req)); notifyStaff('orders'); res.json({ ok: true });
   });
 
@@ -198,6 +201,7 @@ export function registerFrontline({ staff, h }) {
     if (o.status === 'void') throw err('That order is void', 409);
     if (o.paid_at) throw err('That order is paid', 409);
     if (db.prepare('SELECT 1 FROM employee_discounts WHERE order_id = ?').get(o.id)) throw err('This order already has an employee discount', 409);
+    assertOpenOrder(o); // round 62
     const who = await findUserByPin(b.pin); if (!who) throw err('Wrong PIN', 401);
     const sub = db.prepare('SELECT COALESCE(SUM(qty * price_cents),0) c FROM order_items WHERE order_id = ?').get(o.id).c;
     const room = sub - Math.min(o.discount_cents, sub); if (room <= 0) throw err('Nothing left to discount', 409);
