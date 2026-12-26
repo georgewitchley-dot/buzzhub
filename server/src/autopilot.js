@@ -203,6 +203,8 @@ export function registerAutopilot({ app, staff, h }) {
     }
     for (const x of h.cateringRequestsOpen ? h.cateringRequestsOpen() : []) add(`cat-request-${x.id}`, 'soon', x.title, x.detail, now, 'store/catering');
     for (const x of h.cateringAllergyDue ? h.cateringAllergyDue() : []) add(`cat-allergy-${x.id}`, 'soon', x.title, x.detail, now, 'store/catering');
+    // round 63: a spending type at or over its monthly budget (monthbudget.js); no Command Center section for budgets, so Suppliers
+    for (const x of h.monthBudgetsOver ? h.monthBudgetsOver() : []) add(`budget-over-${x.key}`, 'soon', x.title, x.detail, now, 'sales/books');
     for (const x of h.cateringNoDeposit ? h.cateringNoDeposit() : []) {
       add(`catering-deposit-${x.id}`, 'soon', `No deposit yet for ${x.name}`, `${money(x.priceCents)} quoted and nothing paid yet. The event is on ${x.eventDate}. Record the deposit on the Scale for catering page.`, now, 'store');
     }
@@ -226,9 +228,13 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.templateAutoSkipped ? h.templateAutoSkipped() : []) add(`template-auto-${x.id}`, 'soon', x.title, x.detail, now, 'store');
     for (const x of h.equipClaimsStale ? h.equipClaimsStale() : []) add(`eq-claim-${x.id}`, 'soon', x.title, x.detail, now, 'store/equipment');
     for (const x of h.invoicesOverdue ? h.invoicesOverdue() : []) add(`inv-overdue-${x.id}`, 'soon', x.title, x.detail, now, 'sales/invoices');
+    for (const x of h.plansOutOfStep ? h.plansOutOfStep() : []) add(`inv-plan-step-${x.id}`, 'soon', x.title, x.detail, now, 'sales/invoices');
     for (const x of h.overContractRecent ? h.overContractRecent() : []) add(`over-contract-${x.poId}`, 'soon', `${x.supplier} charged more than agreed`, `${x.text} See Purchasing, Supplier contracts.`, now, 'store/suppliers');
     for (const x of h.poLateList ? h.poLateList() : []) add(`po-late-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
     for (const x of h.poUnconfirmedList ? h.poUnconfirmedList() : []) add(`po-unconfirmed-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
+    for (const x of h.poCreditStaleList ? h.poCreditStaleList() : []) add(`po-credit-stale-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
+    const depUnc = h.depositsUncovered ? h.depositsUncovered() : null; // round 63: shown on the Books card
+    if (depUnc) add('dep-uncovered', 'soon', depUnc.title, depUnc.detail, now, 'sales/books');
     const mailFail = h.emailsFailing ? h.emailsFailing() : null;
     if (mailFail) add('emails-failed', 'soon', mailFail.title, mailFail.text, now, 'store/emails');
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {

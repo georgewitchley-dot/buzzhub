@@ -184,12 +184,12 @@ WARN = [W('nutAllergy', 'nut-free', 3, 992001, 'B20 Pesto pasta', ['tree nuts'],
         W('vegan', 'vegan', 2, 992002, 'B20 Fish tacos', ['fish'], '2 guests are vegan; B20 Fish tacos contains fish'),
         W('vegan', 'vegan', 2, 992007, 'B20 Omelette', ['milk', 'eggs'], '2 guests are vegan; B20 Omelette contains milk and eggs'),
         W('vegetarian', 'vegetarian', 4, 992002, 'B20 Fish tacos', ['fish'], '4 guests are vegetarian; B20 Fish tacos contains fish')]
-DISHES = [{'itemId': 992001, 'name': 'B20 Pesto pasta', 'portions': 40, 'allergens': ['milk', 'tree nuts', 'wheat'], 'noInfo': False},
-          {'itemId': 992002, 'name': 'B20 Fish tacos', 'portions': 12.5, 'allergens': ['fish', 'wheat'], 'noInfo': False},
-          {'itemId': 992003, 'name': 'B20 Green salad', 'portions': None, 'allergens': [], 'noInfo': False},
-          {'itemId': 992004, 'name': 'B20 Mystery stew', 'portions': None, 'allergens': [], 'noInfo': True},
-          {'itemId': 992005, 'name': 'B20 Peanut noodles', 'portions': 40, 'allergens': ['tree nuts', 'peanuts', 'soy'], 'noInfo': False},
-          {'itemId': 992007, 'name': 'B20 Omelette', 'portions': 10, 'allergens': ['milk', 'eggs'], 'noInfo': False}]
+DISHES = [{'itemId': 992001, 'name': 'B20 Pesto pasta', 'portions': 40, 'allergens': ['milk', 'tree nuts', 'wheat'], 'containsMeat': False, 'noInfo': False},
+          {'itemId': 992002, 'name': 'B20 Fish tacos', 'portions': 12.5, 'allergens': ['fish', 'wheat'], 'containsMeat': False, 'noInfo': False},
+          {'itemId': 992003, 'name': 'B20 Green salad', 'portions': None, 'allergens': [], 'containsMeat': False, 'noInfo': False},
+          {'itemId': 992004, 'name': 'B20 Mystery stew', 'portions': None, 'allergens': [], 'containsMeat': False, 'noInfo': True},
+          {'itemId': 992005, 'name': 'B20 Peanut noodles', 'portions': 40, 'allergens': ['tree nuts', 'peanuts', 'soy'], 'containsMeat': False, 'noInfo': False},
+          {'itemId': 992007, 'name': 'B20 Omelette', 'portions': 10, 'allergens': ['milk', 'eggs'], 'containsMeat': False, 'noInfo': False}]
 check('event: dishes, warnings, note, due', e['create'] == (200, ('B20 Smith wedding', DISHES, WARN, '1 dish has no allergen info', None, True)) and e['list'] == e['create'][1], e['create'])
 check('not on the invoice or the quote page', e['invoice_keys'] == [] and e['quote_keys'] == (200, [], False), (e['invoice_keys'], e['quote_keys']))
 check('no dietary needs: nothing to warn', e['plain'][2:] == ([], None, None, False) and e['plain_check'] == E('Nothing to check: no dish on this event clashes with the dietary needs'), (e['plain'], e['plain_check']))

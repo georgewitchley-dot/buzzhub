@@ -165,12 +165,12 @@ export function registerExtras({ app, staff, io, h }) {
             if (t) {
               const sets = []; const vals = [];
               if (b.prices) { sets.push('price_cents = ?'); vals.push(it.price_cents); }
-              if (b.details) { sets.push('category = ?', 'description = ?', 'allergens = ?', 'diet = ?', 'i18n = ?', 'color = ?'); vals.push(it.category, it.description, it.allergens, it.diet, it.i18n, it.color); }
+              if (b.details) { sets.push('category = ?', 'description = ?', 'allergens = ?', 'diet = ?', 'i18n = ?', 'color = ?', 'contains_meat = ?'); vals.push(it.category, it.description, it.allergens, it.diet, it.i18n, it.color, it.contains_meat ?? 0); }
               if (b.availability) { sets.push('active = ?', 'guest_orderable = ?'); vals.push(it.active, it.guest_orderable); }
               if (sets.length) { db.prepare(`UPDATE menu_items SET ${sets.join(', ')} WHERE id = ?`).run(...vals, t.id); updated += 1; }
             } else if (b.addMissing) {
-              db.prepare('INSERT INTO menu_items (name, category, price_cents, color, active, guest_orderable, sort, description, allergens, diet, i18n) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-                .run(it.name, it.category, it.price_cents, it.color, 1, it.guest_orderable, it.sort, it.description, it.allergens, it.diet, it.i18n); added += 1;
+              db.prepare('INSERT INTO menu_items (name, category, price_cents, color, active, guest_orderable, sort, description, allergens, diet, i18n, contains_meat) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+                .run(it.name, it.category, it.price_cents, it.color, 1, it.guest_orderable, it.sort, it.description, it.allergens, it.diet, it.i18n, it.contains_meat ?? 0); added += 1;
             }
           }
         })();

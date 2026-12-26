@@ -15,12 +15,15 @@
     "GET /api/staff/invoices",
     "GET /api/staff/invoices/:id/credits",
     "GET /api/staff/supplier-bills",
+    "GET /api/staff/budgets/monthly",
     "GET /api/staff/recurring-bills",
     "GET /api/staff/paid-outs",
     "GET /api/staff/cash-flow",
     "GET /api/staff/deposits",
+    "GET /api/staff/deposits/month",
     "GET /api/staff/weekly-report",
     "GET /api/staff/emails",
-    "GET /api/staff/books/closed"
+    "GET /api/staff/books/closed",
+    "GET /api/staff/books/close-check"
   ]
 }

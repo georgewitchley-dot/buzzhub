@@ -522,8 +522,8 @@ func (a *App) registerExtras(rt *router) {
 							sets, vals = append(sets, "price_cents = ?"), append(vals, it["price_cents"])
 						}
 						if truthy(b["details"]) {
-							sets = append(sets, "category = ?", "description = ?", "allergens = ?", "diet = ?", "i18n = ?", "color = ?")
-							vals = append(vals, it["category"], it["description"], it["allergens"], it["diet"], it["i18n"], it["color"])
+							sets = append(sets, "category = ?", "description = ?", "allergens = ?", "diet = ?", "i18n = ?", "color = ?", "contains_meat = ?")
+							vals = append(vals, it["category"], it["description"], it["allergens"], it["diet"], it["i18n"], it["color"], i64(it["contains_meat"]))
 						}
 						if truthy(b["availability"]) {
 							sets = append(sets, "active = ?", "guest_orderable = ?")
@@ -536,8 +536,8 @@ func (a *App) registerExtras(rt *router) {
 							updated++
 						}
 					} else if truthy(b["addMissing"]) {
-						if _, err := c2.Run(`INSERT INTO menu_items (name, category, price_cents, color, active, guest_orderable, sort, description, allergens, diet, i18n) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-							it["name"], it["category"], it["price_cents"], it["color"], 1, it["guest_orderable"], it["sort"], it["description"], it["allergens"], it["diet"], it["i18n"]); err != nil {
+						if _, err := c2.Run(`INSERT INTO menu_items (name, category, price_cents, color, active, guest_orderable, sort, description, allergens, diet, i18n, contains_meat) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+							it["name"], it["category"], it["price_cents"], it["color"], 1, it["guest_orderable"], it["sort"], it["description"], it["allergens"], it["diet"], it["i18n"], i64(it["contains_meat"])); err != nil {
 							return err
 						}
 						added++

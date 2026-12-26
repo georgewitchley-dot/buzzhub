@@ -8,6 +8,7 @@ import { CateringPackages } from './Smart';
 import { CateringFeedback } from './Desk';
 import { InvoiceCredits, InvoiceReminders } from './InvoiceCredits';
 import { DepositReminder, InvoicePlanModal } from './InvoicePlan';
+import { InvoiceLateFeeLines, LateFeeSettings, PlanOutOfStep } from './InvoiceLateFees';
 import { LangSwitch, useLang } from '../i18n';
 
 const dollars = (v) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
@@ -200,6 +201,7 @@ export function Catering() {
       </PageHead>
       <InvoiceReminders onChecked={reload} />
       <DepositReminder onChecked={reload} />
+      <LateFeeSettings onChecked={reload} />
       <section className="panel">
         {d.invoices.length === 0 ? <div className="panel-b muted">Quote big orders, events, parties or services. Send a link, the customer accepts and pays a deposit, then the balance.</div> : (
           <table className="list"><thead><tr><th>Quote</th><th>Customer</th><th>Event</th><th>Total</th><th>Paid</th><th>Status</th><th /></tr></thead>
@@ -208,6 +210,8 @@ export function Catering() {
                 <td><b>{i.title}</b>{i.accepted_name && <div className="dim" style={{ fontSize: 12.5 }}>Accepted by {i.accepted_name}</div>}
                   {i.remindersText && <div className="dim" style={{ fontSize: 12.5 }}>{i.remindersText}</div>}
                   {i.plan?.length > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Payment plan: {i.plan.filter((p) => p.status === 'paid').length} of {i.plan.length} paid{i.nextPaymentText ? ` · ${i.nextPaymentText}` : ''}{i.plan.some((p) => p.status === 'late') && <span className="chip red" style={{ marginLeft: 6 }}>Late</span>}</div>}
+                  <PlanOutOfStep inv={i} onFixed={reload} />
+                  <InvoiceLateFeeLines inv={i} onChanged={reload} />
                   {i.depositReminderText && <div className="dim" style={{ fontSize: 12.5 }}>{i.depositReminderText}</div>}
                   {i.creditedCents > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Credited {money(i.creditedCents, cur)} ({i.credits.map((c) => c.number).join(', ')})</div>}
                   {settings.invoice_reminders === '1' && ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.due_date && i.email && (
@@ -262,6 +266,7 @@ export function InvoicePage() {
           <table className="receipt-tot"><tbody>
             <tr><td>{t('Subtotal')}</td><td>{money(d.subtotalCents, cur)}</td></tr><tr><td>{t('Tax')} ({d.taxRate}%)</td><td>{money(d.taxCents, cur)}</td></tr>
             {d.feeCents > 0 && <tr><td>{t('Fee')}</td><td>{money(d.feeCents, cur)}</td></tr>}
+            {(d.lateFees || []).map((f, i) => <tr key={`lf${i}`}><td>{f.instalment ? `${t('Late fee')} (${t('payment')} ${f.instalment}, ${f.addedOn})` : `${t('Late fee')} (${f.addedOn})`}</td><td>{money(f.cents, cur)}</td></tr>)}
             <tr className="grand"><td>{t('Total')}</td><td>{money(d.totalCents, cur)}</td></tr>
             {d.paidCents > 0 && <tr><td>{t('Paid')}</td><td>−{money(d.paidCents, cur)}</td></tr>}
             {d.creditedCents > 0 && <tr><td>{t('Credit')}</td><td>−{money(d.creditedCents, cur)}</td></tr>}

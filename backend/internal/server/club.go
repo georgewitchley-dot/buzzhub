@@ -92,13 +92,23 @@ func (c *C) clubInvoiceTotals(inv store.Row) (M, error) {
 	}
 	tax := roundJS(float64(sub) * f64(inv["tax_rate"]) / 100)
 	fee := i64(inv["fee_cents"])
-	total := sub + tax + fee
+	base := sub + tax + fee
+	// round 63: late fees (invlatefee.go) are added to what is owed; the deposit stays on the invoice before them
+	lateFees, err := c.invlatefeeLines(inv["id"])
+	if err != nil {
+		return nil, err
+	}
+	late := int64(0)
+	for _, f := range lateFees {
+		late += i64(f["cents"])
+	}
+	total := base + late
 	paid, err := c.Val(`SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE invoice_id = ?`, inv["id"])
 	if err != nil {
 		return nil, err
 	}
 	p := i64(paid)
-	dep := roundJS(float64(total) * f64(inv["deposit_pct"]) / 100)
+	dep := roundJS(float64(base) * f64(inv["deposit_pct"]) / 100)
 	// round 61: credit notes (invcredit.go) lower what is owed; without credits nothing changes
 	cr, err := c.N(`SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE invoice_id = ?`, inv["id"])
 	if err != nil {
@@ -114,7 +124,7 @@ func (c *C) clubInvoiceTotals(inv store.Row) (M, error) {
 	if total-p-cr < depDue {
 		depDue = total - p - cr
 	}
-	return M{"lines": lines, "subtotalCents": sub, "taxCents": tax, "feeCents": fee, "totalCents": total, "depositCents": dep, "paidCents": p, "creditedCents": cr, "dueCents": mx(total - p - cr), "depositDueCents": mx(depDue)}, nil
+	return M{"lines": lines, "subtotalCents": sub, "taxCents": tax, "feeCents": fee, "lateFeeCents": late, "lateFees": lateFees, "totalCents": total, "depositCents": dep, "paidCents": p, "creditedCents": cr, "dueCents": mx(total - p - cr), "depositDueCents": mx(depDue)}, nil
 }
 
 func (c *C) clubRecordInvoicePayment(inv store.Row, cents int64, method string, note, paymentID, userID any) (string, error) {
@@ -991,7 +1001,11 @@ func (a *App) registerClub(rt *router) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(M{"plan": pl["plan"], "nextInstalment": pl["nextInstalment"], "nextPaymentText": pl["nextPaymentText"], "title": inv["title"], "customerName": inv["customer_name"], "eventDate": inv["event_date"], "eventNotes": inv["event_notes"], "dueDate": inv["due_date"],
+		pubFees := []M{}
+		for _, f := range v["lateFees"].([]M) {
+			pubFees = append(pubFees, M{"cents": f["cents"], "addedOn": f["addedOn"], "instalment": f["instalment"], "text": f["text"]})
+		}
+		return c.JSON(M{"plan": pl["plan"], "nextInstalment": pl["nextInstalment"], "nextPaymentText": pl["nextPaymentText"], "planOutOfStep": pl["planOutOfStep"], "lateFeeCents": v["lateFeeCents"], "lateFees": pubFees, "title": inv["title"], "customerName": inv["customer_name"], "eventDate": inv["event_date"], "eventNotes": inv["event_notes"], "dueDate": inv["due_date"],
 			"status": inv["status"], "acceptedName": inv["accepted_name"], "acceptedAt": inv["accepted_at"], "lines": v["lines"], "subtotalCents": v["subtotalCents"], "taxCents": v["taxCents"],
 			"taxRate": inv["tax_rate"], "feeCents": v["feeCents"], "totalCents": v["totalCents"], "depositCents": v["depositCents"], "depositPct": inv["deposit_pct"], "paidCents": v["paidCents"],
 			"creditedCents": v["creditedCents"], "dueCents": v["dueCents"], "depositDueCents": v["depositDueCents"], "business": M{"name": s["business_name"], "accent": s["accent"], "logo": logo, "address": s["business_address"]},

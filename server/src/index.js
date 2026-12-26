@@ -82,12 +82,16 @@ import { registerEquipCare } from './equipcare.js';
 import { registerInvCredit } from './invcredit.js';
 import { registerInvPlan } from './invplan.js';
 import { registerMonthClose } from './monthclose.js';
+import { registerDepMonth } from './depmonth.js';
+import { registerCloseCheck } from './closecheck.js';
+import { registerInvLateFee } from './invlatefee.js';
 import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
 import { registerPoExpect } from './poexpect.js';
 import { registerSupConfirm } from './supconfirm.js';
 import { registerPoCredit } from './pocredit.js';
+import { registerPoFollow } from './pofollow.js';
 import { registerRefundStuck } from './refundstuck.js';
 import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
@@ -108,6 +112,7 @@ import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
 import { registerCaterAllergy } from './caterallergy.js';
+import { registerMonthBudget } from './monthbudget.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
@@ -805,6 +810,12 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     weekly_report_mail: z.enum(['0', '1']),
     invoice_reminders: z.enum(['0', '1']),
     invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
+    supplier_confirm_reminder: z.enum(['0', '1']),
+    supplier_credit_followup: z.enum(['0', '1']),
+    invoice_late_fee_days: z.coerce.number().int().min(0).max(90),
+    invoice_late_fee_type: z.enum(['flat', 'percent']),
+    invoice_late_fee_value: z.coerce.number().int().min(0).max(100000),
+    invoice_late_fee_max_count: z.coerce.number().int().min(1).max(3),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -823,6 +834,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     bigticket_drawer_cents: z.coerce.number().int().min(0).max(100_000_000),
   }).partial(), req.body);
   const before = getSettings();
+  // round 63: a percentage late fee is in basis points, 25% (2500) at most
+  if ((body.invoice_late_fee_type !== undefined || body.invoice_late_fee_value !== undefined) && (body.invoice_late_fee_type ?? before.invoice_late_fee_type) === 'percent' && Number(body.invoice_late_fee_value ?? before.invoice_late_fee_value) > 2500) throw Object.assign(new Error('A late fee can be at most 25% of what is unpaid.'), { status: 400 });
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
   if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
@@ -1495,6 +1508,9 @@ registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
 registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
 registerMonthClose({ staff, h: G }); // round 62: close a finished month
+registerDepMonth({ staff, h: G }); // round 63: bank deposits by month, reconcile
+registerCloseCheck({ staff, h: G }); // round 63: what is still open before closing a month
+registerInvLateFee({ staff, h: G }); // round 63: late fees on unpaid invoices
 registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });
@@ -1556,6 +1572,7 @@ registerSupplierScore({ staff, h: G });
 registerPoExpect({ staff, h: G });
 registerSupConfirm({ app, h: G });
 registerPoCredit({ staff, h: G });
+registerPoFollow({ staff, h: G });
 registerRefundStuck({ staff, h: G });
 registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });
@@ -1576,6 +1593,7 @@ registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
 registerCaterAllergy({ staff, h: G });
+registerMonthBudget({ staff, h: G }); // round 63: monthly spending budgets
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });

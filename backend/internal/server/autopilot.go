@@ -442,6 +442,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range catAllergy {
 		add(fmt.Sprintf("cat-allergy-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store/catering")
 	}
+	// round 63: a spending type at or over its monthly budget (monthbudget.go); no Command Center section for budgets, so Suppliers
+	budOver, err := c.monthbudgetOver()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range budOver {
+		add("budget-over-"+str(x["key"]), "soon", str(x["title"]), str(x["detail"]), now, "sales/books")
+	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {
 		return nil, nil, err
@@ -538,6 +546,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range invOverdue {
 		add(fmt.Sprintf("inv-overdue-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "sales/invoices")
 	}
+	planStep, err := c.invplanStepList()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range planStep {
+		add(fmt.Sprintf("inv-plan-step-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "sales/invoices")
+	}
 	overContract, err := c.supplierscoreOverRecent()
 	if err != nil {
 		return nil, nil, err
@@ -558,6 +573,21 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	}
 	for _, x := range poUnconfirmed {
 		add(fmt.Sprintf("po-unconfirmed-%d", i64(x["poId"])), "soon", str(x["title"]), str(x["detail"]), now, "store/orders")
+	}
+	poCreditStale, err := c.pofollowCreditStale()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range poCreditStale {
+		add(fmt.Sprintf("po-credit-stale-%d", i64(x["poId"])), "soon", str(x["title"]), str(x["detail"]), now, "store/orders")
+	}
+	// round 63: shown on the Books card
+	depUnc, err := c.depositsUncovered()
+	if err != nil {
+		return nil, nil, err
+	}
+	if depUnc != nil {
+		add("dep-uncovered", "soon", str(depUnc["title"]), str(depUnc["detail"]), now, "sales/books")
 	}
 	mailFail, err := c.emaillogFailing()
 	if err != nil {

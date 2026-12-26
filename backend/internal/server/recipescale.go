@@ -215,7 +215,7 @@ func (c *C) scaleSheet(b map[string]any) (M, []*scaleShop, *scaleOpen, error) {
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			items = append(items, M{"allergens": info["allergens"], "noAllergenInfo": info["noAllergenInfo"], "itemId": m["id"], "name": m["name"], "category": m["category"], "priceCents": m["price_cents"], "portions": l["portions"],
+			items = append(items, M{"allergens": info["allergens"], "containsMeat": info["containsMeat"], "noAllergenInfo": info["noAllergenInfo"], "itemId": m["id"], "name": m["name"], "category": m["category"], "priceCents": m["price_cents"], "portions": l["portions"],
 				"hasRecipe": has, "flag": flag, "hasCard": cd != nil, "yieldQty": yieldQty, "yieldUnit": yieldUnit, "batches": huddleR2(factor),
 				"prepMinutes": prep, "totalPrepMinutes": totalPrep, "steps": steps, "notes": notes, "ingredients": outLines,
 				"costCents": ic, "costPerPortionCents": ipp, "_portions": portions, "_cost": costCents})

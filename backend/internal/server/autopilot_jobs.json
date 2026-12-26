@@ -378,6 +378,15 @@
   "scope": "account"
  },
  {
+  "run": "monthly budget alerts",
+  "key": "monthly-budget",
+  "name": "Monthly budgets",
+  "desc": "Tells the owner when a type of spending reaches 80% and then 100% of its monthly budget.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "standing orders",
   "key": "standing-orders",
   "name": "Standing orders",
@@ -540,10 +549,37 @@
   "scope": "account"
  },
  {
+  "run": "invoice late fees",
+  "key": "invoice-late-fees",
+  "name": "Invoice late fees",
+  "desc": "When it is on, adds a late fee to an unpaid invoice once it is a number of days past due (you choose the days, the fee and how many), from 9:00. With a payment plan, one fee per late payment. Managers can turn it off per invoice or waive a fee.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "invoice reminders",
   "key": "invoice-reminders",
   "name": "Unpaid invoice reminders",
   "desc": "When it is on, emails a client a polite reminder 3, 7 and 14 days after an invoice's due date while money is still owed, from 9:00. With a payment plan, 3, 7 and 14 days after each payment that is due. Managers can turn it off per invoice.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "supplier order confirm reminders",
+  "key": "supplier-confirm-reminders",
+  "name": "Supplier order confirm reminders",
+  "desc": "When it is on, emails a supplier one reminder, with the same confirm link, when an emailed order is still not confirmed 2 days later, from 9:00.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "supplier credit follow-ups",
+  "key": "supplier-credit-followups",
+  "name": "Supplier credit follow-ups",
+  "desc": "When it is on, emails a supplier again every 7 days while a credit you asked for is still open (at most 3 follow-ups), from 9:00.",
   "every": "1h",
   "group": "Money and suppliers",
   "scope": "account"

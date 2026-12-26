@@ -4,8 +4,9 @@ package server
 // it serves (catering_hold_dishes: menu item, its name when added, portions or null), sent as `dishes` on create, carried
 // by Book again and replaced with PUT /catering-holds/{id}/dishes. Allergens and diet tags are read from the menu each
 // time. dietaryWarnings (event, staff list, kitchen prep groups; not the invoice or the quote page): nut allergy -> tree
-// nuts / peanuts, gluten-free -> wheat, dairy-free -> milk, vegan -> milk / eggs / fish / shellfish, vegetarian -> fish /
-// shellfish. allergyNote "N dishes have no allergen info" (nothing marked on them) when the event has dietary needs.
+// nuts / peanuts, gluten-free -> wheat, dairy-free -> milk, vegan -> meat / milk / eggs / fish / shellfish, vegetarian ->
+// meat / fish / shellfish ("meat" is the dish's Contains meat marker, menu_items.contains_meat, round 63; it is not an
+// allergen and does not count as allergen info). allergyNote "N dishes have no allergen info" (nothing marked on them) when the event has dietary needs.
 // POST /catering-holds/{id}/allergy-checked keeps who and when, for the dishes and needs at the time
 // (allergy_checked_for); a change to either clears it. Needs you cat-allergy-<id> for booked events up to 14 days ahead.
 // caterallergyTotals adds up a prep day's catering events (dietaryTotals on GET /prep and /api/kds/prep).
@@ -33,7 +34,7 @@ var caterallergyNeeds = []struct {
 	bad        []string
 }{
 	{"nutAllergy", "nut-free", []string{"tree nuts", "peanuts"}}, {"glutenFree", "gluten-free", []string{"wheat"}}, {"dairyFree", "dairy-free", []string{"milk"}},
-	{"vegan", "vegan", []string{"milk", "eggs", "fish", "shellfish"}}, {"vegetarian", "vegetarian", []string{"fish", "shellfish"}},
+	{"vegan", "vegan", []string{"meat", "milk", "eggs", "fish", "shellfish"}}, {"vegetarian", "vegetarian", []string{"meat", "fish", "shellfish"}},
 }
 
 type caterallergyDish struct {
@@ -41,7 +42,21 @@ type caterallergyDish struct {
 	name      string
 	portions  any
 	allergens []string
+	meat      bool
 	noInfo    bool
+}
+
+// caterallergyHas: whether a dish has one of the things a need can't have ("meat" is the Contains meat marker).
+func caterallergyHas(d caterallergyDish, a string) bool {
+	if a == "meat" {
+		return d.meat
+	}
+	for _, h := range d.allergens {
+		if h == a {
+			return true
+		}
+	}
+	return false
 }
 
 func caterallergyAndList(a []string) string {
@@ -96,16 +111,17 @@ func caterallergySorted(has []string) []string {
 
 // caterallergyInfo is dishAllergyInfo(itemId): one menu item's allergens and whether nothing is marked on it.
 func (c *C) caterallergyInfo(itemID any) (M, error) {
-	m, err := c.One(`SELECT allergens, diet FROM menu_items WHERE id = ?`, itemID)
+	m, err := c.One(`SELECT allergens, diet, contains_meat FROM menu_items WHERE id = ?`, itemID)
 	if err != nil {
 		return nil, err
 	}
 	var al, di any
+	meat := false
 	if m != nil {
-		al, di = m["allergens"], m["diet"]
+		al, di, meat = m["allergens"], m["diet"], i64(m["contains_meat"]) == 1
 	}
 	a := caterallergySorted(caterallergyList(al))
-	return M{"allergens": a, "noAllergenInfo": len(a) == 0 && len(caterallergyList(di)) == 0}, nil
+	return M{"allergens": a, "containsMeat": meat, "noAllergenInfo": len(a) == 0 && len(caterallergyList(di)) == 0}, nil
 }
 
 // caterallergyField is dishField: the dishes sent with a create or PUT /dishes. has is false when left out.
@@ -193,7 +209,7 @@ func (c *C) caterallergyCopy(fromID, toID any) error {
 
 // caterallergyDishes is holdDishes(holdId).
 func (c *C) caterallergyDishes(holdID any) ([]caterallergyDish, error) {
-	rows, err := c.All(`SELECT d.item_id, d.name, d.portions, m.name menu_name, m.allergens, m.diet FROM catering_hold_dishes d LEFT JOIN menu_items m ON m.id = d.item_id
+	rows, err := c.All(`SELECT d.item_id, d.name, d.portions, m.name menu_name, m.allergens, m.diet, m.contains_meat FROM catering_hold_dishes d LEFT JOIN menu_items m ON m.id = d.item_id
 		WHERE d.hold_id = ? ORDER BY d.id`, holdID)
 	if err != nil {
 		return nil, err
@@ -209,7 +225,7 @@ func (c *C) caterallergyDishes(holdID any) ([]caterallergyDish, error) {
 			portions = f64(r["portions"])
 		}
 		a := caterallergySorted(caterallergyList(r["allergens"]))
-		out = append(out, caterallergyDish{itemID: i64(r["item_id"]), name: name, portions: portions, allergens: a, noInfo: len(a) == 0 && len(caterallergyList(r["diet"])) == 0})
+		out = append(out, caterallergyDish{itemID: i64(r["item_id"]), name: name, portions: portions, allergens: a, meat: i64(r["contains_meat"]) == 1, noInfo: len(a) == 0 && len(caterallergyList(r["diet"])) == 0})
 	}
 	return out, nil
 }
@@ -217,7 +233,7 @@ func (c *C) caterallergyDishes(holdID any) ([]caterallergyDish, error) {
 func caterallergyDishesM(ds []caterallergyDish) []M {
 	out := []M{}
 	for _, d := range ds {
-		out = append(out, M{"itemId": d.itemID, "name": d.name, "portions": d.portions, "allergens": d.allergens, "noInfo": d.noInfo})
+		out = append(out, M{"itemId": d.itemID, "name": d.name, "portions": d.portions, "allergens": d.allergens, "containsMeat": d.meat, "noInfo": d.noInfo})
 	}
 	return out
 }
@@ -236,11 +252,8 @@ func caterallergyWarnings(dishes []caterallergyDish, diet *caterdiet) []M {
 		for _, d := range dishes {
 			found := []string{}
 			for _, a := range nd.bad {
-				for _, h := range d.allergens {
-					if h == a {
-						found = append(found, a)
-						break
-					}
+				if caterallergyHas(d, a) {
+					found = append(found, a)
 				}
 			}
 			if len(found) == 0 {

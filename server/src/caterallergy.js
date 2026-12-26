@@ -8,8 +8,10 @@
 //   nut allergy > 0  -> dishes with tree nuts or peanuts   ("3 guests need nut-free; Pesto pasta contains tree nuts")
 //   gluten-free > 0  -> dishes with wheat
 //   dairy-free > 0   -> dishes with milk
-//   vegan > 0        -> dishes with milk, eggs, fish or shellfish
-//   vegetarian > 0   -> dishes with fish or shellfish (the menu has no "meat" tag, so meat can't be checked)
+//   vegan > 0        -> dishes marked "Contains meat", or with milk, eggs, fish or shellfish
+//   vegetarian > 0   -> dishes marked "Contains meat", or with fish or shellfish
+//   (round 63: "Contains meat" is menu_items.contains_meat, set in Menu details; it is not an allergen, so it does not
+//   count as allergen info for the note below)
 // Dishes with no allergens and no diet tags marked count as "no allergen info": one note, `allergyNote`
 // ("2 dishes have no allergen info"), when the event has dietary needs.
 // "Checked": POST /catering-holds/:id/allergy-checked (managers, audited catering.allergy_checked) keeps who and when,
@@ -35,7 +37,9 @@ export const ALLERGY_DAYS = 14;
 export const DISHES_MAX = 60;
 /** What each dietary need can't have: [key, how many guests "need" it, allergens]. */
 const NEEDS = [['nutAllergy', 'nut-free', ['tree nuts', 'peanuts']], ['glutenFree', 'gluten-free', ['wheat']], ['dairyFree', 'dairy-free', ['milk']],
-  ['vegan', 'vegan', ['milk', 'eggs', 'fish', 'shellfish']], ['vegetarian', 'vegetarian', ['fish', 'shellfish']]];
+  ['vegan', 'vegan', ['meat', 'milk', 'eggs', 'fish', 'shellfish']], ['vegetarian', 'vegetarian', ['meat', 'fish', 'shellfish']]];
+/** Whether a dish has one of the things a need can't have ("meat" is the dish's Contains meat marker). */
+const hasBad = (d, a) => (a === 'meat' ? d.containsMeat === true : d.allergens.includes(a));
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const andList = (a) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const list = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; } catch { return []; } };
@@ -80,19 +84,19 @@ export function copyDishes(fromId, toId) {
 
 /** The event's dishes with their allergens from the menu. */
 export function holdDishes(holdId) {
-  return db.prepare(`SELECT d.item_id, d.name, d.portions, m.name menu_name, m.allergens, m.diet FROM catering_hold_dishes d LEFT JOIN menu_items m ON m.id = d.item_id
+  return db.prepare(`SELECT d.item_id, d.name, d.portions, m.name menu_name, m.allergens, m.diet, m.contains_meat FROM catering_hold_dishes d LEFT JOIN menu_items m ON m.id = d.item_id
     WHERE d.hold_id = ? ORDER BY d.id`).all(holdId).map((r) => {
     const has = list(r.allergens);
     const allergens = [...ALLERGENS.filter((a) => has.includes(a)), ...has.filter((a) => !ALLERGENS.includes(a))];
-    return { itemId: r.item_id, name: r.menu_name || r.name, portions: r.portions ?? null, allergens, noInfo: !allergens.length && !list(r.diet).length };
+    return { itemId: r.item_id, name: r.menu_name || r.name, portions: r.portions ?? null, allergens, containsMeat: r.contains_meat === 1, noInfo: !allergens.length && !list(r.diet).length };
   });
 }
 /** One menu item's allergens (in the menu's order) and whether nothing is marked on it, for the Scale for catering sheet. */
 export function dishAllergyInfo(itemId) {
-  const m = db.prepare('SELECT allergens, diet FROM menu_items WHERE id = ?').get(itemId);
+  const m = db.prepare('SELECT allergens, diet, contains_meat FROM menu_items WHERE id = ?').get(itemId);
   const has = list(m?.allergens);
   const allergens = [...ALLERGENS.filter((a) => has.includes(a)), ...has.filter((a) => !ALLERGENS.includes(a))];
-  return { allergens, noAllergenInfo: !allergens.length && !list(m?.diet).length };
+  return { allergens, containsMeat: m?.contains_meat === 1, noAllergenInfo: !allergens.length && !list(m?.diet).length };
 }
 /** One warning per dietary need and dish that has something that need can't have. */
 export function warningsOf(dishes, diet) {
@@ -102,7 +106,7 @@ export function warningsOf(dishes, diet) {
     const n = diet[k];
     if (!(n > 0)) continue;
     for (const d of dishes) {
-      const found = bad.filter((a) => d.allergens.includes(a));
+      const found = bad.filter((a) => hasBad(d, a));
       if (!found.length) continue;
       const who = k === 'vegan' || k === 'vegetarian' ? `${n} guest${n === 1 ? ' is' : 's are'} ${label}` : `${n} guest${n === 1 ? ' needs' : 's need'} ${label}`;
       out.push({ need: k, label, guests: n, itemId: d.itemId, dish: d.name, allergen: andList(found), allergens: found, text: `${who}; ${d.name} contains ${andList(found)}` });
