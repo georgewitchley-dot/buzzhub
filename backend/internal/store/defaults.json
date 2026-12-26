@@ -193,6 +193,7 @@
  "invoice_late_fee_type": "flat",
  "invoice_late_fee_value": "2500",
  "invoice_late_fee_max_count": "1",
+ "invoice_statements_monthly": "0",
  "catering_require_accept": "0",
  "price_creep_pct": "5",
  "waste_alert_pct": "3",
