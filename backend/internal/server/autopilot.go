@@ -538,6 +538,13 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range invOverdue {
 		add(fmt.Sprintf("inv-overdue-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "sales/invoices")
 	}
+	planStep, err := c.invplanStepList()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range planStep {
+		add(fmt.Sprintf("inv-plan-step-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "sales/invoices")
+	}
 	overContract, err := c.supplierscoreOverRecent()
 	if err != nil {
 		return nil, nil, err

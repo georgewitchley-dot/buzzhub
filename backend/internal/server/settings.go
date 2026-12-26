@@ -447,6 +447,10 @@ var settingsFields = []field{
 	{"invoice_deposit_reminder_days", valid.Coerce().Int().Min(0).Max(60)},
 	{"supplier_confirm_reminder", valid.Enum("0", "1")},
 	{"supplier_credit_followup", valid.Enum("0", "1")},
+	{"invoice_late_fee_days", valid.Coerce().Int().Min(0).Max(90)},
+	{"invoice_late_fee_type", valid.Enum("flat", "percent")},
+	{"invoice_late_fee_value", valid.Coerce().Int().Min(0).Max(100000)},
+	{"invoice_late_fee_max_count", valid.Coerce().Int().Min(1).Max(3)},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
@@ -518,6 +522,21 @@ func (a *App) putSettings(c *C) error {
 	before := map[string]string{}
 	for k, v := range c.S() {
 		before[k] = v
+	}
+	// round 63: a percentage late fee is in basis points, 25% (2500) at most
+	_, lt := kv["invoice_late_fee_type"]
+	_, lv := kv["invoice_late_fee_value"]
+	if lt || lv {
+		ty, val := before["invoice_late_fee_type"], before["invoice_late_fee_value"]
+		if lt {
+			ty = kv["invoice_late_fee_type"]
+		}
+		if lv {
+			val = kv["invoice_late_fee_value"]
+		}
+		if ty == "percent" && f64(val) > 2500 {
+			return bad("A late fee can be at most 25% of what is unpaid.")
+		}
 	}
 	if v, ok := kv["comp_limit_cents"]; ok && v != before["comp_limit_cents"] && c.U.Role != "owner" {
 		return forbidden("Only the owner can change the comp allowance")

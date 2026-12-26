@@ -335,6 +335,7 @@ const DEFAULTS = {
   invoice_reminders: '0',
   invoice_deposit_reminder_days: '0',
   supplier_confirm_reminder: '1', supplier_credit_followup: '1',
+  invoice_late_fee_days: '0', invoice_late_fee_type: 'flat', invoice_late_fee_value: '2500', invoice_late_fee_max_count: '1',
   recovery_enabled: '1', recovery_max_rating: '2', recovery_kind: 'pct', recovery_value: '20', recovery_days: '30', recovery_message: '',
   chat_enabled: '1', chat_quick: '["Your table is almost ready","We have your order, it will be out soon","Running about 10 minutes behind, sorry!","Come to the host stand please"]',
   business_address: '', business_phone: '', acct_map: '{}',

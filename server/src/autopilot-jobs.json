@@ -540,6 +540,15 @@
   "scope": "account"
  },
  {
+  "run": "invoice late fees",
+  "key": "invoice-late-fees",
+  "name": "Invoice late fees",
+  "desc": "When it is on, adds a late fee to an unpaid invoice once it is a number of days past due (you choose the days, the fee and how many), from 9:00. With a payment plan, one fee per late payment. Managers can turn it off per invoice or waive a fee.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "invoice reminders",
   "key": "invoice-reminders",
   "name": "Unpaid invoice reminders",

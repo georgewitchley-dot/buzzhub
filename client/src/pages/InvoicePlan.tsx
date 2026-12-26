@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, money } from '../lib';
 import { Modal, useToast } from '../ui';
 import { useCC } from './CommandCenter';
+import { PlanOutOfStep } from './InvoiceLateFees';
 
 const dollars = (v: string) => Math.round(Number(String(v).replace(/[^\d.-]/g, '') || 0) * 100);
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -58,6 +59,7 @@ export function InvoicePlanModal({ inv, onClose }: { inv: any; onClose: () => vo
     <Modal title={`Payment plan for ${inv.title}`} onClose={onClose} width={560}>
       {has && <PlanTable plan={inv.plan} currency={cur} />}
       {has && inv.nextPaymentText && <p className="muted" style={{ margin: 0 }}>{inv.nextPaymentText}</p>}
+      {has && <PlanOutOfStep inv={inv} onFixed={onClose} />}
       {locked ? <p className="muted">Money has come in past the first payment, so this plan can no longer be changed. You can remove it.</p> : (
         <>
           <p className="muted" style={{ margin: 0 }}>Split the {money(inv.dueCents, cur)} still owed into 2 to 12 payments. Payments that come in, online or recorded here, fill the payments in order.{settings.invoice_reminders === '1' ? ' Reminders go out 3, 7 and 14 days after each payment that is due.' : ''}</p>

@@ -84,6 +84,7 @@ import { registerInvPlan } from './invplan.js';
 import { registerMonthClose } from './monthclose.js';
 import { registerDepMonth } from './depmonth.js';
 import { registerCloseCheck } from './closecheck.js';
+import { registerInvLateFee } from './invlatefee.js';
 import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
@@ -810,6 +811,10 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
     supplier_confirm_reminder: z.enum(['0', '1']),
     supplier_credit_followup: z.enum(['0', '1']),
+    invoice_late_fee_days: z.coerce.number().int().min(0).max(90),
+    invoice_late_fee_type: z.enum(['flat', 'percent']),
+    invoice_late_fee_value: z.coerce.number().int().min(0).max(100000),
+    invoice_late_fee_max_count: z.coerce.number().int().min(1).max(3),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -828,6 +833,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     bigticket_drawer_cents: z.coerce.number().int().min(0).max(100_000_000),
   }).partial(), req.body);
   const before = getSettings();
+  // round 63: a percentage late fee is in basis points, 25% (2500) at most
+  if ((body.invoice_late_fee_type !== undefined || body.invoice_late_fee_value !== undefined) && (body.invoice_late_fee_type ?? before.invoice_late_fee_type) === 'percent' && Number(body.invoice_late_fee_value ?? before.invoice_late_fee_value) > 2500) throw Object.assign(new Error('A late fee can be at most 25% of what is unpaid.'), { status: 400 });
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
   if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
@@ -1502,6 +1509,7 @@ registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminde
 registerMonthClose({ staff, h: G }); // round 62: close a finished month
 registerDepMonth({ staff, h: G }); // round 63: bank deposits by month, reconcile
 registerCloseCheck({ staff, h: G }); // round 63: what is still open before closing a month
+registerInvLateFee({ staff, h: G }); // round 63: late fees on unpaid invoices
 registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
 registerPeople({ app, staff, io, h: G });

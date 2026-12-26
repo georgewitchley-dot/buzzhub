@@ -226,6 +226,7 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.templateAutoSkipped ? h.templateAutoSkipped() : []) add(`template-auto-${x.id}`, 'soon', x.title, x.detail, now, 'store');
     for (const x of h.equipClaimsStale ? h.equipClaimsStale() : []) add(`eq-claim-${x.id}`, 'soon', x.title, x.detail, now, 'store/equipment');
     for (const x of h.invoicesOverdue ? h.invoicesOverdue() : []) add(`inv-overdue-${x.id}`, 'soon', x.title, x.detail, now, 'sales/invoices');
+    for (const x of h.plansOutOfStep ? h.plansOutOfStep() : []) add(`inv-plan-step-${x.id}`, 'soon', x.title, x.detail, now, 'sales/invoices');
     for (const x of h.overContractRecent ? h.overContractRecent() : []) add(`over-contract-${x.poId}`, 'soon', `${x.supplier} charged more than agreed`, `${x.text} See Purchasing, Supplier contracts.`, now, 'store/suppliers');
     for (const x of h.poLateList ? h.poLateList() : []) add(`po-late-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
     for (const x of h.poUnconfirmedList ? h.poUnconfirmedList() : []) add(`po-unconfirmed-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');

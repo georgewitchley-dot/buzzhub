@@ -62,16 +62,28 @@ function activate(m) {
 }
 
 /* ---------------- invoices ---------------- */
+const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Round 63: the late fees on an invoice that are not waived (table invoice_late_fees, invlatefee.js), oldest first. */
+export function lateFeeLines(id) {
+  return db.prepare('SELECT id, cents, added_on, instalment_n FROM invoice_late_fees WHERE invoice_id = ? AND waived_at IS NULL ORDER BY id').all(id).map((f) => ({
+    id: f.id, cents: f.cents, addedOn: f.added_on, instalment: f.instalment_n ?? null,
+    text: `Late fee${f.instalment_n ? ` on payment ${f.instalment_n}` : ''} (added ${MON3[Number(f.added_on.slice(5, 7)) - 1]} ${Number(f.added_on.slice(8, 10))})`,
+  }));
+}
 export function invoiceTotals(inv) {
   const lines = JSON.parse(inv.lines || '[]');
   const subtotal = lines.reduce((a, l) => a + Math.round(l.qty * l.cents), 0);
   const tax = Math.round(subtotal * inv.tax_rate / 100);
-  const total = subtotal + tax + (inv.fee_cents || 0);
+  const base = subtotal + tax + (inv.fee_cents || 0);
+  // round 63: late fees (invlatefee.js) are added to what is owed; the deposit stays on the invoice before them
+  const lateFees = lateFeeLines(inv.id);
+  const lateFee = lateFees.reduce((a, f) => a + f.cents, 0);
+  const total = base + lateFee;
   const paid = db.prepare('SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_payments WHERE invoice_id = ?').get(inv.id).c;
-  const deposit = Math.round(total * inv.deposit_pct / 100);
+  const deposit = Math.round(base * inv.deposit_pct / 100);
   // round 61: credit notes (invcredit.js) lower what is owed; without credits nothing changes
   const credited = db.prepare('SELECT COALESCE(SUM(amount_cents),0) c FROM invoice_credits WHERE invoice_id = ?').get(inv.id).c;
-  return { lines, subtotalCents: subtotal, taxCents: tax, feeCents: inv.fee_cents || 0, totalCents: total, depositCents: deposit, paidCents: paid, creditedCents: credited,
+  return { lines, subtotalCents: subtotal, taxCents: tax, feeCents: inv.fee_cents || 0, lateFeeCents: lateFee, lateFees, totalCents: total, depositCents: deposit, paidCents: paid, creditedCents: credited,
     dueCents: Math.max(0, total - paid - credited), depositDueCents: Math.max(0, Math.min(deposit - paid, total - paid - credited)) };
 }
 function recordInvoicePayment(inv, cents, method, note, paymentId, userId) {
@@ -322,7 +334,7 @@ export function registerClub({ app, staff, h }) {
     const inv = invByToken(req.params.token); if (!inv) return res.status(404).json({ error: 'This quote link is not valid.' });
     const s = getSettings(); const v = view(inv);
     res.json({ title: inv.title, customerName: inv.customer_name, eventDate: inv.event_date, eventNotes: inv.event_notes, dueDate: inv.due_date, status: inv.status, acceptedName: inv.accepted_name, acceptedAt: inv.accepted_at,
-      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, creditedCents: v.creditedCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents, ...planPublic(inv, v),
+      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, creditedCents: v.creditedCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents, lateFeeCents: v.lateFeeCents, lateFees: v.lateFees.map((f) => ({ cents: f.cents, addedOn: f.addedOn, instalment: f.instalment, text: f.text })), ...planPublic(inv, v),
       business: { name: s.business_name, accent: s.accent, logo: s.logo_version !== '0' ? `/api/public/logo?l=${currentSlug()}&v=${s.logo_version}` : null, address: s.business_address || '' }, currency: s.currency, payOnline: h.onlinePayEnabled?.() || false });
   });
   app.post('/api/i/:token/accept', publicLimiter, (req, res) => {
