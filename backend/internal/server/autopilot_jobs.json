@@ -549,6 +549,24 @@
   "scope": "account"
  },
  {
+  "run": "supplier order confirm reminders",
+  "key": "supplier-confirm-reminders",
+  "name": "Supplier order confirm reminders",
+  "desc": "When it is on, emails a supplier one reminder, with the same confirm link, when an emailed order is still not confirmed 2 days later, from 9:00.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
+  "run": "supplier credit follow-ups",
+  "key": "supplier-credit-followups",
+  "name": "Supplier credit follow-ups",
+  "desc": "When it is on, emails a supplier again every 7 days while a credit you asked for is still open (at most 3 follow-ups), from 9:00.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "catering feedback",
   "key": "catering-feedback",
   "name": "Catering rating requests",

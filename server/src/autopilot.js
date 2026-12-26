@@ -229,6 +229,7 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.overContractRecent ? h.overContractRecent() : []) add(`over-contract-${x.poId}`, 'soon', `${x.supplier} charged more than agreed`, `${x.text} See Purchasing, Supplier contracts.`, now, 'store/suppliers');
     for (const x of h.poLateList ? h.poLateList() : []) add(`po-late-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
     for (const x of h.poUnconfirmedList ? h.poUnconfirmedList() : []) add(`po-unconfirmed-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
+    for (const x of h.poCreditStaleList ? h.poCreditStaleList() : []) add(`po-credit-stale-${x.poId}`, 'soon', x.title, x.detail, now, 'store/orders');
     const mailFail = h.emailsFailing ? h.emailsFailing() : null;
     if (mailFail) add('emails-failed', 'soon', mailFail.title, mailFail.text, now, 'store/emails');
     if (cl.drawer && Math.abs(cl.drawer.diffCents) >= 500) {

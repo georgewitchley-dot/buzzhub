@@ -187,6 +187,8 @@
  "weekly_report_mail": "0",
  "invoice_reminders": "0",
  "invoice_deposit_reminder_days": "0",
+ "supplier_confirm_reminder": "1",
+ "supplier_credit_followup": "1",
  "catering_require_accept": "0",
  "price_creep_pct": "5",
  "waste_alert_pct": "3",

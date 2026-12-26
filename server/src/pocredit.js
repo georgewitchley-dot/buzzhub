@@ -12,6 +12,7 @@
 //   bill there; declined makes nothing. 404 none asked, 409 "This credit request is already settled.". Audited
 //   po.credit_request.credited / .declined.
 // - Order answers add creditRequest (null or the view below) and canAskCredit.
+// - Round 63: followups / last_followup_on: emails to the supplier while it is open (pofollow.js).
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday } from './db.js';
 import { emailEnabled, emailGuest } from './notify.js';
@@ -23,7 +24,16 @@ registerSchema((d) => {
   status TEXT NOT NULL DEFAULT 'open', sent_on TEXT, sent_by INTEGER, sent_at TEXT NOT NULL DEFAULT (datetime('now')),
   credited_cents INTEGER, credit_id INTEGER, resolved_note TEXT, resolved_by INTEGER, resolved_on TEXT, resolved_at TEXT
 );`);
+  // round 63: follow-ups to the supplier while it is open (pofollow.js)
+  const cols = new Set(d.prepare('PRAGMA table_info(po_credit_requests)').all().map((c) => c.name));
+  if (!cols.has('followups')) d.exec('ALTER TABLE po_credit_requests ADD COLUMN followups INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('last_followup_on')) d.exec('ALTER TABLE po_credit_requests ADD COLUMN last_followup_on TEXT');
 });
+
+/** Round 63: days between follow-ups, and the most the hourly job sends. */
+export const CREDIT_FOLLOWUP_DAYS = 7;
+export const CREDIT_FOLLOWUP_MAX = 3;
+const addDays = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
@@ -46,8 +56,14 @@ function view(r) {
   const text = r.status === 'credited' ? `Credited ${money(r.credited_cents)}${r.resolved_on ? ` on ${poDay(r.resolved_on)}` : ''}`
     : r.status === 'declined' ? `The supplier said no${r.resolved_on ? ` on ${poDay(r.resolved_on)}` : ''}`
       : `Credit of ${money(r.total_cents)} asked for${r.sent_on ? ` on ${poDay(r.sent_on)}` : ''}`;
+  // round 63: follow-ups (pofollow.js)
+  const n = Number(r.followups) || 0;
+  const open = r.status === 'open';
+  const lastSent = r.last_followup_on || r.sent_on || null;
   return { id: r.id, status: r.status, totalCents: r.total_cents, lines, note: r.note || null, sentOn: r.sent_on || null, sentAt: r.sent_at,
-    creditedCents: r.credited_cents ?? null, creditId: r.credit_id ?? null, resolvedNote: r.resolved_note || null, resolvedOn: r.resolved_on || null, text };
+    creditedCents: r.credited_cents ?? null, creditId: r.credit_id ?? null, resolvedNote: r.resolved_note || null, resolvedOn: r.resolved_on || null, text,
+    followups: n, lastFollowupOn: r.last_followup_on || null, followupText: n && r.last_followup_on ? `Follow-up ${n} sent ${poDay(r.last_followup_on)}` : null,
+    nextFollowupOn: open && n < CREDIT_FOLLOWUP_MAX && lastSent ? addDays(lastSent, CREDIT_FOLLOWUP_DAYS) : null, canFollowUp: open && lastSent !== localToday() };
 }
 
 /** What every order answer adds (back.js poView). */
@@ -115,3 +131,5 @@ export function registerPoCredit({ staff, h }) {
     res.json({ ok: true, creditId, creditRequest: view(reqRow(po.id)) });
   });
 }
+
+export { view as creditRequestView, reqRow as creditRequestRow };

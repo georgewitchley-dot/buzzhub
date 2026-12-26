@@ -13,6 +13,7 @@
 // - Order answers add supplierConfirm: null, or {path (the link without the site address), emailedOn, confirmed, confirmedOn, confirmedDate, note,
 //   dateChanged, text} ("Confirmed by supplier Mar 3, delivering Mar 6").
 // - Needs you: an order emailed 2 or more days ago, still sent and not confirmed: po-unconfirmed-<id> (store/orders).
+// - Round 63: reminded_on / reminded_at: the one reminder to confirm (pofollow.js), shown as "Reminder sent Mar 3".
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug } from './db.js';
@@ -29,6 +30,9 @@ CREATE TABLE IF NOT EXISTS po_supplier_replies (
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_po_supplier_replies ON po_supplier_replies (po_id, at);`);
+  // round 63: one reminder to confirm (pofollow.js): the business day it went out and when
+  const cols = new Set(d.prepare('PRAGMA table_info(po_supplier_links)').all().map((c) => c.name));
+  for (const c of ['reminded_on', 'reminded_at']) if (!cols.has(c)) d.exec(`ALTER TABLE po_supplier_links ADD COLUMN ${c} TEXT`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -68,18 +72,21 @@ export function supplierConfirmFields(po) {
   let text;
   if (confirmed) text = `Confirmed by supplier ${poDay(r.confirmed_on)}${r.confirmed_date ? `, delivering ${poDay(r.confirmed_date)}` : ''}${r.date_changed ? ' (a new date)' : ''}`;
   else text = r.emailed_on ? 'Waiting for the supplier to confirm' : 'Not confirmed yet';
+  // round 63: the reminder to confirm (pofollow.js)
+  const canRemind = po.status === 'sent' && !confirmed && r.reminded_on !== localToday();
   return { supplierConfirm: { path: `/supplier-order/${r.token}${locQ()}`, emailedOn: r.emailed_on || null, confirmed, confirmedOn: r.confirmed_on || null,
-    confirmedDate: r.confirmed_date || null, note: r.supplier_note || null, dateChanged: Boolean(r.date_changed), text } };
+    confirmedDate: r.confirmed_date || null, note: r.supplier_note || null, dateChanged: Boolean(r.date_changed), text,
+    remindedOn: r.reminded_on || null, reminderText: r.reminded_on ? `Reminder sent ${poDay(r.reminded_on)}` : null, canRemind } };
 }
 
 /** Emailed orders not confirmed 2 or more days later, still sent (Needs you). */
 export function poUnconfirmedList(today = localToday()) {
-  return db.prepare(`SELECT p.id, p.expected_on, k.emailed_on, s.name FROM po_supplier_links k JOIN purchase_orders p ON p.id = k.po_id LEFT JOIN suppliers s ON s.id = p.supplier_id
+  return db.prepare(`SELECT p.id, p.expected_on, k.emailed_on, k.reminded_on, s.name FROM po_supplier_links k JOIN purchase_orders p ON p.id = k.po_id LEFT JOIN suppliers s ON s.id = p.supplier_id
     WHERE p.status = 'sent' AND k.confirmed_at IS NULL AND k.emailed_on IS NOT NULL AND k.emailed_on <= ? ORDER BY k.emailed_on, p.id`).all(today)
     .filter((p) => daysBetween(p.emailed_on, today) >= 2).map((p) => ({
       poId: p.id, supplier: p.name || null, emailedOn: p.emailed_on,
       title: `${p.name || 'The supplier'} has not confirmed order #${p.id}`,
-      detail: `It was emailed on ${poDay(p.emailed_on)}${p.expected_on ? ` for delivery on ${poDay(p.expected_on)}` : ''}. Call them to check it is coming.`,
+      detail: `It was emailed on ${poDay(p.emailed_on)}${p.expected_on ? ` for delivery on ${poDay(p.expected_on)}` : ''}.${p.reminded_on ? ` Reminder sent ${poDay(p.reminded_on)}.` : ''} Call them to check it is coming.`,
     }));
 }
 
