@@ -9,6 +9,7 @@ package server
 //     characters, 10 answers per order in an hour (429). A different date moves expected_on (audited po.expected by
 //     "Supplier"); audited po.supplier_confirm; one push to managers and owners (tag stock-confirm-<id>).
 //   - Order answers add supplierConfirm; Needs you po-unconfirmed-<id> (store/orders) 2 days after emailing.
+//   - Round 63: po_supplier_links.reminded_on / reminded_at (migrations/0091): the one reminder to confirm (pofollow.go).
 
 import (
 	"fmt"
@@ -75,15 +76,21 @@ func (c *C) supconfirmFields(po store.Row) (M, error) {
 	} else if str(r["emailed_on"]) != "" {
 		text = "Waiting for the supplier to confirm"
 	}
+	// round 63: the reminder to confirm (pofollow.go)
+	var reminderText any
+	if d := str(r["reminded_on"]); d != "" {
+		reminderText = "Reminder sent " + poexpectDay(d)
+	}
+	canRemind := str(po["status"]) == "sent" && !confirmed && str(r["reminded_on"]) != c.ownerToday()
 	return M{"supplierConfirm": M{"path": "/supplier-order/" + str(r["token"]) + c.caterholdLocQ(), "emailedOn": orNil(r["emailed_on"]), "confirmed": confirmed,
 		"confirmedOn": orNil(r["confirmed_on"]), "confirmedDate": orNil(r["confirmed_date"]), "note": orNil(r["supplier_note"]), "dateChanged": i64(r["date_changed"]) != 0,
-		"text": text}}, nil
+		"text": text, "remindedOn": orNil(r["reminded_on"]), "reminderText": reminderText, "canRemind": canRemind}}, nil
 }
 
 // supconfirmUnconfirmed is poUnconfirmedList(): emailed orders not confirmed 2 or more days later, still sent.
 func (c *C) supconfirmUnconfirmed() ([]M, error) {
 	today := c.ownerToday()
-	rows, err := c.All(`SELECT p.id, p.expected_on, k.emailed_on, s.name FROM po_supplier_links k JOIN purchase_orders p ON p.id = k.po_id LEFT JOIN suppliers s ON s.id = p.supplier_id
+	rows, err := c.All(`SELECT p.id, p.expected_on, k.emailed_on, k.reminded_on, s.name FROM po_supplier_links k JOIN purchase_orders p ON p.id = k.po_id LEFT JOIN suppliers s ON s.id = p.supplier_id
     WHERE p.status = 'sent' AND k.confirmed_at IS NULL AND k.emailed_on IS NOT NULL AND k.emailed_on <= ? ORDER BY k.emailed_on, p.id`, today)
 	if err != nil {
 		return nil, err
@@ -103,9 +110,13 @@ func (c *C) supconfirmUnconfirmed() ([]M, error) {
 		if e := str(p["expected_on"]); e != "" {
 			detail += " for delivery on " + poexpectDay(e)
 		}
+		detail += "."
+		if rd := str(p["reminded_on"]); rd != "" {
+			detail += " Reminder sent " + poexpectDay(rd) + "."
+		}
 		out = append(out, M{"poId": p["id"], "supplier": orNil(name), "emailedOn": on,
 			"title":  fmt.Sprintf("%s has not confirmed order #%d", who, i64(p["id"])),
-			"detail": detail + ". Call them to check it is coming."})
+			"detail": detail + " Call them to check it is coming."})
 	}
 	return out, nil
 }

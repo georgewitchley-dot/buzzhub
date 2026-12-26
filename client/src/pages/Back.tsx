@@ -200,16 +200,63 @@ function ReceiveModal({ po, currency, onClose }: { po?: any; currency?: any; onC
   );
 }
 // Round 62: the supplier's answer from the link in the order email ("Confirmed by supplier Mar 3, delivering Mar 6").
-function SupplierConfirmLine({ po }: { po: any }) {
+// Round 63: one reminder goes out by itself 2 days after the email ("Reminder sent Mar 3"); managers can send one now.
+function SupplierConfirmLine({ po, emailOn, onDone }: { po: any; emailOn?: boolean; onDone?: () => void }) {
   const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const sc = po.supplierConfirm;
   if (!sc || po.status === 'cancelled') return null;
   const copy = () => { navigator.clipboard?.writeText(`${window.location.origin}${sc.path}`).then(() => toast('Link copied. Send it to your supplier.', 'ok')).catch(() => toast('Could not copy the link', 'err')); };
+  const remind = async () => {
+    setBusy(true);
+    try { await api(`/staff/purchase-orders/${po.id}/confirm-reminder`, { method: 'POST', body: {} }); toast(`Reminder sent to ${po.supplier?.name || 'the supplier'}`, 'ok'); onDone?.(); } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const canSend = !sc.confirmed && sc.emailedOn && sc.canRemind && emailOn && po.supplier?.email;
   return (
     <div style={{ fontSize: 12.5, marginTop: 4 }}>
       {sc.confirmed ? <span className="chip teal" title={sc.note ? `Their note: ${sc.note}` : undefined}>{sc.text}</span>
         : <span className="dim">{sc.text}{po.status === 'sent' && <> · <button className="btn sm ghost" onClick={copy}>Copy their link</button></>}</span>}
       {sc.confirmed && sc.note && <div className="dim">"{sc.note}"</div>}
+      {!sc.confirmed && sc.reminderText && <div className="dim">{sc.reminderText}</div>}
+      {canSend && <div><button className="btn sm ghost" disabled={busy} onClick={remind}>{sc.reminderText ? 'Remind them again' : 'Send a reminder'}</button></div>}
+    </div>
+  );
+}
+// Round 63: the follow-ups on an open credit request ("Follow-up 2 sent Mar 10"), and a button to send one now.
+function CreditRequestLine({ po, emailOn, onDone }: { po: any; emailOn?: boolean; onDone?: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const cr = po.creditRequest;
+  if (!cr) return null;
+  const follow = async () => {
+    setBusy(true);
+    try { await api(`/staff/purchase-orders/${po.id}/credit-request/followup`, { method: 'POST', body: {} }); toast(`Follow-up sent to ${po.supplier?.name || 'the supplier'}`, 'ok'); onDone?.(); } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ fontSize: 12.5, marginTop: 4 }}>
+      <span className={`chip ${cr.status === 'credited' ? 'teal' : cr.status === 'declined' ? '' : 'amber'}`}>{cr.text}</span>
+      {cr.followupText && <div className="dim">{cr.followupText}</div>}
+      {cr.status === 'open' && cr.nextFollowupOn && <div className="dim">Next follow-up {poDay(cr.nextFollowupOn)}</div>}
+      {cr.canFollowUp && emailOn && po.supplier?.email && <div><button className="btn sm ghost" disabled={busy} onClick={follow}>Follow up now</button></div>}
+    </div>
+  );
+}
+// Round 63: the two automatic emails to suppliers, on or off.
+function SupplierChaseSettings() {
+  const { settings, reloadSettings } = useCC() as any;
+  const toast = useToast();
+  const set = async (key: string, on: boolean) => {
+    try { await api('/staff/settings', { method: 'PUT', body: { [key]: on ? '1' : '0' } }); toast(on ? 'Turned on' : 'Turned off', 'ok'); reloadSettings?.(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const box = (key: string, label: string) => (
+    <label className="row" style={{ gap: 6, fontSize: 13.5 }}><input type="checkbox" checked={settings[key] !== '0'} onChange={(e) => set(key, e.target.checked)} />{label}</label>
+  );
+  return (
+    <div className="panel-b" style={{ display: 'grid', gap: 4 }}>
+      {box('supplier_confirm_reminder', 'Remind a supplier once when an emailed order is not confirmed after 2 days')}
+      {box('supplier_credit_followup', 'Email a supplier again every 7 days while a credit you asked for is open (up to 3 times)')}
     </div>
   );
 }
@@ -317,6 +364,7 @@ export function Purchasing() {
               <div className="panel-b muted" style={{ fontSize: 14 }}>{pos.suggested.map((s) => `${s.qty} ${s.unit} ${s.name} (have ${s.stock}${s.held ? `, ${s.held} held for catering` : ''})`).join(', ')}</div></section>
           )}
           <section className="panel"><div className="panel-h"><h3 className="grow">Supplier orders</h3><button className="btn sm primary" disabled={!d.suppliers.length} onClick={() => setModal({ kind: 'po' })}>New order</button></div>
+            {pos.emailEnabled && <SupplierChaseSettings />}
             {pos.orders.length === 0 ? <div className="panel-b muted">{d.suppliers.length ? 'No orders yet.' : 'Add a supplier first, from the Ingredients tab.'}</div> : (
               <table className="list"><thead><tr><th>Order</th><th>Supplier</th><th>Items</th><th>Cost</th><th>Expected</th><th>Status</th><th /></tr></thead>
                 <tbody>{pos.orders.map((po) => (
@@ -326,8 +374,8 @@ export function Purchasing() {
                       {po.status !== 'cancelled' && <div><button className="btn sm ghost" onClick={() => setModal({ kind: 'expected', po })}>{po.expectedOn ? 'Change' : 'Set date'}</button></div>}</td>
                     <td><span className={`chip ${po.status === 'received' ? 'teal' : po.status === 'sent' ? 'amber' : po.status === 'cancelled' ? '' : 'blue'}`} style={{ textTransform: 'capitalize' }}>{po.status === 'draft' ? 'Draft' : po.status}</span>
                       {po.unusual?.length > 0 && <div><span className="chip amber" title={po.unusual.map((u) => u.text).join(' ')}>Check amounts</span></div>}
-                      <SupplierConfirmLine po={po} />
-                      {po.creditRequest && <div style={{ fontSize: 12.5, marginTop: 4 }}><span className={`chip ${po.creditRequest.status === 'credited' ? 'teal' : po.creditRequest.status === 'declined' ? '' : 'amber'}`}>{po.creditRequest.text}</span></div>}</td>
+                      <SupplierConfirmLine po={po} emailOn={pos.emailEnabled} onDone={reloadPos} />
+                      <CreditRequestLine po={po} emailOn={pos.emailEnabled} onDone={reloadPos} /></td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {po.status === 'draft' && <button className="btn sm" onClick={() => send(po)}>{pos.emailEnabled && po.supplier?.email ? 'Email it' : 'Mark sent'}</button>}
                       {['draft', 'sent'].includes(po.status) && <button className="btn sm primary" onClick={() => setModal({ kind: 'recv', po })}>Receive</button>}

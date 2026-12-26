@@ -88,6 +88,7 @@ import { registerSupplierScore } from './supplierscore.js';
 import { registerPoExpect } from './poexpect.js';
 import { registerSupConfirm } from './supconfirm.js';
 import { registerPoCredit } from './pocredit.js';
+import { registerPoFollow } from './pofollow.js';
 import { registerRefundStuck } from './refundstuck.js';
 import { registerOtWeeks } from './otweeks.js';
 import { registerLocLabor } from './loclabor.js';
@@ -805,6 +806,8 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     weekly_report_mail: z.enum(['0', '1']),
     invoice_reminders: z.enum(['0', '1']),
     invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
+    supplier_confirm_reminder: z.enum(['0', '1']),
+    supplier_credit_followup: z.enum(['0', '1']),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -1556,6 +1559,7 @@ registerSupplierScore({ staff, h: G });
 registerPoExpect({ staff, h: G });
 registerSupConfirm({ app, h: G });
 registerPoCredit({ staff, h: G });
+registerPoFollow({ staff, h: G });
 registerRefundStuck({ staff, h: G });
 registerOtWeeks({ staff, h: G });
 registerLocLabor({ app, staff, io, h: G });

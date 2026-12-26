@@ -21,6 +21,12 @@ import (
 
 func init() { modules = append(modules, (*App).registerPoCredit) }
 
+// Round 63: days between follow-ups to the supplier, and the most the hourly job sends (pofollow.go).
+const (
+	pocreditFollowupDays = 7
+	pocreditFollowupMax  = 3
+)
+
 // pocreditShort is shortLines(): the short lines of an order.
 func (c *C) pocreditShort(poID any) ([]M, error) {
 	rows, err := c.All(`SELECT l.qty, COALESCE(l.received_qty, l.qty) got, l.cost_cents, g.name, g.unit FROM po_lines l JOIN ingredients g ON g.id = l.ingredient_id WHERE l.po_id = ? ORDER BY l.id`, poID)
@@ -44,7 +50,7 @@ func (c *C) pocreditRow(poID any) (store.Row, error) {
 	return c.One(`SELECT * FROM po_credit_requests WHERE po_id = ?`, poID)
 }
 
-func pocreditView(r store.Row) any {
+func pocreditView(r store.Row, today string) any {
 	if r == nil {
 		return nil
 	}
@@ -67,8 +73,23 @@ func pocreditView(r store.Row) any {
 	default:
 		text = "Credit of " + backroomMoney(i64(r["total_cents"])) + " asked for" + on("sent_on")
 	}
+	// round 63: follow-ups (pofollow.go)
+	n := i64(r["followups"])
+	open := str(r["status"]) == "open"
+	lastSent := str(r["last_followup_on"])
+	if lastSent == "" {
+		lastSent = str(r["sent_on"])
+	}
+	var followupText, nextOn any
+	if n > 0 && str(r["last_followup_on"]) != "" {
+		followupText = fmt.Sprintf("Follow-up %d sent %s", n, poexpectDay(str(r["last_followup_on"])))
+	}
+	if open && n < pocreditFollowupMax && lastSent != "" {
+		nextOn = ownerAddDays(lastSent, pocreditFollowupDays)
+	}
 	return M{"id": r["id"], "status": r["status"], "totalCents": r["total_cents"], "lines": lines, "note": orNil(r["note"]), "sentOn": orNil(r["sent_on"]), "sentAt": r["sent_at"],
-		"creditedCents": r["credited_cents"], "creditId": r["credit_id"], "resolvedNote": orNil(r["resolved_note"]), "resolvedOn": orNil(r["resolved_on"]), "text": text}
+		"creditedCents": r["credited_cents"], "creditId": r["credit_id"], "resolvedNote": orNil(r["resolved_note"]), "resolvedOn": orNil(r["resolved_on"]), "text": text,
+		"followups": n, "lastFollowupOn": orNil(r["last_followup_on"]), "followupText": followupText, "nextFollowupOn": nextOn, "canFollowUp": open && lastSent != today}
 }
 
 // pocreditFields is creditRequestFields(): what every order answer adds.
@@ -85,7 +106,7 @@ func (c *C) pocreditFields(po store.Row) (M, error) {
 		}
 		can = len(lines) > 0
 	}
-	return M{"creditRequest": pocreditView(r), "canAskCredit": can}, nil
+	return M{"creditRequest": pocreditView(r, c.ownerToday()), "canAskCredit": can}, nil
 }
 
 func (a *App) registerPoCredit(rt *router) {
@@ -170,7 +191,7 @@ func (a *App) registerPoCredit(rt *router) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(M{"ok": true, "creditRequest": pocreditView(r)})
+		return c.JSON(M{"ok": true, "creditRequest": pocreditView(r, c.ownerToday())})
 	})
 
 	rt.staff("PUT /purchase-orders/{id}/credit-request", "manager", func(c *C) error {
@@ -256,7 +277,7 @@ func (a *App) registerPoCredit(rt *router) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(M{"ok": true, "creditId": creditID, "creditRequest": pocreditView(r2)})
+		return c.JSON(M{"ok": true, "creditId": creditID, "creditRequest": pocreditView(r2, c.ownerToday())})
 	})
 }
 
