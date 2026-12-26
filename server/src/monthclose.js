@@ -2,6 +2,8 @@
 // - Table month_closes: one row per close; the month is closed while reopened_at is NULL.
 // - POST /books/close {month: 'YYYY-MM', force?} (owner; the month must be over; audited books.close). Round 63: while the
 //   close checklist (closecheck.js) has blocking items it answers 409 unless force is true.
+//   Round 64: with month_pack_auto on, a successful close emails the accountant month pack (monthpack.js) and the
+//   answer adds pack: {sent, text}; a failed send never fails the close.
 // - POST /books/reopen {month, reason} (owner; reason required; audited books.reopen "November 2026: reason").
 // - GET /books/closed (managers and accountants): the closed months with who closed them and when, and the last reopens.
 // - monthClosedFor(day) / assertOpen(day): every write that would change money already counted in a closed month
@@ -44,7 +46,7 @@ export function assertOpenRange(from, to) {
 }
 
 export function registerMonthClose({ staff, h }) {
-  const { clientIp, requireAuth, notifyStaff } = h;
+  const { clientIp, requireAuth, notifyStaff, wrap } = h;
   const owner = requireAuth('owner');
   // checked by hand (not zod) so both servers give the same plain messages
   const monthOf = (body) => { const m = body?.month; if (typeof m !== 'string' || !MONTH.test(m)) throw err('Pick a month'); return m; };
@@ -62,7 +64,7 @@ export function registerMonthClose({ staff, h }) {
   };
 
   staff.get('/books/closed', requireAuth('manager'), (req, res) => res.json(closedList()));
-  staff.post('/books/close', owner, (req, res) => {
+  staff.post('/books/close', owner, wrap(async (req, res) => {
     const month = monthOf(req.body);
     if (month >= localToday().slice(0, 7)) throw err('You can only close a month that has ended.');
     if (isClosed(month)) throw err(`${monthLabel(month)} is already closed.`, 409);
@@ -71,8 +73,10 @@ export function registerMonthClose({ staff, h }) {
     if (open && req.body?.force !== true) throw err(`${monthLabel(month)} has ${open === 1 ? '1 thing' : `${open} things`} still open. Close it anyway with force.`, 409);
     db.prepare('INSERT INTO month_closes (month, closed_by, closed_by_name) VALUES (?, ?, ?)').run(month, req.user.id, req.user.name);
     audit(req.user, 'books.close', open ? `${monthLabel(month)} (closed with ${open === 1 ? '1 thing' : `${open} things`} still open)` : monthLabel(month), clientIp(req)); notifyStaff('books');
-    res.json(closedList());
-  });
+    // round 64: with month_pack_auto on, the accountant month pack (monthpack.js) goes out now; it never fails the close
+    const pack = h.monthPackOnClose ? await h.monthPackOnClose(month, req.user, clientIp(req)) : null;
+    res.json(pack ? { ...closedList(), pack } : closedList());
+  }));
   staff.post('/books/reopen', owner, (req, res) => {
     const b = { month: monthOf(req.body), reason: typeof req.body?.reason === 'string' ? req.body.reason.trim() : '' };
     if (!b.reason) throw err('Say why you are reopening it');
