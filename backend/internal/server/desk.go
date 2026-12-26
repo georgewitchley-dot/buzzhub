@@ -389,6 +389,12 @@ func (c *C) deskCashFlow(days int) (M, error) {
 	lowC := start
 	out := []M{}
 	var laborAcc int64
+	// round 64: invoices and recurring bills (cashplus.go)
+	exDays, overdue, noDate, err := c.cashplusExtras(today, addDays(today, days))
+	if err != nil {
+		return nil, err
+	}
+	var invIn, recOut int64
 	for i := 0; i <= days; i++ {
 		d := addDays(today, i)
 		w := deskDowOf(d)
@@ -415,6 +421,21 @@ func (c *C) deskCashFlow(days int) (M, error) {
 				items = append(items, M{"label": str(b["name"]) + " bill" + late, "cents": -i64(b["owed"])})
 			}
 		}
+		lines := exDays[d]
+		if lines == nil {
+			lines = []M{}
+		}
+		var dIn, dOut int64
+		for _, l := range lines {
+			items = append(items, M{"label": l["label"], "cents": l["cents"]})
+			if l["kind"] == "invoice" {
+				dIn += i64(l["cents"])
+			} else {
+				dOut -= i64(l["cents"])
+			}
+		}
+		invIn += dIn
+		recOut += dOut
 		for _, f := range fixed {
 			m := f.(map[string]any)
 			day := deskOr(m["day"], 1)
@@ -437,9 +458,14 @@ func (c *C) deskCashFlow(days int) (M, error) {
 			lowC = bal
 			low = M{"cents": bal, "date": d}
 		}
-		out = append(out, M{"date": d, "items": items, "netCents": net, "balanceCents": bal})
+		out = append(out, M{"date": d, "items": items, "netCents": net, "balanceCents": bal, "invoicesInCents": dIn, "recurringOutCents": dOut, "lines": lines})
 	}
-	return M{"startCents": start, "asOf": asOf, "days": out, "low": low, "billsCents": billsCents, "laborPerDayCents": laborPerDay, "fixed": fixed}, nil
+	var overdueCents int64
+	for _, x := range overdue {
+		overdueCents += i64(x["cents"])
+	}
+	return M{"startCents": start, "asOf": asOf, "days": out, "low": low, "billsCents": billsCents, "laborPerDayCents": laborPerDay, "fixed": fixed,
+		"invoicesInCents": invIn, "recurringOutCents": recOut, "overdueInvoices": overdue, "overdueInvoicesCents": overdueCents, "invoicesNoDate": noDate}, nil
 }
 
 /* ---------- delivery zones ---------- */

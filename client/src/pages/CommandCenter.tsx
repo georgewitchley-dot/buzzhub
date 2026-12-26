@@ -51,6 +51,7 @@ import { DeliveryPayouts, SafetyGear } from './Safety';
 import { InspectorBinder } from './InspectorBinder';
 import { RestGaps, RestroomRounds, StaffSurvey, TipCredit } from './TeamCare';
 import { CloseMonths, LocalEvents, RecurringBills, StorageMap, VoidsComps } from './Books';
+import { ProfitLoss } from './ProfitLoss';
 import { Handbook, Leavers, OpenShifts, Timesheets } from './TeamDesk';
 import { Cooling, EightySix, GuestNeeds, Reviews } from './FloorLog';
 import { SectionHistory } from './SectionHistory';
@@ -242,6 +243,7 @@ const NAV = [
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
   { g: 'money', to: '/close-months', icon: 'lock', label: 'Close a month', min: 'manager' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
+  { g: 'money', to: '/profit-loss', icon: 'chart', label: 'Profit and loss', min: 'manager' },
   { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'manager' },
   { g: 'money', to: '/watch-alerts', icon: 'bell', label: 'Watch alerts', min: 'manager' },
   { g: 'upkeep', to: '/checklists', icon: 'list', label: 'Checklists' },
@@ -549,6 +551,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="paid-outs" element={<PaidOuts />} />
                   <Route path="deposits" element={<Deposits />} />
                   <Route path="cash-flow" element={<CashFlow />} />
+                  <Route path="profit-loss" element={<ProfitLoss />} />
                   <Route path="report" element={<WeeklyReport />} />
                   <Route path="sent-emails" element={<SentEmails />} />
                   <Route path="close-months" element={<CloseMonths />} />
@@ -591,6 +594,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="allergens-chart" element={<AllergenChart />} />
                   <Route path="devices" element={<DevicesPage />} />
                   {can('owner') && <Route path="cash-flow" element={<CashFlow />} />}
+                  {can('manager') && <Route path="profit-loss" element={<ProfitLoss />} />}
                   {can('manager') && <Route path="sales-tax" element={<SalesTax />} />}
                   {can('manager') && <Route path="delivery-zones" element={<DeliveryZones />} />}
                   {can('manager') && <Route path="count" element={<StockCount />} />}

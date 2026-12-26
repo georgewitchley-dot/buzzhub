@@ -42,7 +42,7 @@ const monthName = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4
 const catOf = (c) => (BUDGET_CATS.includes(c) ? c : 'other');
 
 /** The month's spending per type: { food: { bills, paidOuts, recurring }, ... } */
-function spendIn(ym) {
+export function spendIn(ym) {
   const first = `${ym}-01`; const last = `${ym}-${String(dim(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)))).padStart(2, '0')}`;
   const out = {};
   const add = (c, part, cents) => { const k = catOf(c); out[k] = out[k] || { bills: 0, paidOuts: 0, recurring: 0 }; out[k][part] += cents; };
