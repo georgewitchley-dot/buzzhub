@@ -62,7 +62,7 @@ const areasFor = (multi: boolean, owner: boolean): Area[] => [
   { id: 'today', label: 'Today', sections: [['', 'Today']] },
   { id: 'sales', label: 'Sales', sections: [['', 'Overview'], ['when', 'When you sell'], ['year', 'Vs last year'], ['best', 'Best sellers'], ['promos', 'Promo codes'], ['tax', 'Sales tax filing'], ['invoices', 'Invoices'], ['books', 'Books'], ...(multi ? [['locations', 'Locations'] as [string, string]] : [])] },
   { id: 'menu', label: 'Menu', sections: [['', 'Products'], ['online', 'Online ordering'], ['prices', 'Price rules'], ['changes', 'Price changes'], ['costs', 'Cost changes'], ['creep', 'Suppliers raising prices'], ['reprice', 'Keep the margin'], ['waste', 'Waste'], ['mix', 'Menu mix']] },
-  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['emails', 'Emails'], ['equipment', 'Equipment'], ['catering', 'Catering']] },
+  { id: 'store', label: 'Store', sections: [['', 'Live now'], ['close', 'Last close'], ['tips', 'Tips per hour'], ['overtime', 'Overtime'], ['otweeks', 'Overtime by week'], ['vsworked', 'Scheduled vs worked'], ['breaks', 'Missed breaks'], ['certs', 'Certificates'], ['watch', 'Voids and refunds'], ['stuckref', 'Stuck refunds'], ['orders', 'Supplier orders'], ['suppliers', 'Suppliers'], ['prices', 'Price watch'], ['emails', 'Emails'], ['equipment', 'Equipment'], ['catering', 'Catering']] },
   { id: 'autopilot', label: 'Autopilot', sections: [['', 'Jobs'], ['feed', 'Handled for you']] },
   { id: 'setup', label: 'Setup', sections: [['', 'Watchkeel link'], ...(owner ? [['signins', 'Sign-ins'] as [string, string]] : []), ['backoffice', 'Back office']] },
 ];
@@ -1237,6 +1237,7 @@ function EquipmentCard() {
 }
 function InvoicesCard() {
   const { d, msg } = useLoad('/staff/invoices', 'invoices');
+  const ag = useLoad('/staff/invoices/aging', 'invoice aging');
   const today = new Date().toLocaleDateString('en-CA');
   const open = d ? d.invoices.filter((i: any) => ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.dueCents > 0) : [];
   const late = open.filter((i: any) => i.due_date && i.due_date < today);
@@ -1256,6 +1257,11 @@ function InvoicesCard() {
             <td className="row-m">{i.remind === 0 ? 'Off' : steps(i) || '—'}</td></tr>
         ))}</tbody>
       </table></div>}
+      {ag.d && ag.d.owedCents > 0 && <><h3>By age</h3><div className="tbl-wrap"><table className="tbl">
+        <thead><tr>{ag.d.buckets.map((b: any) => <th key={b.key}>{b.label}</th>)}</tr></thead>
+        <tbody><tr>{ag.d.buckets.map((b: any) => <td key={b.key} className={b.key !== 'current' && b.cents > 0 ? 'warn-t' : ''}>{money(b.cents)}</td>)}</tr></tbody>
+      </table></div>
+        {ag.d.clients.length > 0 && <p className="row-m">Most overdue: {ag.d.clients.slice(0, 3).map((c: any) => `${c.name} (${money(c.owedCents)}${c.daysLate > 0 ? `, ${c.daysLate} days late` : ''})`).join('; ')}.</p>}</>}
       {d && credited > 0 && <p className="row-m">Credit notes on the last 200 invoices: {money(credited)}.</p>}
       <p className="row-m">Payments, credits and reminders are on the Invoices page in the staff app.</p>
     </section>
@@ -1267,6 +1273,9 @@ function BooksCard() {
   const chk = useLoad('/staff/books/close-check', 'close checklist');
   const dep = useLoad('/staff/deposits/month', 'bank deposits');
   const bud = useLoad('/staff/budgets/monthly', 'monthly budgets');
+  const lastMonth = (() => { const t = new Date(); t.setDate(1); t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; })();
+  const pl = useLoad(`/staff/books/pnl?month=${lastMonth}`, 'profit and loss');
+  const plRow = (k: string) => (pl.d ? pl.d.lines.find((l: any) => l.key === k) : null);
   const budRows = bud.d ? bud.d.categories.filter((c: any) => c.budgetCents !== null) : [];
   const day = (ts: string | null) => (ts ? new Date(ts.replace(' ', 'T') + (ts.includes('Z') ? '' : 'Z')).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
   return (
@@ -1287,6 +1296,13 @@ function BooksCard() {
       </>}
       {dep.d && <><h3>Bank deposits, {dep.d.label || dep.d.month}</h3><p className={dep.d.status === 'matched' || dep.d.status === 'reconciled' ? 'row-m' : 'warn-t'}>{dep.d.statusText}</p>
         {dep.d.uncovered?.length > 0 && <p className="row-m">Days with sales and no deposit: {dep.d.uncovered.slice(0, 6).map((u: any) => `${u.date} (${u.source}, ${money(u.cents)})`).join(', ')}{dep.d.uncovered.length > 6 ? ` and ${dep.d.uncovered.length - 6} more` : ''}.</p>}</>}
+      {pl.d && <><h3>Profit and loss, {pl.d.label}</h3><div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th></th><th>{pl.d.label}</th><th>{pl.d.prevLabel}</th><th>% of sales</th></tr></thead>
+        <tbody>{['sales', 'cogs', 'labor', 'otherTotal', 'net'].map((k) => plRow(k)).filter(Boolean).map((l: any) => (
+          <tr key={l.key}><td>{l.label}</td><td className={l.key === 'net' && l.cents < 0 ? 'warn-t' : ''}>{money(l.cents)}</td><td>{money(l.prevCents)}</td><td>{l.key === 'sales' ? '' : l.pctOfSales === null ? '—' : `${l.pctOfSales}%`}</td></tr>
+        ))}</tbody>
+      </table></div>
+        {pl.d.primeCostPct !== null && <p className={pl.d.primeCostPct > 65 ? 'warn-t' : 'row-m'}>Prime cost (food, drinks, supplies and labor) was {pl.d.primeCostPct}% of sales.</p>}</>}
       {bud.d && <><h3>Spending budgets, {bud.d.monthName}</h3>
         {budRows.length === 0 ? <p className="row-m">No monthly budgets set. The owner sets them on the Supplier bills page.</p> : <div className="tbl-wrap"><table className="tbl">
           <thead><tr><th>Type</th><th>Budget</th><th>Spent</th><th>Month-end pace</th></tr></thead>
@@ -1301,6 +1317,37 @@ function BooksCard() {
         <tbody>{acc.d.accountants.map((u: any) => <tr key={u.id}><td>{u.name}{u.active ? '' : ' (off)'}</td><td>{day(u.lastSeen)}</td><td>{day(u.lastSignIn)}</td><td>{u.requests}</td></tr>)}</tbody>
       </table></div>}
       <p className="row-m">Closing, reopening and the full access log are in the staff app: Close a month, and Staff → Accountant access.</p>
+    </section>
+  );
+}
+function PriceWatchCard() {
+  const { d, msg } = useLoad('/staff/price-watch?days=90', 'price watch');
+  const ups = d ? d.changes.filter((c: any) => c.newCents > c.oldCents) : [];
+  const downs = d ? d.changes.filter((c: any) => c.newCents < c.oldCents) : [];
+  const big = ups.filter((c: any) => c.pct !== null && c.pct >= d.thresholdPct);
+  const hit = ups.flatMap((c: any) => c.dishes.map((x: any) => ({ ...x, ing: c.name })));
+  const worst = new Map<number, any>(); for (const x of hit) { const w = worst.get(x.id); if (!w || x.lostCents > w.lostCents) worst.set(x.id, x); }
+  const dishes = [...worst.values()].sort((a, b) => b.lostCents - a.lostCents).slice(0, 8);
+  return (
+    <section className="card"><h2>Price watch <small>{d ? `last 90 days` : ''}</small></h2>
+      {msg && <p className="err" role="alert">{msg}</p>}
+      {!d && !msg && <p className="row-m">Loading…</p>}
+      {d && <p className={big.length ? 'warn-t' : 'row-m'}>{ups.length === 0 ? 'No ingredient went up in the last 90 days.' : `${ups.length} price rise${ups.length === 1 ? '' : 's'}, ${big.length} of ${big.length === 1 ? 'it' : 'them'} ${d.thresholdPct}% or more.${downs.length ? ` ${downs.length} went down.` : ''}`}</p>}
+      {ups.length > 0 && <div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Ingredient</th><th>Supplier</th><th>Was</th><th>Now</th><th>Change</th><th>When</th></tr></thead>
+        <tbody>{[...ups].sort((a: any, b: any) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 10).map((c: any) => (
+          <tr key={c.id}><td>{c.name}</td><td>{c.supplier || '—'}</td><td>{money(c.oldCents)}/{c.unit}</td><td>{money(c.newCents)}/{c.unit}</td>
+            <td className={c.pct !== null && c.pct >= d.thresholdPct ? 'warn-t' : ''}>{c.pct === null ? '—' : `+${c.pct}%`}</td><td>{String(c.at).slice(0, 10)}</td></tr>
+        ))}</tbody>
+      </table></div>}
+      {dishes.length > 0 && <><h3>Dishes that cost more to make</h3><div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th>Dish</th><th>Because of</th><th>Cost per plate</th><th>Margin</th><th>Price to keep the margin</th></tr></thead>
+        <tbody>{dishes.map((x: any) => (
+          <tr key={x.id}><td>{x.name}</td><td>{x.ing}</td><td>{money(x.costBefore)} → {money(x.costNow)}</td><td>{x.marginPctBefore}% → {x.marginPctNow}%</td>
+            <td>{x.suggestCents === null ? '—' : `${money(x.suggestCents)} (${x.suggestUpCents > 0 ? '+' : ''}${money(x.suggestUpCents)})`}</td></tr>
+        ))}</tbody>
+      </table></div></>}
+      <p className="row-m">Managers get a phone alert when an ingredient goes up {d ? d.thresholdPct : 5}% or more. Prices are changed on the menu page.</p>
     </section>
   );
 }
@@ -1682,6 +1729,7 @@ function Store({ d, section }: any) {
   if (section === 'certs') return <Certificates />;
   if (section === 'stuckref') return <StuckRefunds />;
   if (section === 'suppliers') return <SuppliersCard />;
+  if (section === 'prices') return <PriceWatchCard />;
   if (section === 'emails') return <EmailsCard />;
   if (section === 'equipment') return <EquipmentCard />;
   if (section === 'tax') return <SalesTaxFiling />;

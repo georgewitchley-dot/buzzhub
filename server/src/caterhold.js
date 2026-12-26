@@ -87,6 +87,14 @@
 // Round 61: dietary needs on the event (caterdiet.js: set on create, PUT /client and Book again; on the event, invoice,
 // quote page, quote email, calendar notes and kitchen prep groups) and the one "your quote ends soon" email (catexpiry.js;
 // quoteExpiryRemindedOn on the event).
+// Round 64: cancelling an event under the catering cancellation policy (catercancel.js). POST /catering-holds/:id/cancel
+// {reason?} (managers) does what release does (status 'released', ingredients free again, so the pay link stops and a
+// late online payment is flagged for a refund) and also works out the deposit paid, what the policy keeps and what is to
+// be refunded, and records them on the event (cancelled_on, cancel_reason, cancel_days_before, cancel_keep_pct,
+// cancel_kept_cents, cancel_refund_cents; audited catering.cancel). Nothing is refunded automatically: the owner gives
+// the money back with the refund on each payment. The event, its invoice and the quote page show
+// "Cancelled Mar 3: $200.00 kept, $300.00 to refund" (cancelled.text; "refunded" once the refunds are in), and the
+// invoice and quote page the policy text (cancelPolicyText, null without a policy).
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, forEachLocation, currentSlug } from './db.js';
@@ -98,6 +106,7 @@ import { quoteSeen, quoteAcceptedSeen, quoteViewOf } from './quoteseen.js';
 import { userFromToken, SESSION_COOKIE } from './security.js';
 import { dietOf, dietJson, dietField, dietCheck, dietView, dietText } from './caterdiet.js';
 import { allergyView, allergyPrep, dishField, saveDishes, copyDishes } from './caterallergy.js';
+import { cancelRules, policyText, cancelSplit, cancelledText, daysUntil } from './catercancel.js';
 
 registerSchema((d) => {
   d.exec(`CREATE TABLE IF NOT EXISTS catering_holds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, event_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'held',
@@ -129,7 +138,9 @@ registerSchema((d) => {
     // round 61: dietary needs (JSON, caterdiet.js) and the one quote expiry reminder (catexpiry.js)
     ['dietary', 'TEXT'], ['quote_expiry_reminded_at', 'TEXT'], ['quote_expiry_reminded_on', 'TEXT'], ['quote_expiry_reminded_for', 'TEXT'],
     // round 62: who marked the allergy warnings checked, when, and for which dishes and dietary needs (caterallergy.js)
-    ['allergy_checked_at', 'TEXT'], ['allergy_checked_by', 'INTEGER'], ['allergy_checked_for', 'TEXT']]) {
+    ['allergy_checked_at', 'TEXT'], ['allergy_checked_by', 'INTEGER'], ['allergy_checked_for', 'TEXT'],
+    // round 64: cancelled under the cancellation policy (catercancel.js)
+    ['cancelled_on', 'TEXT'], ['cancel_reason', 'TEXT'], ['cancel_days_before', 'INTEGER'], ['cancel_keep_pct', 'INTEGER'], ['cancel_kept_cents', 'INTEGER'], ['cancel_refund_cents', 'INTEGER']]) {
     if (!cols.has(c)) {
       d.exec(`ALTER TABLE catering_holds ADD COLUMN ${c} ${def}`);
       // quotes sent before this count from the day the event was made
@@ -294,6 +305,14 @@ export function depositSweep() {
   return due.length;
 }
 
+/** Round 64: the cancellation recorded on an event (null if it was not cancelled). */
+function cancelView(h, money) {
+  if (!h.cancelled_on) return null;
+  const kept = h.cancel_kept_cents ?? 0; const refund = h.cancel_refund_cents ?? 0;
+  const left = Math.max(0, Math.min(refund, money.paidCents - kept));
+  return { on: h.cancelled_on, reason: h.cancel_reason || '', daysBefore: h.cancel_days_before, keepPct: h.cancel_keep_pct, keptCents: kept, refundCents: refund,
+    refundLeftCents: left, text: cancelledText(h.cancelled_on, kept, refund, left) };
+}
 function holdView(h, today = localToday()) {
   const lines = db.prepare('SELECT l.*, g.stock, g.active FROM catering_hold_lines l LEFT JOIN ingredients g ON g.id = l.ingredient_id WHERE l.hold_id = ? ORDER BY l.id').all(h.id);
   const held = h.status === 'held';
@@ -308,7 +327,7 @@ function holdView(h, today = localToday()) {
     clientName: h.client_name || '', clientEmail: h.client_email || '', clientPhone: h.client_phone || '', clientNote: h.client_note || '', repeatWarnedAt: h.repeat_warned_at || null,
     accepted: acceptedOf(h, money.totalCents), ...quoteTermsView(h, today), ...guestsOf(h, money.totalCents), ...dietView(h), ...allergyView(h, today), ...expiryReminderView(h, today),
     requestsOpen: db.prepare('SELECT COUNT(*) n FROM catering_quote_requests WHERE hold_id = ? AND replied_at IS NULL').get(h.id).n,
-    quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1, ...quoteViewOf(h.id) };
+    quoteFollowupAt: h.quote_followup_at || null, quoteFollowupEmailed: h.quote_followup_emailed === 1, ...quoteViewOf(h.id), cancelled: cancelView(h, money) };
 }
 /** How many days a quote stays valid after it was sent (0 = never expires). */
 export function quoteValidDays() {
@@ -453,7 +472,8 @@ function invoiceView(h, hh = null, base = '') {
     })(),
     quoteLink: base ? quoteLink(h, base) : null, accepted: acceptedOf(h, m.totalCents), requireAccept: requireAccept(),
     ...(() => { const g = guestsOf(h, m.totalCents); return { ...g, guestsText: guestsText(g) }; })(), ...dietView(h),
-    ...(() => { const t = quoteTerms(h, today); return { quoteValidUntil: t.validUntil, quoteExpired: t.expired }; })() };
+    ...(() => { const t = quoteTerms(h, today); return { quoteValidUntil: t.validUntil, quoteExpired: t.expired }; })(),
+    cancelPolicyText: policyText(), cancelled: cancelView(h, m) };
 }
 /** Whether the client can accept the quote online: a booked event with a price. */
 const canQuote = (h) => ['held', 'used'].includes(h.status) && h.price_cents !== null && h.price_cents !== undefined;
@@ -806,6 +826,31 @@ export function registerCaterHold({ app, staff, h }) {
     audit(req.user, 'catering.hold_release', `${x.name} (${x.event_date})`, clientIp(req)); notifyStaff('menu');
     res.json(holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)));
   });
+  // Round 64: cancel the event under the cancellation policy (catercancel.js): released like above, plus what is kept and
+  // what is to be refunded. Refunds are given with the refund on each payment (owners); nothing is refunded here.
+  staff.post('/catering-holds/:id/cancel', mgr, (req, res) => {
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (b.reason !== undefined && b.reason !== null && typeof b.reason !== 'string') throw err('Keep the reason under 200 characters');
+    const reason = String(b.reason ?? '').trim();
+    if (reason.length > 200) throw err('Keep the reason under 200 characters');
+    const x = hold(req);
+    if (x.status !== 'held') throw err('This hold is already closed', 409);
+    const today = localToday();
+    const m = holdMoney(x); const rules = cancelRules();
+    const sp = cancelSplit(m.paidCents, m.depositCents, daysUntil(today, x.event_date), rules);
+    db.prepare(`UPDATE catering_holds SET status = 'released', done_at = datetime('now'), done_by = ?, cancelled_on = ?, cancel_reason = ?, cancel_days_before = ?, cancel_keep_pct = ?,
+      cancel_kept_cents = ?, cancel_refund_cents = ? WHERE id = ?`).run(req.user.id, today, reason, sp.daysBefore, sp.keepPct, sp.keptCents, sp.refundCents, x.id);
+    lowCheck(db.prepare('SELECT ingredient_id FROM catering_hold_lines WHERE hold_id = ? ORDER BY id').all(x.id).map((l) => l.ingredient_id));
+    const days = sp.daysBefore === 1 ? '1 day' : `${sp.daysBefore} days`;
+    audit(req.user, 'catering.cancel', `${x.name} (${x.event_date}): cancelled ${sp.daysBefore >= 0 ? `${days} before` : 'after the event day'}, ${usd(sp.keptCents)} kept, ${usd(sp.refundCents)} to refund${reason ? `: ${reason}` : ''}`, clientIp(req));
+    notifyStaff('menu');
+    const message = !sp.paidCents ? 'The event is cancelled. Nothing was paid.'
+      : !sp.refundCents ? `The event is cancelled. The ${usd(sp.keptCents)} paid is kept${sp.policy ? ' under your cancellation policy' : ''}.`
+        : `The event is cancelled. ${sp.keptCents ? `Keep ${usd(sp.keptCents)} and refund ${usd(sp.refundCents)}` : `Refund the ${usd(sp.refundCents)} paid`}: use Refund on the payments below.`;
+    res.json({ ...holdView(db.prepare('SELECT * FROM catering_holds WHERE id = ?').get(x.id)),
+      cancel: { daysBefore: sp.daysBefore, keepPct: sp.keepPct, policy: sp.policy, paidCents: sp.paidCents, depositCents: sp.depositCents, keptCents: sp.keptCents, refundCents: sp.refundCents,
+        policyText: policyText(rules), message } });
+  });
   staff.post('/catering-holds/:id/prep-day', mgr, (req, res) => {
     const { dayBefore } = parse(z.object({ dayBefore: z.boolean() }), req.body);
     const x = hold(req);
@@ -972,6 +1017,7 @@ export function registerCaterHold({ app, staff, h }) {
       validUntil: v.quoteValidUntil, validDay: v.quoteValidUntil ? dayLabel(v.quoteValidUntil) : null, expired: v.quoteExpired,
       expiredText: v.quoteExpired ? expiredMsg(v.quoteValidUntil) : null, guests: v.guests, perGuestCents: v.perGuestCents, guestsText: v.guestsText,
       dietary: v.dietary, dietaryText: v.dietaryText, dietaryAllergy: v.dietaryAllergy,
+      cancelPolicyText: v.cancelPolicyText, cancelledText: v.cancelled ? v.cancelled.text : null,
       ...(h.cateringRequestsPublic ? h.cateringRequestsPublic(x) : {}) };
   };
   const expiredMsg = (until) => `This quote expired on ${dayLabel(until)}. Contact us and we will send you a new one.`;

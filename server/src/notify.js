@@ -82,10 +82,13 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 let emailLogger = null;
 export const setEmailLogger = (fn) => { emailLogger = fn; };
 
-/* Attachments (round 60): only CSV and plain text files, at most 3, 2 MB in all, names made safe. Each is
+/* Attachments (round 60): only CSV and plain text files, at most 3 (round 64: 6 for the accountant month pack), 2 MB in all, names made safe. Each is
  * {filename, contentType, content} (content: a Buffer or a string, sent as UTF-8). */
 export const ATTACH_TYPES = ['text/csv', 'text/plain'];
 export const ATTACH_MAX_FILES = 3;
+/** Round 64: email kinds allowed more files (same 2 MB cap). The accountant month pack (monthpack.js) carries six CSVs,
+ * one per report, so the accountant opens each as its own spreadsheet. */
+export const ATTACH_MAX_FILES_BY_KIND = { 'accountant-month-pack': 6 };
 export const ATTACH_MAX_BYTES = 2 * 1024 * 1024;
 /** A file name safe for an email: no folders, only letters, digits, dot, dash, underscore and spaces, at most 100. */
 export function safeFilename(name) {
@@ -93,10 +96,11 @@ export function safeFilename(name) {
   return s || 'attachment';
 }
 /** The attachments checked and made safe ([] for none). Throws (status 400) when one is not allowed. */
-export function cleanAttachments(list) {
+export function cleanAttachments(list, kind = '') {
   if (list == null) return [];
   if (!Array.isArray(list)) throw Object.assign(new Error('Attachments must be a list'), { status: 400 });
-  if (list.length > ATTACH_MAX_FILES) throw Object.assign(new Error(`At most ${ATTACH_MAX_FILES} files can be attached`), { status: 400 });
+  const max = Object.hasOwn(ATTACH_MAX_FILES_BY_KIND, kind) ? ATTACH_MAX_FILES_BY_KIND[kind] : ATTACH_MAX_FILES;
+  if (list.length > max) throw Object.assign(new Error(`At most ${max} files can be attached`), { status: 400 });
   let total = 0;
   const out = list.map((a) => {
     const type = String(a?.contentType ?? '').split(';')[0].trim().toLowerCase();
@@ -112,7 +116,7 @@ export function cleanAttachments(list) {
 /** kind: a short label for the sent emails log ('receipt', 'catering-followup', ...). mono: the message keeps its line
  * breaks and lines up like a table (the accountant summary). Throws when the email fails, as before. */
 export async function emailGuest(to, { businessName, subject, message, link, accent = '#ffb020', button = 'Open my buzzer', unsubscribe = null, kind = 'email', mono = false, attachments = null }) {
-  const files = cleanAttachments(attachments);
+  const files = cleanAttachments(attachments, kind);
   const fake = mailTestBase();
   if ((!mailer && !fake) || !to) return { ok: false };
   const mail = {

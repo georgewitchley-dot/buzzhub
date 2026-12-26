@@ -433,6 +433,7 @@ var settingsFields = []field{
 	{"catering_feedback_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"catering_review_ask_days", valid.Coerce().Int().Min(0).Max(30)},
 	{"catering_quote_valid_days", valid.Coerce().Int().Min(0).Max(365)},
+	{"catering_cancel_policy", valid.String().Max(1000).Refine(catercancelValid, catercancelPolicyMsg)},
 	{"catering_quote_followup_days", valid.Coerce().Int().Min(0).Max(60)},
 	{"catering_quote_expiry_reminder", valid.Enum("0", "1")},
 	{"sales_tax_filing", valid.Enum("off", "monthly", "quarterly", "yearly")},
@@ -447,10 +448,12 @@ var settingsFields = []field{
 	{"invoice_deposit_reminder_days", valid.Coerce().Int().Min(0).Max(60)},
 	{"supplier_confirm_reminder", valid.Enum("0", "1")},
 	{"supplier_credit_followup", valid.Enum("0", "1")},
+	{"month_pack_auto", valid.Enum("0", "1")},
 	{"invoice_late_fee_days", valid.Coerce().Int().Min(0).Max(90)},
 	{"invoice_late_fee_type", valid.Enum("flat", "percent")},
 	{"invoice_late_fee_value", valid.Coerce().Int().Min(0).Max(100000)},
 	{"invoice_late_fee_max_count", valid.Coerce().Int().Min(1).Max(3)},
+	{"invoice_statements_monthly", valid.Enum("0", "1")},
 	{"price_creep_pct", valid.Coerce().Min(0).Max(100)},
 	{"waste_alert_pct", valid.Coerce().Min(0).Max(20)},
 	{"gear_checkin", valid.Enum("0", "1")},
@@ -549,7 +552,7 @@ func (a *App) putSettings(c *C) error {
 			return forbidden("Only the owner can change the big-ticket limits")
 		}
 	}
-	for _, k := range []string{"accountant_email", "accountant_pack"} {
+	for _, k := range []string{"accountant_email", "accountant_pack", "month_pack_auto"} {
 		if v, ok := kv[k]; ok && v != before[k] && c.U.Role != "owner" {
 			return forbidden("Only the owner can change the accountant summary")
 		}

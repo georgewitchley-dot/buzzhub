@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { db, getSettings, audit, registerSchema, localToday, currentSlug, forEachLocation } from './db.js';
 import { pushToCustomer, emailEnabled, emailGuest } from './notify.js';
 import { every } from './autopilot.js';
+import { cancelRules, policyText, cancelSplit, cancelledText, daysUntil } from './catercancel.js';
 
 registerSchema((db) => {
   db.exec(`
@@ -39,6 +40,9 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
   const o = cols('orders');
   if (!o.includes('customer_id')) db.exec('ALTER TABLE orders ADD COLUMN customer_id INTEGER');
   if (!o.includes('allergy_note')) db.exec('ALTER TABLE orders ADD COLUMN allergy_note TEXT');
+  // round 64: cancelled under the catering cancellation policy (catercancel.js)
+  const iv = cols('invoices');
+  for (const [c, def] of [['cancelled_on', 'TEXT'], ['cancel_kept_cents', 'INTEGER'], ['cancel_refund_cents', 'INTEGER']]) if (!iv.includes(c)) db.exec(`ALTER TABLE invoices ADD COLUMN ${c} ${def}`);
 });
 
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -294,7 +298,9 @@ export function registerClub({ app, staff, h }) {
     lines: z.array(z.object({ name: z.string().trim().min(1).max(80), qty: z.number().min(0.01).max(10000), cents: z.number().int().min(0).max(10000000) })).min(1).max(60),
     taxRate: z.number().min(0).max(30), depositPct: z.number().min(0).max(100), feeCents: z.number().int().min(0).max(1000000).default(0),
   });
-  const view = (inv, base) => { const t = invoiceTotals(inv); return { ...inv, ...t, link: base ? `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` : undefined, payments: db.prepare('SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id').all(inv.id), ...(base && h.invoiceExtras ? h.invoiceExtras(inv, t) : {}), ...(base && h.invoicePlanExtras ? h.invoicePlanExtras(inv, t) : {}) }; };
+  // round 64: "Cancelled Mar 3: $200.00 kept, $300.00 to refund" on a cancelled invoice (catercancel.js)
+  const cancelledOf = (inv) => (inv.cancelled_on ? cancelledText(inv.cancelled_on, inv.cancel_kept_cents ?? 0, inv.cancel_refund_cents ?? 0) : null);
+  const view = (inv, base) => { const t = invoiceTotals(inv); return { ...inv, ...t, cancelledText: cancelledOf(inv), link: base ? `${base}/i/${inv.token}${currentSlug() === 'main' ? '' : `?l=${currentSlug()}`}` : undefined, payments: db.prepare('SELECT amount_cents, method, note, at FROM invoice_payments WHERE invoice_id = ? ORDER BY id').all(inv.id), ...(base && h.invoiceExtras ? h.invoiceExtras(inv, t) : {}), ...(base && h.invoicePlanExtras ? h.invoicePlanExtras(inv, t) : {}) }; };
   staff.get('/invoices', mgr, (req, res) => res.json({ invoices: db.prepare('SELECT * FROM invoices ORDER BY id DESC LIMIT 200').all().map((i) => view(i, publicBase(req))), emailEnabled: emailEnabled(), payOnline: h.onlinePayEnabled?.() || false }));
   staff.post('/invoices', mgr, (req, res) => {
     const b = parse(invSchema, req.body);
@@ -325,7 +331,24 @@ export function registerClub({ app, staff, h }) {
     const st = recordInvoicePayment(inv, b.cents, b.method, b.note, null, req.user.id);
     audit(req.user, 'invoice.payment', `${inv.title}: ${fmt(b.cents)} ${b.method}`, clientIp(req)); res.json({ ok: true, status: st });
   });
-  staff.post('/invoices/:id/cancel', mgr, (req, res) => { db.prepare("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status <> 'paid'").run(idParam(req)); audit(req.user, 'invoice.cancel', `#${req.params.id}`, clientIp(req)); res.json({ ok: true }); });
+  // round 64: cancelling an open invoice also works out, under the catering cancellation policy (catercancel.js), how much
+  // of the deposit paid is kept and how much is to be refunded (by the days left to the event day; no event day counts as
+  // the day itself), and records it on the invoice. Nothing is refunded automatically.
+  staff.post('/invoices/:id/cancel', mgr, (req, res) => {
+    const id = idParam(req);
+    const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(id);
+    let cancel = null;
+    if (inv && inv.status !== 'paid' && inv.status !== 'cancelled') {
+      const t = invoiceTotals(inv); const rules = cancelRules(); const today = localToday();
+      const sp = cancelSplit(t.paidCents, t.depositCents, inv.event_date ? daysUntil(today, inv.event_date) : 0, rules);
+      db.prepare('UPDATE invoices SET cancelled_on = ?, cancel_kept_cents = ?, cancel_refund_cents = ? WHERE id = ?').run(today, sp.keptCents, sp.refundCents, inv.id);
+      cancel = { daysBefore: sp.daysBefore, keepPct: sp.keepPct, policy: sp.policy, paidCents: sp.paidCents, depositCents: sp.depositCents, keptCents: sp.keptCents, refundCents: sp.refundCents,
+        policyText: policyText(rules), text: cancelledText(today, sp.keptCents, sp.refundCents) };
+    }
+    db.prepare("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status <> 'paid'").run(id);
+    audit(req.user, 'invoice.cancel', `#${req.params.id}${cancel && cancel.paidCents ? `: ${fmt(cancel.keptCents)} kept, ${fmt(cancel.refundCents)} to refund` : ''}`, clientIp(req));
+    res.json({ ok: true, cancel });
+  });
 
   const invByToken = (t) => (/^[A-Za-z0-9_-]{16,30}$/.test(t || '') ? db.prepare("SELECT * FROM invoices WHERE token = ? AND status <> 'draft'").get(t) : null);
   // round 62: the payment plan (invplan.js) on the client's page
@@ -335,6 +358,7 @@ export function registerClub({ app, staff, h }) {
     const s = getSettings(); const v = view(inv);
     res.json({ title: inv.title, customerName: inv.customer_name, eventDate: inv.event_date, eventNotes: inv.event_notes, dueDate: inv.due_date, status: inv.status, acceptedName: inv.accepted_name, acceptedAt: inv.accepted_at,
       lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRate: inv.tax_rate, feeCents: v.feeCents, totalCents: v.totalCents, depositCents: v.depositCents, depositPct: inv.deposit_pct, paidCents: v.paidCents, creditedCents: v.creditedCents, dueCents: v.dueCents, depositDueCents: v.depositDueCents, lateFeeCents: v.lateFeeCents, lateFees: v.lateFees.map((f) => ({ cents: f.cents, addedOn: f.addedOn, instalment: f.instalment, text: f.text })), ...planPublic(inv, v),
+      cancelPolicyText: inv.deposit_pct > 0 ? policyText() : null, cancelledText: cancelledOf(inv),
       business: { name: s.business_name, accent: s.accent, logo: s.logo_version !== '0' ? `/api/public/logo?l=${currentSlug()}&v=${s.logo_version}` : null, address: s.business_address || '' }, currency: s.currency, payOnline: h.onlinePayEnabled?.() || false });
   });
   app.post('/api/i/:token/accept', publicLimiter, (req, res) => {

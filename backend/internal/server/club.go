@@ -160,6 +160,7 @@ func (c *C) clubInvoiceView(inv store.Row, base string) (M, error) {
 	for k, v := range t {
 		out[k] = v
 	}
+	out["cancelledText"] = clubCancelledText(inv)
 	if base != "" {
 		out["link"] = base + "/i/" + str(inv["token"]) + c.clubLocQ("?")
 	}
@@ -184,6 +185,21 @@ func (c *C) clubInvoiceView(inv store.Row, base string) (M, error) {
 		}
 	}
 	return out, nil
+}
+
+// clubCancelledText (round 64): "Cancelled Mar 3: $200.00 kept, $300.00 to refund" on a cancelled invoice (catercancel.go).
+func clubPolicyText(c *C, inv store.Row) any {
+	if f64(inv["deposit_pct"]) > 0 {
+		return catercancelText(c.catercancelRules())
+	}
+	return nil
+}
+
+func clubCancelledText(inv store.Row) any {
+	if !truthy(inv["cancelled_on"]) {
+		return nil
+	}
+	return catercancelCancelled(str(inv["cancelled_on"]), i64(inv["cancel_kept_cents"]), i64(inv["cancel_refund_cents"]), -1)
 }
 
 /* ---------------- wallet ---------------- */
@@ -960,13 +976,42 @@ func (a *App) registerClub(rt *router) {
 		if err != nil {
 			return err
 		}
+		// round 64: an open invoice also gets what the cancellation policy keeps and refunds (catercancel.go)
+		inv, err := c.One(`SELECT * FROM invoices WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		var cancel any
+		detail := "#" + c.Param("id")
+		if inv != nil && str(inv["status"]) != "paid" && str(inv["status"]) != "cancelled" {
+			t, err := c.clubInvoiceTotals(inv)
+			if err != nil {
+				return err
+			}
+			rules := c.catercancelRules()
+			today := opsToday(c)
+			var days int64
+			if ev := str(inv["event_date"]); ev != "" {
+				days = catercancelDaysUntil(today, ev)
+			}
+			sp := catercancelSplit(i64(t["paidCents"]), i64(t["depositCents"]), days, rules)
+			if _, err := c.Run(`UPDATE invoices SET cancelled_on = ?, cancel_kept_cents = ?, cancel_refund_cents = ? WHERE id = ?`, today, sp.kept, sp.refund, inv["id"]); err != nil {
+				return err
+			}
+			cx := sp.out(rules)
+			cx["text"] = catercancelCancelled(today, sp.kept, sp.refund, -1)
+			cancel = cx
+			if sp.paid > 0 {
+				detail += fmt.Sprintf(": %s kept, %s to refund", watchMoney(sp.kept), watchMoney(sp.refund))
+			}
+		}
 		if _, err := c.Run(`UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status <> 'paid'`, id); err != nil {
 			return err
 		}
-		if err := c.Audit("invoice.cancel", "#"+c.Param("id")); err != nil {
+		if err := c.Audit("invoice.cancel", detail); err != nil {
 			return err
 		}
-		return c.OK()
+		return c.JSON(M{"ok": true, "cancel": cancel})
 	})
 
 	invByToken := func(c *C) (store.Row, error) {
@@ -1009,7 +1054,7 @@ func (a *App) registerClub(rt *router) {
 			"status": inv["status"], "acceptedName": inv["accepted_name"], "acceptedAt": inv["accepted_at"], "lines": v["lines"], "subtotalCents": v["subtotalCents"], "taxCents": v["taxCents"],
 			"taxRate": inv["tax_rate"], "feeCents": v["feeCents"], "totalCents": v["totalCents"], "depositCents": v["depositCents"], "depositPct": inv["deposit_pct"], "paidCents": v["paidCents"],
 			"creditedCents": v["creditedCents"], "dueCents": v["dueCents"], "depositDueCents": v["depositDueCents"], "business": M{"name": s["business_name"], "accent": s["accent"], "logo": logo, "address": s["business_address"]},
-			"currency": s["currency"], "payOnline": on})
+			"currency": s["currency"], "payOnline": on, "cancelPolicyText": clubPolicyText(c, inv), "cancelledText": clubCancelledText(inv)})
 	}, a.publicLim())
 	acceptSchema := valid.Ordered("name", valid.String().Trim().Min(2).Max(80))
 	rt.pub("POST /api/i/{token}/accept", func(c *C) error {

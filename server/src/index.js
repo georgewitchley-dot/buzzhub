@@ -84,7 +84,9 @@ import { registerInvPlan } from './invplan.js';
 import { registerMonthClose } from './monthclose.js';
 import { registerDepMonth } from './depmonth.js';
 import { registerCloseCheck } from './closecheck.js';
+import { registerMonthPack } from './monthpack.js';
 import { registerInvLateFee } from './invlatefee.js';
+import { registerInvStatement } from './invstatement.js';
 import { registerAcctAccess } from './acctaccess.js';
 import { registerPriceQuestion } from './pricequestion.js';
 import { registerSupplierScore } from './supplierscore.js';
@@ -113,6 +115,9 @@ import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
 import { registerCaterAllergy } from './caterallergy.js';
 import { registerMonthBudget } from './monthbudget.js';
+import { registerPnl } from './pnl.js';
+import { registerPettyCash } from './pettycash.js';
+import { validPolicy, CANCEL_POLICY_MSG } from './catercancel.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
@@ -798,6 +803,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     catering_feedback_days: z.coerce.number().int().min(0).max(30),
     catering_review_ask_days: z.coerce.number().int().min(0).max(30),
     catering_quote_valid_days: z.coerce.number().int().min(0).max(365),
+    catering_cancel_policy: z.string().max(1000).refine(validPolicy, CANCEL_POLICY_MSG),
     catering_quote_followup_days: z.coerce.number().int().min(0).max(60),
     catering_quote_expiry_reminder: z.enum(['0', '1']),
     sales_tax_filing: z.enum(['off', 'monthly', 'quarterly', 'yearly']),
@@ -812,10 +818,12 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
     invoice_deposit_reminder_days: z.coerce.number().int().min(0).max(60),
     supplier_confirm_reminder: z.enum(['0', '1']),
     supplier_credit_followup: z.enum(['0', '1']),
+    month_pack_auto: z.enum(['0', '1']),
     invoice_late_fee_days: z.coerce.number().int().min(0).max(90),
     invoice_late_fee_type: z.enum(['flat', 'percent']),
     invoice_late_fee_value: z.coerce.number().int().min(0).max(100000),
     invoice_late_fee_max_count: z.coerce.number().int().min(1).max(3),
+    invoice_statements_monthly: z.enum(['0', '1']),
     price_creep_pct: z.coerce.number().min(0).max(100),
     waste_alert_pct: z.coerce.number().min(0).max(20),
     gear_checkin: z.enum(['0', '1']),
@@ -839,7 +847,7 @@ staff.put('/settings', requireAuth('manager'), (req, res) => {
   if (body.comp_limit_cents !== undefined && String(body.comp_limit_cents) !== before.comp_limit_cents && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the comp allowance'), { status: 403 });
   if (body.waste_alert_pct !== undefined && String(body.waste_alert_pct) !== before.waste_alert_pct && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the waste alert'), { status: 403 });
   if (['order', 'refund', 'drawer'].some((k) => body[`bigticket_${k}_cents`] !== undefined && String(body[`bigticket_${k}_cents`]) !== before[`bigticket_${k}_cents`]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the big-ticket limits'), { status: 403 });
-  if (['accountant_email', 'accountant_pack'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the accountant summary'), { status: 403 });
+  if (['accountant_email', 'accountant_pack', 'month_pack_auto'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the accountant summary'), { status: 403 });
   if (['weekly_report_emails', 'weekly_report_mail'].some((k) => body[k] !== undefined && String(body[k]) !== before[k]) && req.user.role !== 'owner') throw Object.assign(new Error('Only the owner can change the weekly report email'), { status: 403 });
   setSettings(body);
   recordSettings(req.user, before, body);
@@ -1504,12 +1512,14 @@ registerCrm({ app, staff, h: G });
 registerCustImport({ staff, h: G });
 registerBack({ app, staff, h: G });
 registerPayments({ app, staff, io, h: G });
+registerInvStatement({ staff, h: G }); // round 64: client statements and unpaid invoice aging (before club.js: /invoices/statement/send must not reach /invoices/:id/send)
 registerClub({ app, staff, h: G });
 registerInvCredit({ staff, h: G }); // round 61: invoice reminders and credit notes
 registerInvPlan({ staff, h: G }); // round 62: payment plans and deposit reminders
 registerMonthClose({ staff, h: G }); // round 62: close a finished month
 registerDepMonth({ staff, h: G }); // round 63: bank deposits by month, reconcile
 registerCloseCheck({ staff, h: G }); // round 63: what is still open before closing a month
+registerMonthPack({ staff, h: G }); // round 64: the accountant month pack (CSV attachments of a closed month)
 registerInvLateFee({ staff, h: G }); // round 63: late fees on unpaid invoices
 registerAcctAccess({ staff, h: G }); // round 62: what accountants looked at
 registerReach({ app, staff, h: G });
@@ -1594,6 +1604,8 @@ registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
 registerCaterAllergy({ staff, h: G });
 registerMonthBudget({ staff, h: G }); // round 63: monthly spending budgets
+registerPnl({ staff, h: G }); // round 64: profit and loss by month
+registerPettyCash({ staff, h: G }); // round 64: petty cash box
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });

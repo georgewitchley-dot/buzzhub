@@ -191,7 +191,7 @@ var emailLogger func(slug, kind string, m emailBuilt, sendErr error, retryOf, us
 
 // emailGuest sends a simple branded email. Returns false when email isn't set up.
 func emailGuest(to string, m emailMsg) (bool, error) {
-	files, err := cleanAttachments(m.Attachments)
+	files, err := cleanAttachments(m.Attachments, m.Kind)
 	if err != nil {
 		return false, err
 	}

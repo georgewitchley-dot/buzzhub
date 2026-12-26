@@ -450,6 +450,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range budOver {
 		add("budget-over-"+str(x["key"]), "soon", str(x["title"]), str(x["detail"]), now, "sales/books")
 	}
+	// round 64: petty cash spends without a receipt (pettycash.go)
+	petty, err := c.pettycashReceiptsDue()
+	if err != nil {
+		return nil, nil, err
+	}
+	if petty != nil {
+		add("petty-receipts", "info", str(petty["title"]), str(petty["detail"]), now, "sales/books")
+	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {
 		return nil, nil, err

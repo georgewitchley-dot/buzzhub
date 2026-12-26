@@ -51,6 +51,7 @@ import { DeliveryPayouts, SafetyGear } from './Safety';
 import { InspectorBinder } from './InspectorBinder';
 import { RestGaps, RestroomRounds, StaffSurvey, TipCredit } from './TeamCare';
 import { CloseMonths, LocalEvents, RecurringBills, StorageMap, VoidsComps } from './Books';
+import { ProfitLoss } from './ProfitLoss';
 import { Handbook, Leavers, OpenShifts, Timesheets } from './TeamDesk';
 import { Cooling, EightySix, GuestNeeds, Reviews } from './FloorLog';
 import { SectionHistory } from './SectionHistory';
@@ -71,6 +72,7 @@ import { WatchAlerts } from './WatchAlerts';
 import { PriceDesk } from './PriceDesk';
 import { SentEmails } from './SentEmails';
 import { ACCOUNTANT_PAGES, AccountantHome, AccountantInvoices } from './Accountant';
+import { PettyCash } from './PettyCash';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -230,6 +232,7 @@ const NAV = [
   { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
   { g: 'money', to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
   { g: 'money', to: '/deposits', icon: 'cash', label: 'Bank deposits', min: 'owner' },
+  { g: 'money', to: '/petty-cash', icon: 'cash', label: 'Petty cash', min: 'manager' },
   { g: 'money', to: '/delivery-apps', icon: 'pin', label: 'Delivery app payouts', min: 'manager' },
   { g: 'money', to: '/spend-per-guest', icon: 'chart', label: 'Spend per guest', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
   { g: 'money', to: '/comp-limits', icon: 'shield', label: 'Comp allowance', min: 'manager' },
@@ -242,6 +245,7 @@ const NAV = [
   { g: 'money', to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', min: 'owner' },
   { g: 'money', to: '/close-months', icon: 'lock', label: 'Close a month', min: 'manager' },
   { g: 'money', to: '/cash-flow', icon: 'chart', label: 'Cash flow', min: 'owner' },
+  { g: 'money', to: '/profit-loss', icon: 'chart', label: 'Profit and loss', min: 'manager' },
   { g: 'money', to: '/sales-tax', icon: 'cash', label: 'Sales tax', min: 'manager' },
   { g: 'money', to: '/watch-alerts', icon: 'bell', label: 'Watch alerts', min: 'manager' },
   { g: 'upkeep', to: '/checklists', icon: 'list', label: 'Checklists' },
@@ -547,8 +551,10 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="supplier-bills" element={<SupplierBills />} />
                   <Route path="recurring-bills" element={<RecurringBills />} />
                   <Route path="paid-outs" element={<PaidOuts />} />
+                  <Route path="petty-cash" element={<PettyCash />} />
                   <Route path="deposits" element={<Deposits />} />
                   <Route path="cash-flow" element={<CashFlow />} />
+                  <Route path="profit-loss" element={<ProfitLoss />} />
                   <Route path="report" element={<WeeklyReport />} />
                   <Route path="sent-emails" element={<SentEmails />} />
                   <Route path="close-months" element={<CloseMonths />} />
@@ -591,6 +597,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="allergens-chart" element={<AllergenChart />} />
                   <Route path="devices" element={<DevicesPage />} />
                   {can('owner') && <Route path="cash-flow" element={<CashFlow />} />}
+                  {can('manager') && <Route path="profit-loss" element={<ProfitLoss />} />}
                   {can('manager') && <Route path="sales-tax" element={<SalesTax />} />}
                   {can('manager') && <Route path="delivery-zones" element={<DeliveryZones />} />}
                   {can('manager') && <Route path="count" element={<StockCount />} />}
@@ -605,6 +612,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="booking-waitlist" element={<BookingWishes />} />}
                   <Route path="house-accounts" element={<HouseAccounts />} />
                   {can('manager') && <Route path="paid-outs" element={<PaidOuts />} />}
+                  {can('manager') && <Route path="petty-cash" element={<PettyCash />} />}
                   {can('manager') && <Route path="food-cost" element={<FoodCost />} />}
                   {can('manager') && <Route path="price-sim" element={<PriceSim />} />}
                   {can('owner') && <Route path="purchase-budget" element={<PurchaseBudget />} />}

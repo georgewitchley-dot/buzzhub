@@ -54,6 +54,23 @@ func TestCleanAttachments(t *testing.T) {
 	if _, err := cleanAttachments(big[:1]); err != nil {
 		t.Errorf("exactly 2 MB: %v", err)
 	}
+	// round 64: the accountant month pack may carry 6 files (and no more); other kinds stay at 3; the size cap stays
+	seven := make([]emailAttachment, 7)
+	for i := range seven {
+		seven[i] = emailAttachment{Filename: "x.csv", ContentType: "text/csv"}
+	}
+	if _, err := cleanAttachments(seven[:6], "accountant-month-pack"); err != nil {
+		t.Errorf("month pack six: %v", err)
+	}
+	if _, err := cleanAttachments(seven, "accountant-month-pack"); err == nil || err.Error() != "At most 6 files can be attached" {
+		t.Errorf("month pack seven: %v", err)
+	}
+	if _, err := cleanAttachments(seven[:6], "accountant-pack"); err == nil || err.Error() != "At most 3 files can be attached" {
+		t.Errorf("other kind six: %v", err)
+	}
+	if _, err := cleanAttachments(big, "accountant-month-pack"); err == nil || err.Error() != "Attachments can be at most 2 MB in all" {
+		t.Errorf("month pack big: %v", err)
+	}
 }
 
 func TestBuildMIME(t *testing.T) {

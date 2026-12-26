@@ -14,8 +14,13 @@
     "GET /api/staff/refunds/stuck",
     "GET /api/staff/invoices",
     "GET /api/staff/invoices/:id/credits",
+    "GET /api/staff/invoices/aging",
+    "GET /api/staff/invoices/statement",
+    "GET /api/staff/invoices/statement.csv",
     "GET /api/staff/supplier-bills",
     "GET /api/staff/budgets/monthly",
+    "GET /api/staff/petty-cash",
+    "GET /api/staff/petty-cash/spend/:id/receipt",
     "GET /api/staff/recurring-bills",
     "GET /api/staff/paid-outs",
     "GET /api/staff/cash-flow",
@@ -24,6 +29,9 @@
     "GET /api/staff/weekly-report",
     "GET /api/staff/emails",
     "GET /api/staff/books/closed",
-    "GET /api/staff/books/close-check"
+    "GET /api/staff/books/close-check",
+    "GET /api/staff/books/pnl",
+    "GET /api/staff/books/pnl.csv",
+    "GET /api/staff/books/month-pack"
   ]
 }

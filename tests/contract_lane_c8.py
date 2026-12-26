@@ -68,7 +68,9 @@ def plan(slug):
             shifts += [('Pat', d, 9, 18), ('Ann', d, 11, 17)]
         else:
             orders.append((d, 13, 50000, 0, 'paid'))
-            shifts += [('Ann', d, 9, 17), ('Sam', d, 10, 14)]
+            # 6 hours a day (not 8): even on Sunday Ann's week is 42 hours, so main stays under its 25% target
+            # whatever the weekday (with 8 hours, overtime from Saturday put main at 26%+ and the summary changed)
+            shifts += [('Ann', d, 10, 16), ('Sam', d, 10, 14)]
         d = add_days(d, 1)
     if big:
         orders.append((TODAY, 14, 8000, 5000, 'paid'))   # $30 after the discount
@@ -191,10 +193,13 @@ for loc, target in [('main', 25), ('uptown', 28)]:
         check(f'{loc}: last day of the week: no forecast', L['rest'] is None and L['projectedPct'] is None and L['forecast'] is None, L)
 check('main: Sam has no pay rate', by['main']['week']['noRate'] == ['Sam Example'], by['main']['week']['noRate'])
 check('Uptown: last week has 5 hours of overtime', by['uptown']['lastWeek']['overtimeHours'] == 5 and by['uptown']['lastWeek']['hours'] == 45, by['uptown']['lastWeek'])
-check('summary: one over', full['summary'] == '1 of 2 locations is over its labor target this week.' and full['over'] == 1, full['summary'])
+want_over = sum(1 for loc, t in [('main', 25), ('uptown', 28)] if model_period(loc, WS, TODAY, t)[3] > 0)
+check('model: Uptown over, main under, on any weekday', want_over == 1 and model_period('main', WS, TODAY, 25)[3] < 0, want_over)
+check('summary: one over', full['summary'] == '1 of 2 locations is over its labor target this week.' and full['over'] == want_over, full['summary'])
 up = R[13][1]
 check('asked from Uptown: same numbers, Uptown is current', up['current'] == 'uptown' and [l['current'] for l in up['locations']] == [True, False]
       and [l['week'] for l in up['locations']] == [l['week'] for l in full['locations']], up['current'])
+check('model: Uptown under 60 too', model_period('uptown', WS, TODAY, 60)[3] < 0)
 after = R[15][1]
 check('Uptown target 60: main first, every location at or under', [l['slug'] for l in after['locations']] == ['main', 'uptown'] and after['summary'] == 'Every location is at or under its labor target this week.'
       and after['over'] == 0, (after['summary'], [l['slug'] for l in after['locations']]))

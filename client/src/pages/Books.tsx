@@ -297,6 +297,47 @@ function CloseCheck({ month, owner, onClose }: { month: string; owner: boolean; 
   );
 }
 
+// Round 64: the accountant month pack. A closed month's reports (six spreadsheets) emailed to the accountant(s) in one
+// click; owners can also have it go out by itself whenever they close a month. Accountants see what is in it.
+function MonthPack({ month, owner, onClose }: { month: string; owner: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const [p, reload] = useLive(['books', 'settings'], () => api(`/staff/books/month-pack?month=${month}`), [month]);
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!p) return null;
+  const send = () => {
+    setBusy(true);
+    run(toast, api('/staff/books/month-pack/send', { method: 'POST', body: to.trim() ? { month, to: to.trim() } : { month } }))
+      .then((r) => { if (r) { toast(r.text, r.failed?.length ? 'err' : 'ok'); setTo(''); reload(); } }).finally(() => setBusy(false));
+  };
+  const setAuto = (on: boolean) => run(toast, api('/staff/settings', { method: 'PUT', body: { month_pack_auto: on ? '1' : '0' } }), on ? 'The pack will go out when you close a month' : 'Turned off').then(reload);
+  const kb = (n: number) => (n < 1024 ? `${n} bytes` : `${Math.round(n / 1024)} KB`);
+  return (
+    <Modal title={`Books for ${p.label}`} onClose={onClose} width={560}>
+      <div className="muted">{owner ? 'Your accountant gets these spreadsheets (CSV files) by email, one per report.' : 'These spreadsheets (CSV files) go to the accountant by email.'}</div>
+      <table className="list"><tbody>{p.files.map((f: any) => (
+        <tr key={f.key}><td><b>{f.label}</b><div className="dim">{f.filename}</div></td><td className="num dim">{f.rows === 1 ? '1 line' : `${f.rows} lines`}, {kb(f.sizeBytes)}</td></tr>))}</tbody></table>
+      <div className="muted">
+        Sales tax {money(p.totals.taxCents)} · Supplier bills {money(p.totals.billsCents)} · Deposits {money(p.totals.depositedCents)} · Invoice payments {money(p.totals.invoicePaymentsCents)} · Paid-outs {money(p.totals.paidOutsCents)}
+      </div>
+      {p.sent
+        ? <div><span className="chip green">Sent</span> {when(p.sent.at)} to {p.sent.to.join(', ')}{p.sent.auto ? ' (when the month was closed)' : p.sent.by ? ` by ${p.sent.by}` : ''}{p.sent.times > 1 ? `, ${p.sent.times} times in all` : ''}</div>
+        : <div><span className="chip">Not sent yet</span></div>}
+      {p.lastError && <div className="dim">Last try did not go out: {p.lastError}</div>}
+      {owner && (
+        <>
+          <div className="muted">{p.text}</div>
+          {!p.emailEnabled && <div className="chip rose">Email is not set up yet.</div>}
+          <F label="Send to someone else instead (optional)"><input className="input" type="email" maxLength={200} placeholder="name@example.com" value={to} onChange={(e) => setTo(e.target.value)} /></F>
+          <label className="row"><input type="checkbox" checked={p.auto} onChange={(e) => setAuto(e.target.checked)} /> Send the pack by itself whenever I close a month</label>
+          <div className="row"><span className="grow" /><button className="btn" onClick={onClose}>Close</button>
+            <button className="btn primary" disabled={busy || !p.closed || !p.emailEnabled || (!to.trim() && !p.recipients.length)} onClick={send}>{p.sent ? 'Send again' : 'Send to the accountant'}</button></div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 // Owners close a finished month so nobody changes money already counted in it; managers and accountants see the list.
 export function CloseMonths() {
   const { user } = useCC() as any;
@@ -305,6 +346,8 @@ export function CloseMonths() {
   const [d, reload] = useLive(['books'], () => api('/staff/books/closed'), []);
   const [pick, setPick] = useState('');
   const [reopen, setReopen] = useState<any>(null);
+  const [pack, setPack] = useState('');
+  const canPack = owner || user?.role === 'accountant';
   if (!d) return null;
   // round 63: the checklist shows what is still open; when something must be finished first, closing asks again
   const close = (month: string, label: string, open = 0) => {
@@ -312,7 +355,7 @@ export function CloseMonths() {
       ? `${open === 1 ? '1 thing is' : `${open} things are`} still open in ${label} (see the list). Close it anyway? Nobody can change its sales, bills, deposits, shifts or tips until you reopen it.`
       : `Close ${label}? Nobody can change its sales, bills, deposits, shifts or tips until you reopen it.`;
     if (!confirm(ask)) return;
-    run(toast, api('/staff/books/close', { method: 'POST', body: open ? { month, force: true } : { month } }), `${label} is closed`).then((r) => { if (r) { setPick(''); reload(); } });
+    run(toast, api('/staff/books/close', { method: 'POST', body: open ? { month, force: true } : { month } }), `${label} is closed`).then((r) => { if (r) { setPick(''); reload(); if (r.pack) toast(r.pack.text, r.pack.sent ? 'ok' : 'err'); } });
   };
   const target = pick || (!d.lastMonthClosed ? d.lastMonth : '');
   const doReopen = () => run(toast, api('/staff/books/reopen', { method: 'POST', body: { month: reopen.month, reason: reopen.reason } }), `${reopen.label} is open again`)
@@ -335,7 +378,8 @@ export function CloseMonths() {
         <section className="panel"><div className="panel-h"><h3>Closed months</h3></div>
           <table className="list"><thead><tr><th>Month</th><th>Closed by</th><th>When</th><th /></tr></thead><tbody>{d.months.map((m: any) => (
             <tr key={m.month}><td><span className="chip">Closed</span> <b>{m.label}</b></td><td>{m.closedBy || ''}</td><td className="dim">{when(m.closedAt)}</td>
-              <td className="num">{owner && <button className="btn sm ghost" onClick={() => setReopen({ month: m.month, label: m.label, reason: '' })}>Reopen</button>}</td></tr>))}</tbody></table>
+              <td className="num">{canPack && <button className="btn sm ghost" onClick={() => setPack(m.month)}>{owner ? 'Send to the accountant' : 'Month pack'}</button>}
+                {owner && <button className="btn sm ghost" onClick={() => setReopen({ month: m.month, label: m.label, reason: '' })}>Reopen</button>}</td></tr>))}</tbody></table>
         </section>
       )}
       {d.reopened.length > 0 && (
@@ -344,6 +388,7 @@ export function CloseMonths() {
             <tr key={i}><td><b>{m.label}</b></td><td className="dim">{m.reopenedBy || ''}, {when(m.reopenedAt)}</td><td>{m.reason}</td></tr>))}</tbody></table>
         </section>
       )}
+      {pack && <MonthPack month={pack} owner={owner} onClose={() => setPack('')} />}
       {reopen && (
         <Modal title={`Reopen ${reopen.label}`} onClose={() => setReopen(null)} width={440}>
           <div className="muted">Changes to {reopen.label} will be allowed again until you close it. Your accountant may need to know.</div>
