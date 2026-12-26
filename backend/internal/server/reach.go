@@ -214,14 +214,19 @@ func (a *App) registerReach(rt *router) {
 	a.G["dailyBooks"] = func(c *C, args ...any) (any, error) { return c.reachDailyBooks(str(args[0]), str(args[1])) }
 
 	/* ===== allergens, diets, Spanish names ===== */
+	// round 63: "Contains meat" (menu_items.contains_meat, migrations/0090) is kept apart from the allergens, so the public
+	// allergen chart, the QR menu, online ordering and the allergen binder don't show it; the catering allergy check uses
+	// it (caterallergy.go). A dish tagged vegetarian or vegan can't be marked as containing meat.
 	rt.staff("GET /menu/details", "manager", func(c *C) error {
-		rows, err := c.All(`SELECT id, name, category, description, allergens, diet, i18n FROM menu_items WHERE active = 1 ORDER BY category, sort, id`)
+		rows, err := c.All(`SELECT id, name, category, description, allergens, diet, i18n, contains_meat FROM menu_items WHERE active = 1 ORDER BY category, sort, id`)
 		if err != nil {
 			return err
 		}
 		items := []M{}
 		for _, m := range rows {
 			m["allergens"], m["diet"], m["i18n"] = jparse(m["allergens"], []any{}), jparse(m["diet"], []any{}), jparse(m["i18n"], M{})
+			m["containsMeat"] = i64(m["contains_meat"]) == 1
+			delete(m, "contains_meat")
 			items = append(items, m)
 		}
 		return c.JSON(M{"allergens": reachAllergens, "diets": reachDiets, "items": items})
@@ -230,7 +235,7 @@ func (a *App) registerReach(rt *router) {
 		return valid.Ordered("name", valid.String().Trim().Max(60).Optional(), "description", valid.String().Trim().Max(200).Optional(), "category", valid.String().Trim().Max(40).Optional()).Optional()
 	}
 	detailSchema := valid.Ordered("description", valid.String().Trim().Max(200).Optional(), "allergens", valid.Array(valid.Enum(reachAllergens...)).Max(9),
-		"diet", valid.Array(valid.Enum(reachDiets...)).Max(6), "es", lang(), "fr", lang(), "zh", lang(), "vi", lang())
+		"diet", valid.Array(valid.Enum(reachDiets...)).Max(6), "containsMeat", valid.Bool().Optional(), "es", lang(), "fr", lang(), "zh", lang(), "vi", lang())
 	rt.staff("PUT /menu/{id}/details", "manager", func(c *C) error {
 		b, err := c.Body(detailSchema)
 		if err != nil {
@@ -240,12 +245,29 @@ func (a *App) registerReach(rt *router) {
 		if err != nil {
 			return err
 		}
-		cur, err := c.One(`SELECT i18n FROM menu_items WHERE id = ?`, id)
+		cur, err := c.One(`SELECT i18n, contains_meat FROM menu_items WHERE id = ?`, id)
 		if err != nil {
 			return err
 		}
 		if cur == nil {
 			return notFound("Not found")
+		}
+		meat := i64(cur["contains_meat"]) == 1 // left out: kept as it is
+		if v, ok := b["containsMeat"].(bool); ok {
+			meat = v
+		}
+		if meat {
+			if diet, ok := b["diet"].([]any); ok {
+				for _, t := range diet {
+					if t == "vegetarian" || t == "vegan" {
+						return bad("A vegetarian or vegan dish can't contain meat. Untick Contains meat or take off the vegetarian and vegan tags.")
+					}
+				}
+			}
+		}
+		meatN := 0
+		if meat {
+			meatN = 1
 		}
 		i18n, _ := jparse(cur["i18n"], M{}).(map[string]any)
 		if i18n == nil {
@@ -262,7 +284,7 @@ func (a *App) registerReach(rt *router) {
 				i18n[l] = o
 			}
 		}
-		if _, err := c.Run(`UPDATE menu_items SET description = ?, allergens = ?, diet = ?, i18n = ? WHERE id = ?`, orNil(b["description"]), reachJSON(b["allergens"]), reachJSON(b["diet"]), reachJSON(i18n), id); err != nil {
+		if _, err := c.Run(`UPDATE menu_items SET description = ?, allergens = ?, diet = ?, i18n = ?, contains_meat = ? WHERE id = ?`, orNil(b["description"]), reachJSON(b["allergens"]), reachJSON(b["diet"]), reachJSON(i18n), meatN, id); err != nil {
 			return err
 		}
 		if err := c.Audit("menu.details", fmt.Sprintf("item %d", id)); err != nil {

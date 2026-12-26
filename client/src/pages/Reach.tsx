@@ -18,7 +18,7 @@ export function MenuDetails() {
       <table className="list"><tbody>{d.items.map((i) => (
         <tr key={i.id} onClick={() => setEdit(i)} style={{ cursor: 'pointer' }}>
           <td><b>{i.name}</b>{i.i18n?.es?.name && <div className="dim" style={{ fontSize: 12.5 }}>{i.i18n.es.name}</div>}</td>
-          <td><span className="tags-line">{i.diet.map((t) => <span key={t} className="mini diet">{t}</span>)}{i.allergens.map((t) => <span key={t} className="mini">{t}</span>)}{!i.allergens.length && !i.diet.length && <span className="dim">Not tagged</span>}</span></td>
+          <td><span className="tags-line">{i.diet.map((t) => <span key={t} className="mini diet">{t}</span>)}{i.containsMeat && <span className="mini">contains meat</span>}{i.allergens.map((t) => <span key={t} className="mini">{t}</span>)}{!i.allergens.length && !i.diet.length && <span className="dim">Not tagged</span>}</span></td>
           <td style={{ textAlign: 'right' }}><button className="btn sm ghost">Edit</button></td></tr>
       ))}</tbody></table>
       {edit && <DetailsModal item={edit} lists={d} onClose={() => { setEdit(null); reload(); }} toast={toast} />}
@@ -27,21 +27,25 @@ export function MenuDetails() {
 }
 function DetailsModal({ item, lists, onClose, toast }: { item?: any; lists?: any; onClose?: any; toast?: any; }) {
   const LN = { es: 'Spanish', fr: 'French', zh: 'Chinese', vi: 'Vietnamese' };
-  const [f, setF] = useState<any>({ description: item.description || '', allergens: item.allergens, diet: item.diet });
+  const [f, setF] = useState<any>({ description: item.description || '', allergens: item.allergens, diet: item.diet, containsMeat: !!item.containsMeat });
+  const veg = f.diet.includes('vegetarian') || f.diet.includes('vegan');
   const [tl, setTl] = useState(() => Object.fromEntries(Object.keys(LN).map((l) => [l, { name: item.i18n?.[l]?.name || '', description: item.i18n?.[l]?.description || '', category: item.i18n?.[l]?.category || '' }])));
   const [lang, setLang] = useState('es');
   const flip = (k, v) => setF({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] });
   const setT = (k) => (e) => setTl({ ...tl, [lang]: { ...tl[lang], [k]: e.target.value } });
-  const save = async () => { try { await api(`/staff/menu/${item.id}/details`, { method: 'PUT', body: { description: f.description || undefined, allergens: f.allergens, diet: f.diet, ...tl } }); toast(`${item.name} saved`, 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
+  const save = async () => { try { await api(`/staff/menu/${item.id}/details`, { method: 'PUT', body: { description: f.description || undefined, allergens: f.allergens, diet: f.diet, containsMeat: f.containsMeat, ...tl } }); toast(`${item.name} saved`, 'ok'); onClose(); } catch (e) { toast(e.message, 'err'); } };
   return (
     <Modal title={item.name} onClose={onClose} width={560}>
       <label className="field"><span>Description customers see</span><input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} maxLength={200} /></label>
       <div className="field"><span>Contains</span><div className="row wrap" style={{ gap: 6 }}>{lists.allergens.map((a) => <button key={a} className={`chip ${f.allergens.includes(a) ? 'rose' : ''}`} style={{ border: 0, cursor: 'pointer' }} aria-pressed={f.allergens.includes(a)} onClick={() => flip('allergens', a)}>{a}</button>)}</div></div>
+      <label className="row" style={{ gap: 8, fontSize: 14 }}><input type="checkbox" checked={f.containsMeat} onChange={(e) => setF({ ...f, containsMeat: e.target.checked })} />
+        <span>Contains meat <span className="dim" style={{ fontSize: 12.5 }}>(beef, pork, chicken and so on; used to warn about vegetarian and vegan guests at catering events)</span></span></label>
+      {f.containsMeat && veg && <span style={{ color: 'var(--dirty)', fontSize: 13 }}>A dish with meat can't be tagged vegetarian or vegan. Untick one of them.</span>}
       <div className="field"><span>Diet</span><div className="row wrap" style={{ gap: 6 }}>{lists.diets.map((a) => <button key={a} className={`chip ${f.diet.includes(a) ? 'teal' : ''}`} style={{ border: 0, cursor: 'pointer' }} aria-pressed={f.diet.includes(a)} onClick={() => flip('diet', a)}>{a}</button>)}</div></div>
       <div className="seg" style={{ width: '100%', marginTop: 6 }}>{Object.entries<any>(LN).map(([k, v]) => <button key={k} aria-pressed={lang === k} onClick={() => setLang(k)} style={{ flex: 1 }}>{v}{tl[k].name ? ' ✓' : ''}</button>)}</div>
       <div className="row"><label className="field grow"><span>Name</span><input className="input" value={tl[lang].name} onChange={setT('name')} maxLength={60} /></label><label className="field grow"><span>Category</span><input className="input" value={tl[lang].category} onChange={setT('category')} maxLength={40} placeholder={item.category} /></label></div>
       <label className="field"><span>Description</span><input className="input" value={tl[lang].description} onChange={setT('description')} maxLength={200} /></label>
-      <button className="btn primary lg block" onClick={save}>Save</button>
+      <button className="btn primary lg block" disabled={f.containsMeat && veg} onClick={save}>Save</button>
       <span className="dim" style={{ fontSize: 12.5 }}>Customers can hide dishes with an allergen. Tags are a guide only, so always tell guests to mention serious allergies.</span>
     </Modal>
   );

@@ -108,6 +108,7 @@ import { registerLockChanges } from './lockchange.js';
 import { registerRecipeScale } from './recipescale.js';
 import { registerCaterHold } from './caterhold.js';
 import { registerCaterAllergy } from './caterallergy.js';
+import { registerMonthBudget } from './monthbudget.js';
 import { registerCaterReq } from './caterreq.js';
 import { registerCaterRate } from './caterrate.js';
 import { registerCatFollow } from './catfollow.js';
@@ -1576,6 +1577,7 @@ registerLockChanges({ app, staff, io, h: G });
 registerRecipeScale({ app, staff, h: G });
 registerCaterHold({ app, staff, h: G });
 registerCaterAllergy({ staff, h: G });
+registerMonthBudget({ staff, h: G }); // round 63: monthly spending budgets
 registerCaterReq({ app, staff, h: G });
 registerCaterRate({ app, staff, h: G });
 registerCatFollow({ staff, h: G });

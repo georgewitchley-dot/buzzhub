@@ -442,6 +442,14 @@ func (c *C) autopilotLocation(prefix string) (M, []M, error) {
 	for _, x := range catAllergy {
 		add(fmt.Sprintf("cat-allergy-%d", i64(x["id"])), "soon", str(x["title"]), str(x["detail"]), now, "store/catering")
 	}
+	// round 63: a spending type at or over its monthly budget (monthbudget.go); no Command Center section for budgets, so Suppliers
+	budOver, err := c.monthbudgetOver()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range budOver {
+		add("budget-over-"+str(x["key"]), "soon", str(x["title"]), str(x["detail"]), now, "store/suppliers")
+	}
 	nodep, err := c.caterholdNoDeposit()
 	if err != nil {
 		return nil, nil, err

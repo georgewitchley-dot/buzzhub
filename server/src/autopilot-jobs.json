@@ -378,6 +378,15 @@
   "scope": "account"
  },
  {
+  "run": "monthly budget alerts",
+  "key": "monthly-budget",
+  "name": "Monthly budgets",
+  "desc": "Tells the owner when a type of spending reaches 80% and then 100% of its monthly budget.",
+  "every": "1h",
+  "group": "Money and suppliers",
+  "scope": "account"
+ },
+ {
   "run": "standing orders",
   "key": "standing-orders",
   "name": "Standing orders",
