@@ -1273,6 +1273,9 @@ function BooksCard() {
   const chk = useLoad('/staff/books/close-check', 'close checklist');
   const dep = useLoad('/staff/deposits/month', 'bank deposits');
   const bud = useLoad('/staff/budgets/monthly', 'monthly budgets');
+  const lastMonth = (() => { const t = new Date(); t.setDate(1); t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`; })();
+  const pl = useLoad(`/staff/books/pnl?month=${lastMonth}`, 'profit and loss');
+  const plRow = (k: string) => (pl.d ? pl.d.lines.find((l: any) => l.key === k) : null);
   const budRows = bud.d ? bud.d.categories.filter((c: any) => c.budgetCents !== null) : [];
   const day = (ts: string | null) => (ts ? new Date(ts.replace(' ', 'T') + (ts.includes('Z') ? '' : 'Z')).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
   return (
@@ -1293,6 +1296,13 @@ function BooksCard() {
       </>}
       {dep.d && <><h3>Bank deposits, {dep.d.label || dep.d.month}</h3><p className={dep.d.status === 'matched' || dep.d.status === 'reconciled' ? 'row-m' : 'warn-t'}>{dep.d.statusText}</p>
         {dep.d.uncovered?.length > 0 && <p className="row-m">Days with sales and no deposit: {dep.d.uncovered.slice(0, 6).map((u: any) => `${u.date} (${u.source}, ${money(u.cents)})`).join(', ')}{dep.d.uncovered.length > 6 ? ` and ${dep.d.uncovered.length - 6} more` : ''}.</p>}</>}
+      {pl.d && <><h3>Profit and loss, {pl.d.label}</h3><div className="tbl-wrap"><table className="tbl">
+        <thead><tr><th></th><th>{pl.d.label}</th><th>{pl.d.prevLabel}</th><th>% of sales</th></tr></thead>
+        <tbody>{['sales', 'cogs', 'labor', 'otherTotal', 'net'].map((k) => plRow(k)).filter(Boolean).map((l: any) => (
+          <tr key={l.key}><td>{l.label}</td><td className={l.key === 'net' && l.cents < 0 ? 'warn-t' : ''}>{money(l.cents)}</td><td>{money(l.prevCents)}</td><td>{l.key === 'sales' ? '' : l.pctOfSales === null ? '—' : `${l.pctOfSales}%`}</td></tr>
+        ))}</tbody>
+      </table></div>
+        {pl.d.primeCostPct !== null && <p className={pl.d.primeCostPct > 65 ? 'warn-t' : 'row-m'}>Prime cost (food, drinks, supplies and labor) was {pl.d.primeCostPct}% of sales.</p>}</>}
       {bud.d && <><h3>Spending budgets, {bud.d.monthName}</h3>
         {budRows.length === 0 ? <p className="row-m">No monthly budgets set. The owner sets them on the Supplier bills page.</p> : <div className="tbl-wrap"><table className="tbl">
           <thead><tr><th>Type</th><th>Budget</th><th>Spent</th><th>Month-end pace</th></tr></thead>
