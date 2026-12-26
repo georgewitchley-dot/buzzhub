@@ -28,7 +28,7 @@ type pnlNums struct {
 
 func (n *pnlNums) of(k string) int64 {
 	if s := n.spent[k]; s != nil {
-		return s.bills + s.paidOuts + s.recurring
+		return s.bills + s.paidOuts + s.recurring + s.petty
 	}
 	return 0
 }
@@ -176,7 +176,7 @@ func (c *C) pnlView(m, today string) (M, error) {
 		l["prevPctOfSales"] = pnlPct(b, s1)
 	}
 	partial := m == today[:7]
-	note := "Cash basis: sales are the money that came in during the month (paid orders after discounts, invoice and catering payments) less refunds, without tax and tips. Costs are supplier bills by bill date, paid-outs by the day taken and recurring bill payments by the day paid; labor is wages for the hours worked, overtime and holiday pay included, without tips."
+	note := "Cash basis: sales are the money that came in during the month (paid orders after discounts, invoice and catering payments) less refunds, without tax and tips. Costs are supplier bills by bill date, paid-outs by the day taken, recurring bill payments by the day paid and petty cash spends by the day spent; labor is wages for the hours worked, overtime and holiday pay included, without tips."
 	if partial {
 		note += " " + monthbudgetName(m) + " is not over yet, so it counts up to today."
 	}

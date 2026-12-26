@@ -205,6 +205,9 @@ export function registerAutopilot({ app, staff, h }) {
     for (const x of h.cateringAllergyDue ? h.cateringAllergyDue() : []) add(`cat-allergy-${x.id}`, 'soon', x.title, x.detail, now, 'store/catering');
     // round 63: a spending type at or over its monthly budget (monthbudget.js); no Command Center section for budgets, so Suppliers
     for (const x of h.monthBudgetsOver ? h.monthBudgetsOver() : []) add(`budget-over-${x.key}`, 'soon', x.title, x.detail, now, 'sales/books');
+    // round 64: petty cash spends without a receipt (pettycash.js)
+    const petty = h.pettyReceiptsDue ? h.pettyReceiptsDue() : null;
+    if (petty) add('petty-receipts', 'info', petty.title, petty.detail, now, 'sales/books');
     for (const x of h.cateringNoDeposit ? h.cateringNoDeposit() : []) {
       add(`catering-deposit-${x.id}`, 'soon', `No deposit yet for ${x.name}`, `${money(x.priceCents)} quoted and nothing paid yet. The event is on ${x.eventDate}. Record the deposit on the Scale for catering page.`, now, 'store');
     }

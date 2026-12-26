@@ -19,6 +19,8 @@
     "GET /api/staff/invoices/statement.csv",
     "GET /api/staff/supplier-bills",
     "GET /api/staff/budgets/monthly",
+    "GET /api/staff/petty-cash",
+    "GET /api/staff/petty-cash/spend/:id/receipt",
     "GET /api/staff/recurring-bills",
     "GET /api/staff/paid-outs",
     "GET /api/staff/cash-flow",

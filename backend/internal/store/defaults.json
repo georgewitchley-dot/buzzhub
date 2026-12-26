@@ -176,6 +176,7 @@
  "catering_feedback_days": "1",
  "catering_review_ask_days": "2",
  "catering_quote_valid_days": "14",
+ "catering_cancel_policy": "",
  "catering_quote_followup_days": "3",
  "catering_quote_expiry_reminder": "1",
  "sales_tax_filing": "off",

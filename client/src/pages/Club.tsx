@@ -216,6 +216,7 @@ export function Catering() {
                   <PlanOutOfStep inv={i} onFixed={reload} />
                   <InvoiceLateFeeLines inv={i} onChanged={reload} />
                   {i.depositReminderText && <div className="dim" style={{ fontSize: 12.5 }}>{i.depositReminderText}</div>}
+                  {i.cancelledText && <div style={{ fontSize: 12.5 }}><b>{i.cancelledText}</b></div>}
                   {i.creditedCents > 0 && <div className="dim" style={{ fontSize: 12.5 }}>Credited {money(i.creditedCents, cur)} ({i.credits.map((c) => c.number).join(', ')})</div>}
                   {settings.invoice_reminders === '1' && ['sent', 'accepted', 'deposit_paid'].includes(i.status) && i.due_date && i.email && (
                     <label className="row dim" style={{ gap: 6, fontSize: 12.5 }}><input type="checkbox" checked={i.remind !== 0} onChange={(e) => remind(i, e.target.checked)} />Payment reminders{i.nextReminderOn ? `, next ${i.nextReminderOn}` : ''}</label>)}</td><td>{i.customer_name}{!['draft', 'cancelled'].includes(i.status) && <div><button className="btn sm ghost" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => setStatement({ customer: clientKey(i), name: i.customer_name })}>Statement</button></div>}</td><td className="muted">{i.event_date || ''}</td>
@@ -225,7 +226,7 @@ export function Catering() {
                   {!['paid', 'cancelled'].includes(i.status) && <><button className="btn sm" onClick={() => send(i)}>{i.status === 'draft' ? 'Send' : 'Send again'}</button><button className="btn sm ghost" onClick={() => setPaying(i)}>Record payment</button>{i.status !== 'draft' && (i.dueCents > 0 || i.plan?.length > 0) && <button className="btn sm ghost" onClick={() => setPlanFor(i)}>{i.plan?.length ? 'Payment plan' : 'Split into payments'}</button>}<button className="btn sm ghost" onClick={() => setEdit(i)}>Edit</button></>}
                   {!['draft', 'cancelled'].includes(i.status) && (i.dueCents > 0 || i.creditedCents > 0) && <button className="btn sm ghost" onClick={() => setCredits(i)}>{i.dueCents > 0 ? 'Issue a credit' : 'Credits'}</button>}
                   <a className="btn sm ghost" href={i.link} target="_blank" rel="noreferrer">View</a>
-                  {!['paid', 'cancelled'].includes(i.status) && <button className="btn sm ghost danger" onClick={() => confirm('Cancel this quote?') && api(`/staff/invoices/${i.id}/cancel`, { method: 'POST' }).then(reload)}>Cancel</button>}
+                  {!['paid', 'cancelled'].includes(i.status) && <button className="btn sm ghost danger" onClick={() => confirm('Cancel this quote? Your catering cancellation policy works out how much of the deposit paid to keep.') && api(`/staff/invoices/${i.id}/cancel`, { method: 'POST' }).then((r) => { if (r.cancel) toast(r.cancel.text, 'ok'); reload(); }).catch((e) => toast(e.message, 'err'))}>Cancel</button>}
                 </td></tr>
             ))}</tbody></table>
         )}
@@ -287,8 +288,9 @@ export function InvoicePage() {
           )}
           {d.eventNotes && <p style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{d.eventNotes}</p>}
           {d.acceptedName && <p className="receipt-meta">{t('Accepted by')} {d.acceptedName}</p>}
+          {d.cancelPolicyText && <p style={{ fontSize: 13 }}><b>{t('Cancellation policy')}:</b> {d.cancelPolicyText}</p>}
         </div>
-        {d.status === 'cancelled' ? <div className="card banner">{t('This quote was cancelled.')}</div> : d.status === 'paid' ? <div className="card"><b>{t('Paid in full. Thank you!')}</b></div> : (
+        {d.status === 'cancelled' ? <div className="card banner">{d.cancelledText || t('This quote was cancelled.')}</div> : d.status === 'paid' ? <div className="card"><b>{t('Paid in full. Thank you!')}</b></div> : (
           <div className="card stack no-print">
             {!d.acceptedName && (
               <>

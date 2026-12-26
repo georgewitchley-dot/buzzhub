@@ -18,6 +18,7 @@ export const ACCOUNTANT_PAGES = [
   { to: '/supplier-bills', icon: 'box', label: 'Supplier bills', help: 'Bills from suppliers, paid and unpaid.' },
   { to: '/recurring-bills', icon: 'calendar', label: 'Recurring bills', help: 'Rent, utilities and other bills that come every month.' },
   { to: '/paid-outs', icon: 'cash', label: 'Paid-outs', help: 'Cash paid out of the drawer, with receipts.' },
+  { to: '/petty-cash', icon: 'cash', label: 'Petty cash', help: 'The petty cash box: money in, what was spent with receipts, and counts.' },
   { to: '/deposits', icon: 'cash', label: 'Bank deposits', help: 'Deposits matched against the sales they cover.' },
   { to: '/cash-flow', icon: 'chart', label: 'Cash flow', help: 'Money in and out over the coming weeks.' },
   { to: '/profit-loss', icon: 'chart', label: 'Profit and loss', help: 'Sales, cost of goods, labor and other costs by month, next to the month before.' },

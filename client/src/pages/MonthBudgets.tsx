@@ -51,6 +51,7 @@ export function MonthlyBudgets({ cur, canEdit }: { cur: string; canEdit: boolean
             </div>}
             <div className="dim" style={{ fontSize: 12.5, marginTop: 2 }}>
               {c.budgetCents === null ? 'No budget set.' : c.leftCents >= 0 ? `${money(c.leftCents, cur)} left.` : `${money(-c.leftCents, cur)} over.`}
+              {c.pettyCents > 0 && <> {money(c.pettyCents, cur)} of it from petty cash.</>}
               {d.current && c.spentCents > 0 && <> At this pace about {money(c.projectedCents, cur)} by the end of the month{c.projectedOver ? ', over budget' : ''}.</>}
             </div>
           </div>

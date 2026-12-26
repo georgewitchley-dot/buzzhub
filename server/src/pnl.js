@@ -58,7 +58,7 @@ function monthNumbers(m) {
   }
   const catering = Number(one('SELECT COALESCE(SUM(amount_cents),0) c FROM catering_hold_payments WHERE paid_on >= ? AND paid_on <= ?', a, z).c)
     - Number(one('SELECT COALESCE(SUM(amount_cents),0) c FROM catering_hold_refunds WHERE refunded_on >= ? AND refunded_on <= ?', a, z).c);
-  const sp = spendIn(m); const spent = (k) => (sp[k] ? sp[k].bills + sp[k].paidOuts + sp[k].recurring : 0);
+  const sp = spendIn(m); const spent = (k) => (sp[k] ? sp[k].bills + sp[k].paidOuts + sp[k].recurring + (sp[k].petty || 0) : 0);
   const p = payroll(a, z);
   const labor = p.people.reduce((n, x) => n + x.regularPayCents + x.overtimePayCents + (x.premiumPayCents || 0), 0);
   const noRate = p.people.filter((x) => !(x.rateCents > 0) && x.regular + x.overtime > 0).map((x) => x.name);
@@ -99,7 +99,7 @@ export function pnlView(m, today = localToday()) {
   return { month: m, label: monthName(m), prevMonth: pm, prevLabel: monthName(pm), from: `${m}-01`, to: lastDay(m), today, partial, basis: 'cash',
     business: getSettings().business_name, lines, salesCents: sales[0], netCents: net.cents, primeCostPct: pct(cogs[0] + cur.labor, sales[0]),
     hours: cur.hours, overtimeHours: cur.overtimeHours, noRate: cur.noRate,
-    note: `Cash basis: sales are the money that came in during the month (paid orders after discounts, invoice and catering payments) less refunds, without tax and tips. Costs are supplier bills by bill date, paid-outs by the day taken and recurring bill payments by the day paid; labor is wages for the hours worked, overtime and holiday pay included, without tips.${partial ? ` ${monthName(m)} is not over yet, so it counts up to today.` : ''}` };
+    note: `Cash basis: sales are the money that came in during the month (paid orders after discounts, invoice and catering payments) less refunds, without tax and tips. Costs are supplier bills by bill date, paid-outs by the day taken, recurring bill payments by the day paid and petty cash spends by the day spent; labor is wages for the hours worked, overtime and holiday pay included, without tips.${partial ? ` ${monthName(m)} is not over yet, so it counts up to today.` : ''}` };
 }
 
 const cell = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? `'${s}` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

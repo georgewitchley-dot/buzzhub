@@ -485,7 +485,25 @@ func (c *C) caterholdView(h store.Row, today string) (M, error) {
 	if err := c.quoteseenViewOf(v, h["id"]); err != nil {
 		return nil, err
 	}
+	v["cancelled"] = caterholdCancelView(h, m)
 	return v, nil
+}
+
+// caterholdCancelView (round 64): the cancellation recorded on an event (nil if it was not cancelled).
+func caterholdCancelView(h store.Row, m M) any {
+	if !truthy(h["cancelled_on"]) {
+		return nil
+	}
+	kept, refund := i64(h["cancel_kept_cents"]), i64(h["cancel_refund_cents"])
+	left := i64(m["paidCents"]) - kept
+	if refund < left {
+		left = refund
+	}
+	if left < 0 {
+		left = 0
+	}
+	return M{"on": h["cancelled_on"], "reason": str(h["cancel_reason"]), "daysBefore": h["cancel_days_before"], "keepPct": h["cancel_keep_pct"], "keptCents": kept,
+		"refundCents": refund, "refundLeftCents": left, "text": catercancelCancelled(str(h["cancelled_on"]), kept, refund, left)}
 }
 
 // caterholdClientShape: the client fields a create, a copy or PUT /client may send.
@@ -764,6 +782,8 @@ func (c *C) caterholdInvoice(h store.Row, base string) (M, error) {
 	caterdietView(out, h)
 	until, expired, _ := c.catquoteTerms(h, today)
 	out["quoteValidUntil"], out["quoteExpired"] = orNil(until), expired
+	out["cancelPolicyText"] = catercancelText(c.catercancelRules())
+	out["cancelled"] = caterholdCancelView(h, m)
 	return out, nil
 }
 
@@ -1712,6 +1732,82 @@ func (a *App) registerCaterHold(rt *router) {
 		if err != nil {
 			return err
 		}
+		return c.JSON(v)
+	})
+	// Round 64: cancel the event under the cancellation policy (catercancel.go): released like above, plus what is kept and
+	// what is to be refunded. Refunds are given with the refund on each payment (owners); nothing is refunded here.
+	rt.staff("POST /catering-holds/{id}/cancel", "manager", func(c *C) error {
+		b, _ := c.Raw().(map[string]any)
+		reason := ""
+		if rv, ok := b["reason"]; ok && rv != nil {
+			s, isStr := rv.(string)
+			if !isStr {
+				return bad("Keep the reason under 200 characters")
+			}
+			reason = strings.TrimSpace(s)
+		}
+		if len([]rune(reason)) > 200 {
+			return bad("Keep the reason under 200 characters")
+		}
+		h, err := hold(c)
+		if err != nil {
+			return err
+		}
+		if str(h["status"]) != "held" {
+			return conflict("This hold is already closed")
+		}
+		today := opsToday(c)
+		m, err := c.caterholdMoney(h)
+		if err != nil {
+			return err
+		}
+		rules := c.catercancelRules()
+		sp := catercancelSplit(i64(m["paidCents"]), i64(m["depositCents"]), catercancelDaysUntil(today, str(h["event_date"])), rules)
+		if _, err := c.Run(`UPDATE catering_holds SET status = 'released', done_at = datetime('now'), done_by = ?, cancelled_on = ?, cancel_reason = ?, cancel_days_before = ?, cancel_keep_pct = ?,
+      cancel_kept_cents = ?, cancel_refund_cents = ? WHERE id = ?`, c.U.ID, today, reason, sp.days, sp.pct, sp.kept, sp.refund, h["id"]); err != nil {
+			return err
+		}
+		ids, err := holdLines(c, h["id"])
+		if err != nil {
+			return err
+		}
+		if err := lowCheck(c, ids); err != nil {
+			return err
+		}
+		when := "after the event day"
+		if sp.days >= 0 {
+			when = catercancelDaysWord(sp.days) + " before"
+		}
+		why := ""
+		if reason != "" {
+			why = ": " + reason
+		}
+		if err := c.Audit("catering.cancel", fmt.Sprintf("%s (%s): cancelled %s, %s kept, %s to refund%s", str(h["name"]), str(h["event_date"]), when, watchMoney(sp.kept), watchMoney(sp.refund), why)); err != nil {
+			return err
+		}
+		c.Notify("menu")
+		var msg string
+		switch {
+		case sp.paid == 0:
+			msg = "The event is cancelled. Nothing was paid."
+		case sp.refund == 0:
+			under := ""
+			if sp.policy {
+				under = " under your cancellation policy"
+			}
+			msg = fmt.Sprintf("The event is cancelled. The %s paid is kept%s.", watchMoney(sp.kept), under)
+		case sp.kept > 0:
+			msg = fmt.Sprintf("The event is cancelled. Keep %s and refund %s: use Refund on the payments below.", watchMoney(sp.kept), watchMoney(sp.refund))
+		default:
+			msg = fmt.Sprintf("The event is cancelled. Refund the %s paid: use Refund on the payments below.", watchMoney(sp.refund))
+		}
+		v, err := c.caterholdViewID(h["id"])
+		if err != nil {
+			return err
+		}
+		cx := sp.out(rules)
+		cx["message"] = msg
+		v["cancel"] = cx
 		return c.JSON(v)
 	})
 	rt.staff("POST /catering-holds/{id}/prep-day", "manager", func(c *C) error {

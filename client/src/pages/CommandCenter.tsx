@@ -72,6 +72,7 @@ import { WatchAlerts } from './WatchAlerts';
 import { PriceDesk } from './PriceDesk';
 import { SentEmails } from './SentEmails';
 import { ACCOUNTANT_PAGES, AccountantHome, AccountantInvoices } from './Accountant';
+import { PettyCash } from './PettyCash';
 
 const Ctx = createContext(null);
 export const useCC = () => useContext(Ctx);
@@ -231,6 +232,7 @@ const NAV = [
   { g: 'guests', to: '/ticketing', icon: 'ticket', label: 'Events', min: 'manager' },
   { g: 'money', to: '/reports', icon: 'chart', label: 'Reports', min: 'manager' },
   { g: 'money', to: '/deposits', icon: 'cash', label: 'Bank deposits', min: 'owner' },
+  { g: 'money', to: '/petty-cash', icon: 'cash', label: 'Petty cash', min: 'manager' },
   { g: 'money', to: '/delivery-apps', icon: 'pin', label: 'Delivery app payouts', min: 'manager' },
   { g: 'money', to: '/spend-per-guest', icon: 'chart', label: 'Spend per guest', min: 'manager', when: (s) => s?.business_type === 'restaurant' },
   { g: 'money', to: '/comp-limits', icon: 'shield', label: 'Comp allowance', min: 'manager' },
@@ -549,6 +551,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   <Route path="supplier-bills" element={<SupplierBills />} />
                   <Route path="recurring-bills" element={<RecurringBills />} />
                   <Route path="paid-outs" element={<PaidOuts />} />
+                  <Route path="petty-cash" element={<PettyCash />} />
                   <Route path="deposits" element={<Deposits />} />
                   <Route path="cash-flow" element={<CashFlow />} />
                   <Route path="profit-loss" element={<ProfitLoss />} />
@@ -609,6 +612,7 @@ function Shell({ user, business, onLock, reloadBusiness }: { user?: any; busines
                   {can('manager') && <Route path="booking-waitlist" element={<BookingWishes />} />}
                   <Route path="house-accounts" element={<HouseAccounts />} />
                   {can('manager') && <Route path="paid-outs" element={<PaidOuts />} />}
+                  {can('manager') && <Route path="petty-cash" element={<PettyCash />} />}
                   {can('manager') && <Route path="food-cost" element={<FoodCost />} />}
                   {can('manager') && <Route path="price-sim" element={<PriceSim />} />}
                   {can('owner') && <Route path="purchase-budget" element={<PurchaseBudget />} />}
